@@ -5,12 +5,12 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator, Optional
 
 from ..updater import extract_metadata
 from .candidate import Confidence
 from .identifier import identify
-from .index import LibraryIndex
+from .index import KEPT_ACROSS_RESCANS, LibraryIndex
 
 
 _EXTS = (".epub", ".html", ".txt")
@@ -103,7 +103,10 @@ def library_skip_reason(
     )
 
 
-def _walk_files(root: Path, recursive: bool) -> Iterator[Path]:
+def _walk_files(
+    root: Path, recursive: bool,
+    on_unlisted_folder: Callable[[Path, OSError], None] | None = None,
+) -> Iterator[Path]:
     """Yield every file under ``root`` without following symlinks.
 
     Using ``os.walk(followlinks=False)`` instead of ``Path.rglob``
@@ -111,13 +114,21 @@ def _walk_files(root: Path, recursive: bool) -> Iterator[Path]:
     that would loop forever, and unintended double-indexing when a
     user's library contains convenience symlinks to files that
     already live elsewhere in the tree.
+
+    ``on_unlisted_folder`` is told of each folder that could not be
+    listed, which ``os.walk`` otherwise passes over without a word.
     """
     if not recursive:
         for entry in root.iterdir():
             if entry.is_file() and not entry.is_symlink():
                 yield entry
         return
-    for dirpath, _dirnames, filenames in os.walk(str(root), followlinks=False):
+
+    def unlisted(error: OSError) -> None:
+        if on_unlisted_folder is not None:
+            on_unlisted_folder(Path(error.filename) if error.filename else root, error)
+
+    for dirpath, _dirnames, filenames in os.walk(str(root), followlinks=False, onerror=unlisted):
         for fname in filenames:
             candidate = Path(dirpath) / fname
             # Still skip symlink files even when walking without
@@ -224,18 +235,29 @@ def scan(
     # (non-clear) rescan. Keyed by relpath since URL might not match
     # if the failing file was tracked under a non-canonical URL form.
     preserved_by_relpath: dict[str, tuple[str, dict]] = {}
+    # The same entries by address, and the files listed apart, for what
+    # is done after the walk (``_carry_over_after_clearing``).
+    entries_before: dict[str, dict] = {}
+    unidentified_before: list[dict] = []
     if clear_existing:
         for url, entry in list(index.stories_in(root)):
+            entries_before[url] = dict(entry)
             rel = entry.get("relpath")
             if rel:
                 preserved_by_relpath[rel] = (url, dict(entry))
+        unidentified_before = index.untrackable_in(root)
         index.clear_library(root)
 
     result = ScanResult(root=root)
+    # Folders the walk could not list, with why. See below the loop.
+    unlisted_folders: list[tuple[Path, OSError]] = []
 
     adult_folder, original_folder = _resolve_bucket_folders()
 
-    for path in _walk_files(root, recursive):
+    for path in _walk_files(
+        root, recursive,
+        on_unlisted_folder=lambda folder, error: unlisted_folders.append((folder, error)),
+    ):
         if path.suffix.lower() not in _EXTS:
             continue
         result.total_files += 1
@@ -286,6 +308,10 @@ def scan(
                     url, prior = cached
                     index.library_state(root)["stories"][url] = prior
 
+    _carry_over_after_clearing(
+        index, root, entries_before, unidentified_before, unlisted_folders, result,
+    )
+
     days = _resolve_abandoned_threshold(abandoned_after_days)
     if days > 0:
         # Late import: abandoned.py imports extract_status out of
@@ -300,6 +326,115 @@ def scan(
     index.mark_scan_complete(root)
     index.save()
     return result
+
+
+def _carry_over_after_clearing(
+    index: LibraryIndex,
+    root: Path,
+    entries_before: dict[str, dict],
+    unidentified_before: list[dict],
+    unlisted_folders: list[tuple[Path, OSError]],
+    result: ScanResult,
+) -> None:
+    """After a scan that cleared the library first, carry over from the
+    entries it had what the walk could not find again.
+
+    What a story's file does not say. Each story found again gets back
+    the fields of its old entry in ``KEPT_ACROSS_RESCANS``: the adult and
+    abandoned marks, the date it was added, what the update check last
+    learnt. ``LibraryIndex.record`` keeps those when it records a story
+    over an entry, but clearing had left none, so every rescan wiped
+    them from every story. Its copies are the ones the walk found,
+    which is how a copy deleted since stops being listed.
+
+    What a folder the walk could not list held. The walk never saw those
+    files, so it cannot know they have gone: no permission, or a network
+    share away for a moment, is far likelier. Clearing dropped them all
+    the same, and when the library folder itself could not be listed the
+    index was saved empty. So:
+
+    - a story the walk did not find at all keeps its old entry, at the
+      first of its old places it could not look at;
+    - a story it found elsewhere keeps each such place as a copy (it
+      may have been moved since; that is told at the next rescan that
+      can look);
+    - a file listed apart, with no story on a site to tie it to, stays
+      listed.
+
+    Each such folder is named in ``result`` with how many it kept. A
+    folder the index had nothing in is not: a library at the top of a
+    drive has system folders that cannot be listed by anyone, and naming
+    those on every rescan would say nothing useful. (A file that could
+    not be read is put back during the walk itself.)
+    """
+    if not entries_before and not unidentified_before:
+        return
+    state = index.library_state(root)
+    stories = state["stories"]
+
+    def unlisted_folder_of(rel: str) -> Optional[Path]:
+        """The folder that could not be listed that ``rel`` lies in."""
+        place = root / rel
+        for folder, _error in unlisted_folders:
+            if place == folder or folder in place.parents:
+                return folder
+        return None
+
+    kept_in: dict[Path, int] = {}
+    for url, before in entries_before.items():
+        old_places = [before.get("relpath"), *_as_list(before.get("duplicate_relpaths"))]
+        unseen = [rel for rel in old_places if rel and unlisted_folder_of(rel) is not None]
+        now = stories.get(url)
+        if now is None:
+            if not unseen:
+                continue  # gone: what a clearing scan is for
+            if before.get("relpath") in unseen:
+                now = dict(before)
+            else:
+                now = {**before, "relpath": unseen[0], "duplicate_relpaths": unseen[1:]}
+                if not now["duplicate_relpaths"]:
+                    del now["duplicate_relpaths"]
+            stories[url] = now
+        else:
+            for key in KEPT_ACROSS_RESCANS:
+                if key != "duplicate_relpaths" and key in before:
+                    now[key] = before[key]
+            for rel in unseen:
+                if rel == now.get("relpath"):
+                    continue
+                copies = now.setdefault("duplicate_relpaths", [])
+                if rel not in copies:
+                    copies.append(rel)
+        for folder in {unlisted_folder_of(rel) for rel in unseen}:
+            kept_in[folder] = kept_in.get(folder, 0) + 1
+
+    listed_apart = {entry.get("relpath") for entry in state["untrackable"]}
+    for entry in unidentified_before:
+        rel = entry.get("relpath")
+        folder = unlisted_folder_of(rel) if rel else None
+        if folder is None or rel in listed_apart:
+            continue
+        state["untrackable"].append(entry)
+        listed_apart.add(rel)
+        kept_in[folder] = kept_in.get(folder, 0) + 1
+
+    for folder, error in unlisted_folders:
+        kept = kept_in.get(folder, 0)
+        if not kept:
+            continue
+        reason = error.strerror or str(error) or type(error).__name__
+        in_it = "1 story in it" if kept == 1 else f"{kept} stories in it"
+        result.errors += 1
+        result.error_files.append((
+            folder,
+            f"the folder could not be listed ({reason}); {in_it} kept as before",
+        ))
+
+
+def _as_list(value) -> list:
+    """``value`` when it is a list, else an empty one: an index can have
+    been written by hand."""
+    return value if isinstance(value, list) else []
 
 
 def record_downloaded_file(

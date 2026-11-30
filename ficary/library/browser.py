@@ -1579,7 +1579,9 @@ class LibraryPanel(wx.Panel):
             try:
                 result = _reexport_file(path, fmt, out_dir)
             except Exception as exc:  # surface any read/export failure
-                wx.CallAfter(self._reexport_done, None, str(exc), title, fmt)
+                # An error can carry no message; its empty text was taken
+                # for success, and "Re-exported ... to: None" was said.
+                wx.CallAfter(self._reexport_done, None, str(exc) or type(exc).__name__, title, fmt)
                 return
             wx.CallAfter(self._reexport_done, result, None, title, fmt)
 
@@ -1651,7 +1653,10 @@ class LibraryPanel(wx.Panel):
                     result = scan(root, recursive=True, clear_existing=True)
                     unread.extend(result.error_files)
             except Exception as exc:
-                wx.CallAfter(self._rescan_done, str(exc))
+                # What the folders read before this one found is kept.
+                # An error can carry no message; its empty text was taken
+                # for success, and "Rescan finished" was said.
+                wx.CallAfter(self._rescan_done, str(exc) or type(exc).__name__, unread)
                 return
             wx.CallAfter(self._rescan_done, None, unread)
 
@@ -1661,35 +1666,58 @@ class LibraryPanel(wx.Panel):
         self, error: Optional[str], unread: "Optional[list[tuple[Path, str]]]" = None,
     ) -> None:
         """Back on the window's thread when a rescan ends. ``error`` is
-        what stopped it, if anything did; ``unread`` is every file a
-        scan could not read, with why."""
+        what stopped it, if anything did; ``unread`` is every file, and
+        every folder with stories in it, that a scan could not read, with
+        why."""
         if not self:
             return
         self._rescan_running = False
+        # Show what the index holds now, some of which may be from before
+        # a failure stopped it. Whatever showing it runs into, how the
+        # rescan went is still said below: an entry the list could not
+        # show stopped everything after it.
+        not_shown = self._reload_after_rescan()
         if error:
-            # Show what the index holds now, some of which may be from
-            # before it stopped, and take "Reading the library folders
-            # again..." off the line under the list: it stayed there, as
-            # if the rescan were still going. The box is what is read out.
-            self.reload()
+            # This also takes "Reading the library folders again..." off
+            # the line under the list: it stayed there, as if the rescan
+            # were still going. The box is what is read out.
             self._report(f"Rescan failed: {error}", speak=False)
+            self._log_unread_files(unread or [])
             wx.MessageBox(
                 f"Rescan failed:\n\n{error}",
                 BOX_TITLE, wx.OK | wx.ICON_ERROR, self,
             )
             return
-        self.reload()
-        count = len(self._rows)
-        stories = "story" if count == 1 else "stories"
-        finished = f"Rescan finished: {count} {stories} in the library."
+        if not_shown:
+            finished = f"Rescan finished, but the story list could not be shown again: {not_shown}"
+        else:
+            count = len(self._rows)
+            stories = "story" if count == 1 else "stories"
+            finished = f"Rescan finished: {count} {stories} in the library."
         unread = unread or []
         if unread:
             # A file that could not be read keeps the entry it had, or is
-            # left out if it had none. Either way the list is not what
+            # left out if it had none; a folder that could not be listed
+            # keeps the stories it had. Either way the list is not what
             # the folders hold, and "finished" alone said nothing of it.
-            files = "file" if len(unread) == 1 else "files"
-            finished += f" {len(unread)} {files} could not be read; the Status log names them."
+            things = "file or folder" if len(unread) == 1 else "files or folders"
+            finished += f" {len(unread)} {things} could not be read; the Status log names them."
         self._report(finished)
+        self._log_unread_files(unread)
+
+    def _reload_after_rescan(self) -> str:
+        """Show the list again after a rescan. Returns what stopped it,
+        or "" when it was shown."""
+        try:
+            self.reload()
+        except Exception as exc:
+            logger.warning("Could not show the story list again after a rescan", exc_info=True)
+            return str(exc) or type(exc).__name__
+        return ""
+
+    def _log_unread_files(self, unread: "list[tuple[Path, str]]") -> None:
+        """Name, in the status log, the files a rescan could not read, up
+        to ``UNREAD_FILES_LOGGED`` of them."""
         write_to_log = getattr(self._main, "_log", None)
         if unread and callable(write_to_log):
             for path, problem in unread[:UNREAD_FILES_LOGGED]:

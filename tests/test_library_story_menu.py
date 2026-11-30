@@ -900,7 +900,7 @@ def test_a_rescan_says_how_many_files_it_could_not_read_and_the_log_names_them(l
 
     library.panel._rescan_done(None, unread)
 
-    finished = "Rescan finished: 6 stories in the library. 2 files could not be read; the Status log names them."
+    finished = "Rescan finished: 6 stories in the library. 2 files or folders could not be read; the Status log names them."
     assert library.panel.count_ctrl.GetLabel() == finished
     assert library.spoken == [finished]
     assert library.logged == [
@@ -960,9 +960,106 @@ def test_the_files_each_folders_scan_could_not_read_reach_the_end_of_the_rescan(
     library.panel._on_rescan(None)
 
     # One from the main library's folder and one from the adult one's.
-    assert "2 files could not be read" in library.panel.count_ctrl.GetLabel()
+    assert "2 files or folders could not be read" in library.panel.count_ctrl.GetLabel()
     assert f"  Could not read {library.main_root / 'Broken.epub'}: not a zip file" in library.logged
     assert f"  Could not read {library.adult_root / 'Broken.epub'}: not a zip file" in library.logged
+
+
+def test_a_rescan_that_fails_part_way_still_names_the_files_it_could_not_read(library, monkeypatch):
+    """The main library's folder is read, with a file it could not read,
+    and then the adult one's fails. What was found in the first was
+    thrown away with the failure."""
+    from types import SimpleNamespace
+
+    from ficary.library import browser, scanner
+
+    def scan(root, **options):
+        if Path(root) == library.adult_root:
+            raise OSError("the drive went away")
+        return SimpleNamespace(error_files=[(Path(root) / "Broken.epub", "not a zip file")])
+
+    monkeypatch.setattr(scanner, "scan", scan)
+    monkeypatch.setattr(browser, "threading", SimpleNamespace(Thread=_ThreadsRunAtOnce))
+    monkeypatch.setattr(wx, "CallAfter", lambda function, *arguments: function(*arguments))
+    monkeypatch.setattr(library.panel, "reload", lambda: None)
+
+    library.panel._on_rescan(None)
+
+    assert library.panel.count_ctrl.GetLabel() == "Rescan failed: the drive went away"
+    assert f"  Could not read {library.main_root / 'Broken.epub'}: not a zip file" in library.logged
+    assert [text for text, _ in library.boxes] == ["Rescan failed:\n\nthe drive went away"]
+
+
+def _list_cannot_be_shown():
+    raise TypeError("can only join an iterable")
+
+
+def test_a_list_that_cannot_be_shown_again_does_not_hide_a_rescan_that_failed(library, monkeypatch):
+    """Showing the list again is the first thing done once a rescan has
+    ended. An index with an entry it cannot show stopped everything after
+    it: the failure, the files that could not be read, the box."""
+    monkeypatch.setattr(library.panel, "reload", _list_cannot_be_shown)
+    unread = [(Path("/lib/Broken One.epub"), "not a zip file")]
+
+    library.panel._rescan_done("the drive went away", unread)
+
+    assert library.panel.count_ctrl.GetLabel() == "Rescan failed: the drive went away"
+    assert f"  Could not read {Path('/lib/Broken One.epub')}: not a zip file" in library.logged
+    assert [text for text, _ in library.boxes] == ["Rescan failed:\n\nthe drive went away"]
+
+
+def test_a_list_that_cannot_be_shown_again_after_a_rescan_is_said(library, monkeypatch):
+    """The rescan itself worked; "Reading the library folders again..."
+    stayed under the list for good."""
+    monkeypatch.setattr(library.panel, "reload", _list_cannot_be_shown)
+
+    library.panel._rescan_done(None, [])
+
+    said = "Rescan finished, but the story list could not be shown again: can only join an iterable"
+    assert library.panel.count_ctrl.GetLabel() == said
+    assert library.spoken == [said]
+
+
+def test_a_rescan_that_fails_with_no_words_is_still_a_failure(library, monkeypatch):
+    """An error can carry no message. Its empty text was taken to mean
+    nothing had gone wrong, and "Rescan finished" was said."""
+    from types import SimpleNamespace
+
+    from ficary.library import browser, scanner
+
+    def scan(root, **options):
+        raise OSError()
+
+    monkeypatch.setattr(scanner, "scan", scan)
+    monkeypatch.setattr(browser, "threading", SimpleNamespace(Thread=_ThreadsRunAtOnce))
+    monkeypatch.setattr(wx, "CallAfter", lambda function, *arguments: function(*arguments))
+    monkeypatch.setattr(library.panel, "reload", lambda: None)
+
+    library.panel._on_rescan(None)
+
+    assert library.panel.count_ctrl.GetLabel() == "Rescan failed: OSError"
+    assert not any("Rescan finished" in line for line in library.logged)
+
+
+def test_a_re_export_that_fails_with_no_words_is_still_a_failure(library, monkeypatch):
+    """The same for Re-export, which said "Re-exported ... to: None"."""
+    from types import SimpleNamespace
+
+    from ficary.library import browser
+
+    def fails(path, fmt, out_dir):
+        raise ValueError()
+
+    monkeypatch.setattr(browser, "_reexport_file", fails)
+    monkeypatch.setattr(browser, "threading", SimpleNamespace(Thread=_ThreadsRunAtOnce))
+    monkeypatch.setattr(wx, "CallAfter", lambda function, *arguments: function(*arguments))
+    bravo = library.put_cursor_on("Bravo")
+
+    library.panel._run_reexport(bravo, Path(bravo.abs_path), "html")
+
+    assert [text for text, _ in library.boxes] == ["Re-export failed:\n\nValueError"]
+    assert library.spoken == [] and library.logged == []
+    assert library.panel.count_ctrl.GetLabel() == "Re-export failed."
 
 
 # ── Enter ──────────────────────────────────────────────────────────────

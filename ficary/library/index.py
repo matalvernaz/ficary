@@ -99,6 +99,36 @@ class IndexConflictError(RuntimeError):
 
 _EMPTY_LIBRARY = {"last_scan": None, "stories": {}, "untrackable": []}
 
+KEPT_ACROSS_RESCANS = (
+    "last_probed",
+    "remote_chapter_count",
+    "duplicate_relpaths",
+    # ``chapter_hashes`` is preserved across rescans for the same reason
+    # as ``last_probed`` / ``remote_chapter_count``: a plain
+    # ``--scan-library`` re-walk shouldn't wipe the ground-truth hash
+    # list that the bootstrap or a prior download populated. Silent-edit
+    # detection reads this field on every run; losing it would silently
+    # force a full refetch cycle just to repopulate.
+    "chapter_hashes",
+    # First-seen timestamp: set once when the story first enters the
+    # index (a download or the first scan) and preserved across rescans,
+    # so the browser can sort by "date added" without it resetting on
+    # every scan.
+    "added_at",
+    # Manual classifications. These are the user's judgement, not
+    # anything the scanner can derive from the file, so a rescan must
+    # not silently revive a story the user retired or unhide one they
+    # marked adult. Clearing them is an explicit action
+    # (revive_abandoned, the browser's adult toggle).
+    "abandoned_at",
+    "adult",
+)
+"""The fields of a story's entry that a rescan keeps from the entry the
+story already had, since nothing in its file says them again.
+``LibraryIndex.record`` keeps them when it records a story over an
+entry; a scan that clears the library first keeps them itself (see
+``scanner.scan``), since clearing leaves no entry to keep them from."""
+
 
 def _stat_signature(path: Path) -> "tuple[float, int] | None":
     """Return an ``(mtime, size)`` change-signature for the file, or
@@ -429,32 +459,7 @@ class LibraryIndex:
             # batch resume without re-probing every story.
             existing_preserved = {}
             if existing is not None:
-                # ``chapter_hashes`` is preserved across rescans for the
-                # same reason as ``last_probed`` / ``remote_chapter_count``:
-                # a plain ``--scan-library`` re-walk shouldn't wipe the
-                # ground-truth hash list that the bootstrap or a prior
-                # download populated. Silent-edit detection reads this
-                # field on every run; losing it would silently force a
-                # full refetch cycle just to repopulate.
-                for k in (
-                    "last_probed",
-                    "remote_chapter_count",
-                    "duplicate_relpaths",
-                    "chapter_hashes",
-                    # First-seen timestamp: set once when the story first
-                    # enters the index (a download or the first scan) and
-                    # preserved across rescans, so the browser can sort by
-                    # "date added" without it resetting on every scan.
-                    "added_at",
-                    # Manual classifications. These are the user's
-                    # judgement, not anything the scanner can derive from
-                    # the file, so a rescan must not silently revive a
-                    # story the user retired or unhide one they marked
-                    # adult. Clearing them is an explicit action
-                    # (revive_abandoned, the browser's adult toggle).
-                    "abandoned_at",
-                    "adult",
-                ):
+                for k in KEPT_ACROSS_RESCANS:
                     if k in existing:
                         existing_preserved[k] = existing[k]
 

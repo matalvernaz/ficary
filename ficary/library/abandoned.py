@@ -144,7 +144,15 @@ def mark_abandoned(
 
         rel = entry.get("relpath") or ""
         path = root / rel
-        if not path.exists():
+        # A file in a folder that cannot be opened makes exists() raise
+        # (Python 3.13 here) where it would answer for a missing one. A
+        # rescan puts back the stories of such a folder, and this ended
+        # the whole rescan before it was saved.
+        try:
+            found = path.exists()
+        except OSError:
+            found = False
+        if not found:
             report.kept_missing += 1
             continue
 
