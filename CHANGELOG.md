@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.20.37 — 2026-11-30
 
 **Stop during the AI author's-note check**
 
