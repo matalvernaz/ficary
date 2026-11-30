@@ -2041,6 +2041,10 @@ def _llm_strip_an_paragraphs(
         return _llm_note_check_failed(exc, note_check, chapter_label, text)
 
     if flagged:
+        # For every model: a line that moves the story on in time is
+        # story, and so is what was flagged along with it.
+        flagged = attribution.drop_an_flag_runs_on_time_skips(flagged, paragraphs)
+    if flagged:
         provider = (llm_config.get("provider") or "")
         if attribution.should_constrain_an_to_boundaries(provider):
             flagged = attribution.drop_an_flags_on_dialogue(flagged, paragraphs)

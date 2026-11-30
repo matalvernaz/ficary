@@ -1419,9 +1419,9 @@ _END_BANNER_RE = re.compile(
             end\s*(?:of\s+)?(?:chapter|ch\.?|part|story)?
             | fin
             | the\s+end
-            | to\s+be\s+continued | tbc
+            | to\s+be\s+continued | to\s+be\s+concluded | tbc
         )
-        [-–—\s.!]*$
+        [-–—\s.!…]*$
     """,
     re.IGNORECASE | re.VERBOSE,
 )
@@ -1500,6 +1500,58 @@ def _is_chapter_header_paragraph(text: str) -> bool:
     if match is None:
         return False
     return match.start() <= _CHAPTER_HEADER_MAX_MARKER_OFFSET
+
+
+# The banner said again, with what happens in the chapter after it,
+# is a line, not a paragraph of story. The longest seen is 33 words.
+_REPEATED_BANNER_MAX_WORDS = 60
+
+# What ends the part of a chapter line that names the chapter: a colon,
+# a long dash, or a hyphen with spaces round it ("Twenty-One" keeps its).
+_CHAPTER_LABEL_END_RE = re.compile(r"\s*[:–—]\s*|\s+-\s+")
+
+
+def _chapter_label(text: str) -> str:
+    """The part of a chapter line that names the chapter: what comes
+    before its first colon or dash, in lower case, with a closing
+    "summary" left off. "Chapter Twenty: The Bridge" and "Chapter
+    Twenty Summary: The riders reach..." both give "chapter twenty"."""
+    named = _CHAPTER_LABEL_END_RE.split((text or "").strip(), maxsplit=1)[0]
+    words = named.lower().split()
+    if words and words[-1] == "summary":
+        words = words[:-1]
+    return " ".join(words)
+
+
+def _says_the_banner_again(banner_text: str, text: str) -> bool:
+    """Whether ``text``, the paragraph right under a chapter's banner,
+    is that banner said again with something after it: "Chapter Twenty:
+    The riders reach the river and find the bridge gone." or "Chapter
+    Twenty Summary: ..." under "Chapter Twenty: The Bridge".
+
+    Some authors head every chapter with its title and then a line
+    saying what happens in it. The second is too long to be taken for a
+    banner, so it was left at the top of the chapter.
+
+    All of these, or it stays. Its name, up to the first colon or dash,
+    is the banner's name word for word, so a character reading a book's
+    chapter title aloud, in quotation marks, is not it. That name says
+    which chapter it is ("Chapter Three", "Epilogue"): the banner
+    "1 - Chapter One" shares only "1" with a line of a numbered list
+    that opens "1: ...". The name is followed by a colon or a dash and
+    something more, which neither the banner written out twice nor a
+    line of story that opens "Chapter Three of my new life" is. And it
+    is a line, not a paragraph.
+    """
+    text = (text or "").strip()
+    if _CHAPTER_LABEL_END_RE.search(text) is None:
+        return False
+    label = _chapter_label(text)
+    if not label or label != _chapter_label(banner_text):
+        return False
+    if _CHAPTER_HEADER_RE.search(label) is None:
+        return False
+    return _word_count(text) <= _REPEATED_BANNER_MAX_WORDS
 
 
 def _is_end_marker_paragraph(text: str) -> bool:
@@ -2061,6 +2113,20 @@ def strip_note_paragraphs(html: str, structural: bool = True) -> str:
                 for it in front_matter:
                     _drop(it)
                 top_drop_end = i
+                # The banner said again on the next line goes with it.
+                if i + 1 < n_top:
+                    next_kind, next_node = top_level[i + 1]
+                    if (
+                        next_kind == "tag"
+                        and next_node.name in ("p", "div")
+                        and next_node.find(_INNER_BLOCK_TAGS) is None
+                        and next_node.find("br") is None
+                        and _says_the_banner_again(
+                            text, next_node.get_text(" ", strip=True),
+                        )
+                    ):
+                        _drop(top_level[i + 1])
+                        top_drop_end = i + 1
                 break
 
     # Pass 2a: top structural — divider + Chapter banner + note signal.
@@ -2654,6 +2720,25 @@ def strip_an_via_llm(
         if incomplete is None:
             cache[cache_key] = _llm_an_cache_entry(flagged)
             _llm_an_save_cache(cache_path, cache)
+
+    # For every model: a line that moves the story on in time is story,
+    # and so is what was flagged along with it. Done to the flags as
+    # they come out of the cache too, so a chapter a model was already
+    # asked about is put right without asking again. See
+    # ``attribution.drop_an_flag_runs_on_time_skips``.
+    if flagged:
+        from . import attribution
+        before = len(flagged)
+        flagged = attribution.drop_an_flag_runs_on_time_skips(
+            flagged, paragraph_texts,
+        )
+        if len(flagged) < before:
+            _emit(
+                progress,
+                f"  [AI notes] {chapter_label}: left "
+                f"{before - len(flagged)} flagged paragraph(s) in place "
+                "around a line that moves the story on in time",
+            )
 
     # Boundary-only constraint for providers whose A/N classifier we
     # don't trust mid-chapter (currently Ollama). Drops any LLM flag

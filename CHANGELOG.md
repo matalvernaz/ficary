@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+**Author's notes: a chapter's title said twice, "To be concluded", and time skips**
+
+* Some authors head every chapter with its title and then a line
+  saying what happens in it: "Chapter Twenty: The Bridge", and under
+  it "Chapter Twenty: The riders reach the river and find the bridge
+  gone." or "Chapter Twenty Summary: …". The second line was left at
+  the top of the chapter, being too long to be taken for a title. It
+  now goes with the title when it is the very next line, names the
+  same chapter, and is one line. On 891 saved chapters this removes 30
+  such lines, all from one book, and nothing else.
+* "To be concluded" ends a chapter as "To be continued" does, and
+  both are recognised when written with the one-character ellipsis (…).
+* With "Use AI to catch missed A/N" on, a line that only moves the
+  story on in time ("Fifteen years later...", "Later that night…",
+  "Meanwhile…") is never removed on a model's say-so, nor is what the
+  model flagged along with it, and the sweep of an opening or closing
+  block of notes does not pass over such a line. One book's epilogue
+  opens "Nineteen Years Later...", then the narrator's joke about the
+  number, then "Fifteen years later...". A cloud model flagged the
+  joke and the second line as an author's note, the first was swept up
+  with them, and the epilogue began with no sign that any time had
+  passed. On the same 891 chapters (100,017 paragraphs) six lines
+  count as a time skip, every one of them story.
+* A model's answer for a chapter is saved as it was given, so the
+  time-skip rule also puts right a chapter that was checked before
+  this release, the next time the book is downloaded or updated with a
+  fresh copy, without that chapter being sent to the model again. A
+  chapter the built-in pass now shortens (by its second title line, or
+  by "To be concluded") is a different text, and is sent again.
+* A book already saved without those lines is not repaired where it
+  sits: download it again, or use File > Update File with Fresh Copy
+  (Ctrl+Shift+R) on it.
+
 **Each story in the library has its own menu**
 
 * Right-click a story in the library list, or press Shift+F10 or the

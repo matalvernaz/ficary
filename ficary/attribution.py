@@ -3804,10 +3804,83 @@ def drop_an_flags_on_dialogue(
     }
 
 
+# A line that does nothing but move the story on in time: "Fifteen
+# years later...", "Two seconds later -", "Later that night…",
+# "Meanwhile…". It is the story's own signpost, and never the author
+# speaking about the story.
+#
+# Measured on 891 cached chapters (100,017 paragraphs): it matches six
+# lines, every one of them story. The count is spelled out word by
+# word so that a line in a note such as "See you two weeks later!" is
+# not taken for one.
+_TIME_SKIP_COUNT_WORDS = (
+    "a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    "thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|"
+    "thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|"
+    "several|few|couple|of|some|many|half|and"
+)
+_TIME_SKIP_RE = re.compile(
+    rf"""^[\s*~\-–—(\[]*
+    (?:
+        (?:(?:\d+|{_TIME_SKIP_COUNT_WORDS})[\s-]+)*
+        (?:moment|second|minute|hour|day|night|week|month|year|decade)s?
+        \s+(?:later|earlier|ago|before|after(?:wards?)?)
+      | later\s+that\s+(?:day|night|evening|morning|afternoon|week)
+      | (?:the\s+)?(?:next|following)\s+(?:day|night|morning|evening|afternoon|week|month|year)
+      | meanwhile
+    )
+    [\s.…!:,*~\-–—)\]]*$""",
+    re.IGNORECASE | re.VERBOSE,
+)
+
+
+def is_time_skip_line(paragraph: str) -> bool:
+    """Whether ``paragraph`` is, whole, a line that moves the story on
+    in time (see :data:`_TIME_SKIP_RE`)."""
+    return _TIME_SKIP_RE.match((paragraph or "").strip()) is not None
+
+
+def drop_an_flag_runs_on_time_skips(
+    flagged: set[int], paragraphs: list[str],
+) -> set[int]:
+    """The flags that are left once every unbroken run of flags that
+    takes in a time-skip line is taken out, the whole run.
+
+    For every model. A model that flags "Fifteen years later..." as an
+    author's note has taken the narration there for the author, and the
+    lines it flagged along with that one are the same mistake: on one
+    real run (claude-sonnet-4-6, the epilogue of a 35-chapter book) the
+    flags were the narrator's joke about how many years to skip and the
+    time skip under it, and the sweep then took the "Nineteen Years
+    Later..." above them, so the epilogue opened fifteen years on with
+    nothing to say so. Dropping only the flag on the time-skip line
+    would leave the two skips standing with the joke between them gone.
+
+    A note left in costs the reader a few lines. A flag past the end of
+    ``paragraphs`` is left for the caller's other checks. Returns a new
+    set; the input is not changed.
+    """
+    kept = set(flagged)
+    for index in sorted(flagged):
+        if not 0 <= index < len(paragraphs):
+            continue
+        if not is_time_skip_line(paragraphs[index]):
+            continue
+        first = index
+        while first - 1 in flagged:
+            first -= 1
+        last = index
+        while last + 1 in flagged:
+            last += 1
+        kept -= set(range(first, last + 1))
+    return kept
+
+
 def _sweep_is_a_note(block: set[int], paragraphs: list[str]) -> bool:
     """Whether the paragraphs a sweep would take, flags and all, can
-    be one block of notes: not story with people talking in it, and
-    not more than a note holds.
+    be one block of notes: not story with people talking in it, not
+    more than a note holds, and with no line in it that moves the story
+    on in time.
 
     A sweep fills in what lies between two flags and the chapter's
     edge on the guess that it is all one block. The windows it works
@@ -3818,6 +3891,8 @@ def _sweep_is_a_note(block: set[int], paragraphs: list[str]) -> bool:
     """
     from .exporters import _STORY_DIALOGUE_LINES, _is_note_sized, _word_count
 
+    if any(is_time_skip_line(paragraphs[index]) for index in block):
+        return False
     dialogue_lines = sum(
         1 for index in block if _opens_with_a_quote(paragraphs[index])
     )
