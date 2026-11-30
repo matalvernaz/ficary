@@ -8,8 +8,13 @@
   abandoned marks, reset the date it was added, and forgot when the
   update check had last asked the site about it. A file given its
   story's address by hand in Review Ambiguous lost the address. All of
-  that is kept now. Marks already lost to an earlier rescan cannot be
-  brought back.
+  that is kept now. Marks lost to an earlier rescan are no longer in
+  the index, but an older copy of it may still have them: Ficary keeps
+  up to ten, as library-index.json.backup-<date>.json beside the index,
+  taken before a library repair or a reorganise (never before a
+  rescan). `ficary --restore-index <copy>` puts one back, which also
+  undoes every change since; a rescan afterwards adds the stories
+  downloaded since.
 * A rescan no longer drops the stories in a folder it cannot open: one
   it has no permission for, or one on a network drive that is away for
   a moment. They keep their place in the list, and a copy of a story
