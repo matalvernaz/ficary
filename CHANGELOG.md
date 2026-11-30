@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.20.35 — 2026-11-30
 
 **Author's notes: a chapter's title said twice, "To be concluded", and time skips**
 
