@@ -45,6 +45,10 @@ class FileMetadata:
     "Updated" field ficary's exporters write into every file's metadata
     block; None when the file doesn't carry one or the date shape isn't
     recognised. Distinct from the local file's mtime."""
+    words: int | None = None
+    """How many words the story has, read back from the "Words" field
+    ficary's exporters write into every file's metadata block. None
+    when the file carries no such field, or it holds no plain number."""
 
 
 _HTML_DIV_WITH_CLASS_RE = re.compile(
@@ -525,6 +529,8 @@ def _fill_from_epub(path: Path, md: "FileMetadata") -> None:
             md.rating = kv.get("rating")
         if not md.updated:
             md.updated = _normalize_date(kv.get("updated"))
+        if md.words is None:
+            md.words = _word_count_from(kv.get("words"))
         break
 
 
@@ -561,6 +567,36 @@ def _normalize_date(raw: str | None) -> str | None:
         except ValueError:
             continue
     return None
+
+
+_WORD_COUNT_RE = re.compile(
+    r"""
+    (?: \d{1,3} (?P<between>[,.\s]) \d{3} (?: (?P=between) \d{3} ){0,3}   # 36,000   36.000   36 000
+      | \d{1,15}                                                            # 36000
+    )
+    (?= \s | $ )                                                            # then a word, or nothing,
+    (?! \s+ \d )                                                            # and not more of a number
+    """,
+    re.VERBOSE,
+)
+
+
+def _word_count_from(value) -> int | None:
+    """The whole number a "Words" field opens with, or None when it
+    does not open with one. The exporters write "36,000"; a site's own
+    figure can be "36000", "36.000" or "36 000", or carry a word after
+    it.
+
+    Never raises, and never makes a number of what is not one, or of the
+    first part of one that goes wrong further along ("1 234,567" is not
+    1). The field is whatever a site or another program wrote, and this
+    is called for every file that is scanned, updated or re-exported: an
+    error here stopped the whole file being read, and "1.5" was read as
+    15."""
+    match = _WORD_COUNT_RE.match(str(value or "").strip())
+    if match is None:
+        return None
+    return int(re.sub(r"\D", "", match.group()))
 
 
 def _merge_metadata_field(
@@ -622,6 +658,7 @@ def _fill_from_html(path: Path, md: "FileMetadata") -> None:
     _merge_metadata_field(md, "status", merged.get("status"))
     _merge_metadata_field(md, "rating", merged.get("rating"))
     _merge_metadata_field(md, "updated", _normalize_date(merged.get("updated")))
+    _merge_metadata_field(md, "words", _word_count_from(merged.get("words")))
 
     # Fandoms can live under any of several label aliases; take the
     # first populated one.
@@ -924,6 +961,8 @@ def _fill_from_txt(path: Path, md: "FileMetadata") -> None:
             md.rating = value
         elif label == "Updated":
             md.updated = _normalize_date(value)
+        elif label == "Words":
+            md.words = _word_count_from(value)
         elif label == "Source" and value.startswith(("http://", "https://")):
             md.source_url = value
 

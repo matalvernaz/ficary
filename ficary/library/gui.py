@@ -361,15 +361,6 @@ class LibraryFrame(wx.Frame):
         self.review_btn.Bind(wx.EVT_BUTTON, self._on_review)
         btn_row.Add(self.review_btn, 0, wx.RIGHT | wx.BOTTOM, 6)
 
-        self.browse_stories_btn = wx.Button(panel, label="&Open Story Browser...")
-        set_help(
-            self.browse_stories_btn,
-            "Open the library browser: a searchable list of every story "
-            "you can read, update, mark adult, abandon, or delete.",
-        )
-        self.browse_stories_btn.Bind(wx.EVT_BUTTON, self._on_open_browser)
-        btn_row.Add(self.browse_stories_btn, 0, wx.RIGHT | wx.BOTTOM, 6)
-
         # Cancel button sits next to Check for Updates so the stop
         # action is adjacent to the start action. Disabled unless a
         # run is in flight.
@@ -507,13 +498,6 @@ class LibraryFrame(wx.Frame):
         if dlg.ShowModal() == wx.ID_OK:
             self.adult_path_ctrl.SetValue(dlg.GetPath())
         dlg.Destroy()
-
-    def _on_open_browser(self, event: wx.Event) -> None:
-        """Open the library browser via the main window (single instance)."""
-        self._save_prefs()
-        opener = getattr(self.GetParent(), "_open_library_browser", None)
-        if callable(opener):
-            opener()
 
     def _append_status(self, line: str) -> None:
         self.status_ctrl.post_line(line)

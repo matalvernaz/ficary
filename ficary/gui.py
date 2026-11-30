@@ -619,7 +619,6 @@ class MainFrame(wx.Frame):
         self._search_frames = {}
         self._watchlist_frame = None
         self._library_frame = None
-        self._browser_frame = None
         self._reader_frame = None
         self._update_dialog = None  # live only while a self-update downloads
         # Per-session record of fandom-subfolder create decisions:
@@ -3128,7 +3127,7 @@ class MainFrame(wx.Frame):
         """Kick off a single-file update for a known path.
 
         Shared by File → Update (which picks the path via a dialog) and
-        the library browser's Check-for-Updates action, so both route
+        the story list's Check for Updates, so both route
         through the same source-URL detection, format pinning, merge-in-
         place, and per-site queueing.
 
@@ -3977,7 +3976,7 @@ class MainFrame(wx.Frame):
     def _auto_index_download(self, path):
         """Record a just-exported file in the library index when it
         landed inside a configured library (main or separate adult
-        root), so it shows up in Browse Library and the update tools
+        root), so it shows up in the story list and the update tools
         without waiting for the next manual Scan Library.
 
         Worker-thread safe (no wx); prefs reads off-main follow the
@@ -4350,7 +4349,7 @@ class MainFrame(wx.Frame):
                 self._set_busy(False)
 
     def _update_merged_series(self, url, scraper, *, update_path: Path, params, job):
-        """Update a Literotica series saved as one book (File > Update Existing File, or Update in the library browser): when the series has parts the book doesn't, download them all and rebuild it, old parts from the cache. Never loses a part: see cli._download_series_as_one. Returns the outcome and the sentence to leave in the status bar.
+        """Update a Literotica series saved as one book (File > Update Existing File, or Check for Updates in a story's menu): when the series has parts the book doesn't, download them all and rebuild it, old parts from the cache. Never loses a part: see cli._download_series_as_one. Returns the outcome and the sentence to leave in the status bar.
 
         Runs inside _run_download's try, which reports an error, a Stop, and ends ``job``.
         """
@@ -4873,19 +4872,27 @@ class MainFrame(wx.Frame):
             "and check for updates.",
         )
         self.Bind(wx.EVT_MENU, self._on_library_menu, library_item)
-        browse_item = library_menu.Append(
-            wx.ID_ANY, "&Browse Library...\tCtrl+B",
-            "Browse every downloaded story and open, update, re-export, "
-            "mark adult, abandon, or delete one.",
-        )
-        self.Bind(wx.EVT_MENU, self._open_library_browser, browse_item)
+        # "Browse Library" (Ctrl+B) stood here. It dated from when the
+        # story list was a window of its own, and since the list moved
+        # into this one it only put the cursor back on the list.
         # Was the Library window's Scan Library button only.
         import_item = library_menu.Append(
             wx.ID_ANY, f"&{IMPORT_EXISTING_FOLDER}...",
             "Read every story file in your library folder into the library, "
-            "including ones Ficary did not download.",
+            "including ones Ficary did not download. Stories already "
+            "listed stay listed.",
         )
         self.Bind(wx.EVT_MENU, self._on_import_existing_folder, import_item)
+        # Was a button under the story list. It is about the whole
+        # library, not about the selected story, so it belongs here, next
+        # to the other command that reads the folders, and each one's
+        # help line says how it differs from the other.
+        rescan_item = library_menu.Append(
+            wx.ID_ANY, "&Rescan Library Folders",
+            "Read the library folders again, and take off the list any "
+            "story whose file is no longer there.",
+        )
+        self.Bind(wx.EVT_MENU, self._on_rescan_library_menu, rescan_item)
         # Two commands, chosen by the maintainer: the quick one fetches
         # what is already known to be waiting (found at launch), the
         # other asks the sites about every story first.
@@ -5226,23 +5233,11 @@ class MainFrame(wx.Frame):
     def _notify_reader_frame_closed(self):
         self._reader_frame = None
 
-    def _open_library_browser(self, event=None):
-        """Focus the embedded library list (Browse Library / Ctrl+B).
-
-        The library now lives in the main window rather than a separate
-        browser window, so "Browse Library" refreshes it and drops focus
-        onto the list for keyboard/screen-reader users."""
-        panel = getattr(self, "library_panel", None)
-        if panel is None:
-            return
-        panel.reload()
-        panel.list_ctrl.SetFocus()
-        if panel.list_ctrl.GetItemCount() and panel.list_ctrl.GetFirstSelected() < 0:
-            panel.list_ctrl.Select(0)
-            panel.list_ctrl.Focus(0)
-
-    def _notify_browser_frame_closed(self):
-        self._browser_frame = None
+    def _on_rescan_library_menu(self, event):
+        """Library > Rescan Library Folders: read the folders again and
+        take stories whose files have gone off the story list. The list
+        does the work and says when it has finished."""
+        self.library_panel._on_rescan(event)
 
     def _on_soundscape_editor(self, event):
         """Open the soundscape editor (manage ambient audio definitions)."""

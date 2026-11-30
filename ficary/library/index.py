@@ -22,6 +22,7 @@ Schema is versioned. v1:
               "format": "epub|html|txt",
               "confidence": "high|medium|low",
               "chapter_count": N,
+              "word_count": N,         # optional — from the file's "Words" field
               "file_mtime": <float>,   # stat().st_mtime, for cache-invalidate
               "file_size": <int>,      # stat().st_size,  for cache-invalidate
               "last_checked": "<ISO-8601 UTC>",
@@ -468,6 +469,11 @@ class LibraryIndex:
                 "format": md.format,
                 "confidence": candidate.confidence.value,
                 "chapter_count": md.chapter_count,
+                # How many words the story has, from the file's own
+                # metadata block; None for a file that does not say.
+                # Entries recorded before this field existed have no
+                # such key until the file is scanned again.
+                "word_count": md.words,
                 # The story's last-updated date on the SOURCE SITE
                 # (YYYY-MM-DD, read from the file's metadata block) —
                 # not the local file's mtime. Deliberately NOT in the

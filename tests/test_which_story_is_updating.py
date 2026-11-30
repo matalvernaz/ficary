@@ -855,7 +855,7 @@ def test_the_library_windows_controls_all_fit_in_it(wx_app):
         controls = [
             library.scan_btn, library.reorg_btn, library.download_new_btn, library.update_btn,
             library.force_recheck_chk, library.refetch_all_chk, library.review_btn,
-            library.browse_stories_btn, library.cancel_btn, library.FindWindowById(wx.ID_CLOSE),
+            library.cancel_btn, library.FindWindowById(wx.ID_CLOSE),
         ]
         for control in controls:
             # Squeezed is as bad as off the edge: GTK shrinks what does

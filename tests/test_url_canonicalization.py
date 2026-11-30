@@ -100,6 +100,7 @@ class _FakeMeta:
         self.chapter_count = 1
         self.format = "html"
         self.updated = None
+        self.words = None
 
 
 class _FakeCandidate:

@@ -58,4 +58,4 @@ jobs:
         if: success() || failure()
         env:
           DISPLAY: windows
-        run: python -m pytest tests/test_library_story_menu.py tests/test_library_browser.py -v
+        run: python -m pytest tests/test_library_story_menu.py tests/test_library_browser.py tests/test_word_count_in_library.py -v

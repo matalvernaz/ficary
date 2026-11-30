@@ -1,5 +1,57 @@
 # Changelog
 
+## Unreleased
+
+**The story list: one Story Actions button, four columns, more in a story's menu**
+
+* The seven buttons under the story list (Open in Reader, Check for
+  Updates, Re-export, Copy Path, Mark Adult, Mark Abandoned, Delete)
+  are replaced by one, **Story Actions** (Alt+N). It opens the menu of
+  the story the cursor is on, the same one a right click, Shift+F10 or
+  the Applications key on the story opens, and everything those buttons
+  did is in that menu. The Tab key now makes seven stops in the main
+  window where it made fourteen, and no two of the list's controls
+  share an access key, where four letters were each claimed twice.
+* **Rescan** has moved from under the list to **Library > Rescan
+  Library Folders**. It says when it starts and when it has finished,
+  how many stories it found and how many files it could not read (the
+  Status log names them), or that it failed. The Library menu's help
+  lines say how it differs from Import Existing Folder: Rescan takes
+  off the list any story whose file is no longer there, Import leaves
+  the list as it is and adds to it.
+* A story's menu has four more commands: **Update with Fresh Copy**
+  (every chapter downloaded again, which until now was only under File
+  and asked for the file), **Open Containing Folder** (the file's
+  folder in the file manager, with the file picked out on Windows and
+  macOS), **Open Story Page in Browser** and **Copy Story Link**. The
+  last two are left out for a story that is not stored under a whole
+  web address. Opening a folder or a page is reported as asked for,
+  not as done: whether a window opened is not something Ficary is
+  told. On Linux and macOS, a file manager that answers that it could
+  not open the folder is reported.
+* The **Delete** key on a story asks the same question as Delete in
+  its menu. Delete with Shift, Ctrl or Alt held is left alone, and
+  letter keys in the list still jump to a title.
+* The list has four columns: Title, Author, Fandom and Story updated.
+  Format, Library and Added are in the Details box, which also gives
+  the story's **word count**, read from the story's file. A story
+  added before this release shows its word count after Library >
+  Rescan Library Folders; one whose file gives no count says so.
+* The Details box is tall enough for ten lines, where it showed seven
+  and a half. For a story whose title and fandom each fit on one line
+  that leaves only the file's path and the story's address to
+  scrolling.
+* In a window too short for everything, as with larger text on a small
+  screen, the Details box no longer ends up with no height at all. The
+  list keeps room for four stories and the Details box has the rest;
+  until now the list was given ten lines' worth first, whatever it
+  held, and the box got what was left, which could be nothing.
+* **Library > Browse Library (Ctrl+B)** and the Library window's
+  **Open Story Browser** button are gone. They dated from when the
+  story list was a window of its own, and since it moved into the main
+  window each only put the cursor back on the list. Message boxes from
+  the story list are titled "Library", no longer "Library Browser".
+
 ## 2.20.35 — 2026-11-30
 
 **Author's notes: a chapter's title said twice, "To be concluded", and time skips**

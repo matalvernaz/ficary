@@ -142,6 +142,12 @@ def _select_by_title(frame, title):
     raise AssertionError(f"{title!r} not in the visible rows")
 
 
+def _menu_labels(frame, row):
+    """The items of ``row``'s own menu, top to bottom, without the
+    separators."""
+    return [action.label for action in frame._story_actions(row) if action is not None]
+
+
 def _entry(root, url):
     """Fetch an index entry the way the browser reads it — by exact
     stored key from ``stories_in`` — rather than ``lookup_by_url``, which
@@ -172,7 +178,7 @@ def test_browser_adult_override_toggles(wx_app, monkeypatch, tmp_path):
         one = _select_by_title(frame, "One")
         assert one.is_adult is False and one.adult_overridden is False
 
-        frame._on_toggle_adult_flag(None)  # mark adult
+        frame._toggle_story_adult(one)  # mark adult
         entry = _entry(main_root, _FFN)
         assert entry["adult"] is True
         # With Show adult off, it drops out of the view.
@@ -184,7 +190,7 @@ def test_browser_adult_override_toggles(wx_app, monkeypatch, tmp_path):
         one = _select_by_title(frame, "One")
         assert one.is_adult is True and one.adult_overridden is True
 
-        frame._on_toggle_adult_flag(None)  # mark not adult
+        frame._toggle_story_adult(one)  # mark not adult
         entry = _entry(main_root, _FFN)
         assert entry["adult"] is False
         one = _select_by_title(frame, "One")
@@ -214,7 +220,7 @@ def test_browser_adult_override_beats_adult_site(wx_app, monkeypatch, tmp_path):
         spicy = _select_by_title(frame, "Spicy")  # Literotica → derived adult
         assert spicy.is_adult is True
 
-        frame._on_toggle_adult_flag(None)  # override to not-adult
+        frame._toggle_story_adult(spicy)  # override to not-adult
         entry = _entry(adult_root, _LIT)
         assert entry["adult"] is False
         spicy = _select_by_title(frame, "Spicy")
@@ -242,20 +248,21 @@ def test_browser_abandoned_toggle(wx_app, monkeypatch, tmp_path):
         two = _select_by_title(frame, "Two")
         assert two.is_abandoned is False
 
-        frame._on_toggle_abandoned(None)  # mark abandoned
+        frame._toggle_story_abandoned(two)  # mark abandoned
         entry = _entry(main_root, _AO3)
         assert entry.get("abandoned_at")
         two = _select_by_title(frame, "Two")
         assert two.is_abandoned is True
-        # Button relabels to the reverse action for the selected row.
-        assert "Revive" in frame.abandon_btn.GetLabel()
+        # The story's menu now offers the reverse.
+        assert "&Revive Story" in _menu_labels(frame, two)
+        assert "Mark A&bandoned" not in _menu_labels(frame, two)
 
-        frame._on_toggle_abandoned(None)  # revive
+        frame._toggle_story_abandoned(two)  # revive
         entry = _entry(main_root, _AO3)
         assert "abandoned_at" not in entry
         two = _select_by_title(frame, "Two")
         assert two.is_abandoned is False
-        assert "Mark" in frame.abandon_btn.GetLabel()
+        assert "Mark A&bandoned" in _menu_labels(frame, two)
     finally:
         frame.Destroy()
         parent.Destroy()
@@ -263,7 +270,7 @@ def test_browser_abandoned_toggle(wx_app, monkeypatch, tmp_path):
 
 def test_browser_sorting(wx_app, monkeypatch, tmp_path):
     """The Sort-by dropdown and column-header clicks reorder the list;
-    the Added column carries the index's added_at date."""
+    the Details box carries the index's added_at date."""
     from ficary.library.browser import LibraryBrowserFrame, _SORT_CHOICES
 
     main_root = tmp_path / "lib"
@@ -288,8 +295,9 @@ def test_browser_sorting(wx_app, monkeypatch, tmp_path):
         frame.sort_ctrl.SetSelection(newest_i)
         frame._on_sort_choice(None)
         assert [r.title for r in frame._visible] == ["Spicy", "Two", "One"]
-        # Added column shows the date part.
-        assert frame.list_ctrl.GetItemText(0, 5) == "2026-07-09"
+        # Details show the date part of when the story was added. It
+        # is no longer a column of the list.
+        assert "Added: 2026-07-09" in frame._summary_text(frame._visible[0])
 
         # Header click on Author sorts ascending by author (A, B, C).
         class _FakeColEvent:
@@ -332,15 +340,15 @@ def test_browser_sort_by_story_updated(wx_app, monkeypatch, tmp_path):
         frame._on_sort_choice(None)
         # Two (07-10) > One (06-01) > Spicy (no date, sorts last).
         assert [r.title for r in frame._visible] == ["Two", "One", "Spicy"]
-        # The Updated column shows the date part; blank when unknown.
-        assert frame.list_ctrl.GetItemText(0, 6) == "2026-07-10"
-        assert frame.list_ctrl.GetItemText(2, 6) == ""
-        # Header click on Updated defaults to newest-first too.
+        # The Story updated column shows the date part; blank when unknown.
+        assert frame.list_ctrl.GetItemText(0, 3) == "2026-07-10"
+        assert frame.list_ctrl.GetItemText(2, 3) == ""
+        # Header click on Story updated defaults to newest-first too.
         class _FakeColEvent:
             def __init__(self, col): self._col = col
             def GetColumn(self): return self._col
         frame._on_col_click(_FakeColEvent(0))  # move off (title)
-        frame._on_col_click(_FakeColEvent(6))  # Updated column
+        frame._on_col_click(_FakeColEvent(3))  # Story updated column
         assert [r.title for r in frame._visible] == ["Two", "One", "Spicy"]
     finally:
         frame.Destroy()
@@ -389,8 +397,8 @@ def test_browser_rows_missing_added_at_sort_last_on_newest(wx_app, monkeypatch, 
         frame.sort_ctrl.SetSelection(newest_i)
         frame._on_sort_choice(None)
         assert [r.title for r in frame._visible] == ["Dated", "Undated"]
-        # Undated rows show an empty Added cell, not a fake date.
-        assert frame.list_ctrl.GetItemText(1, 5) == ""
+        # An undated story's Details say so, with no made-up date.
+        assert "Added: (unknown)" in frame._summary_text(frame._visible[1])
     finally:
         frame.Destroy()
         parent.Destroy()
@@ -416,18 +424,25 @@ def test_browser_reexport_roundtrip(wx_app, tmp_path):
 
 def test_main_frame_embeds_library_panel(wx_app):
     """Library-first: the list lives in the main window as
-    ``library_panel``, and Browse Library (Ctrl+B) focuses it rather than
-    opening a separate window."""
+    ``library_panel``. Browse Library, which had only put the cursor back
+    on the list since then, is gone from the Library menu, and Rescan
+    Library Folders is there in place of the button the list had."""
     from ficary.gui import MainFrame
     from ficary.library.browser import LibraryPanel
 
     frame = MainFrame()
     try:
         assert isinstance(frame.library_panel, LibraryPanel)
-        # No separate browser window is spawned any more.
-        frame._open_library_browser()
-        assert frame._browser_frame is None
-        assert frame.library_panel.list_ctrl.HasFocus() or True  # focus is best-effort headless
+        # Nothing opens the list as a window of its own any more, so the
+        # main window keeps no track of one.
+        assert not hasattr(frame, "_browser_frame")
+        assert not hasattr(frame, "_notify_browser_frame_closed")
+        menu_bar = frame.GetMenuBar()
+        library_menu = menu_bar.GetMenu(menu_bar.FindMenu("Library"))
+        labels = [item.GetItemLabelText() for item in library_menu.GetMenuItems()]
+        assert "Browse Library..." not in labels
+        assert "Rescan Library Folders" in labels
+        assert not hasattr(frame, "_open_library_browser")
         # The refresh hook a download fires is safe to call directly.
         frame._refresh_library_panel()
     finally:
@@ -514,7 +529,7 @@ def test_reload_keeps_the_selected_row_and_edits_cells_in_place(
         assert rebuilt == [], "same rows in the same order: no rebuild"
         assert frame.list_ctrl.GetFirstSelected() == idx_two
         assert frame.list_ctrl.GetFocusedItem() == idx_two
-        assert frame.list_ctrl.GetItemText(idx_two, 6) == "2026-09-16"
+        assert frame.list_ctrl.GetItemText(idx_two, 3) == "2026-09-16"
         assert "Story updated: 2026-09-16" in frame.summary_ctrl.GetValue()
     finally:
         frame.Destroy()
@@ -606,13 +621,13 @@ def test_search_typing_is_debounced(wx_app, monkeypatch, tmp_path):
         parent.Destroy()
 
 
-def test_summary_and_button_labels_only_rewrite_when_they_change(
+def test_details_are_only_rewritten_when_they_change(
     wx_app, monkeypatch, tmp_path,
 ):
     """Arrowing raises the focused and the selected event for the same
-    row; each used to rewrite the details pane and both toggle-button
-    labels, and every rewrite is an event the screen reader has to
-    process. The second pass over an unchanged row must be a no-op."""
+    row; each used to rewrite the details pane, and every rewrite is an
+    event the screen reader has to process. The second pass over an
+    unchanged row must be a no-op."""
     from ficary.library.browser import LibraryBrowserFrame
 
     main_root = tmp_path / "lib"
@@ -629,9 +644,6 @@ def test_summary_and_button_labels_only_rewrite_when_they_change(
         writes = []
         monkeypatch.setattr(
             frame.summary_ctrl, "SetValue", lambda text: writes.append(text),
-        )
-        monkeypatch.setattr(
-            frame.adult_btn, "SetLabel", lambda text: writes.append(text),
         )
         frame._update_summary(row)
         assert writes == []

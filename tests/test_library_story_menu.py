@@ -17,6 +17,7 @@ Skips when wxPython isn't installed or there is no display (run under
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -140,6 +141,7 @@ class _Library:
         self.spoken: list[str] = []
         self.opened_in_reader: list[str] = []
         self.updates_asked_for: list[str] = []
+        self.update_options: list[dict] = []
         self.update_problem: str | None = None
         self.main = wx.Frame(None)
         self.main._log = self.logged.append
@@ -150,6 +152,7 @@ class _Library:
 
         def begin_update(path, **options):
             self.updates_asked_for.append(path)
+            self.update_options.append(options)
             return self.update_problem
 
         self.main._begin_update_for_path = begin_update
@@ -238,6 +241,35 @@ class _Library:
         event.SetIndex(index)
         self.list.GetEventHandler().ProcessEvent(event)
 
+    def press_key(self, key_code: int, *, shift: bool = False, control: bool = False, alt: bool = False) -> bool:
+        """What the list is sent for a key pressed on a story, with
+        whatever was held at the time. Returns whether the key was left
+        for the list to deal with itself."""
+        event = wx.KeyEvent(wx.wxEVT_KEY_DOWN)
+        event.SetEventObject(self.list)
+        event.SetId(self.list.GetId())
+        event.SetKeyCode(key_code)
+        event.SetShiftDown(shift)
+        event.SetControlDown(control)
+        event.SetAltDown(alt)
+        return not self.list.GetEventHandler().ProcessEvent(event)
+
+    def press_story_actions(self) -> None:
+        """What the Story Actions button raises when it is pressed."""
+        button = self.panel.actions_btn
+        event = wx.CommandEvent(wx.wxEVT_BUTTON, button.GetId())
+        event.SetEventObject(button)
+        button.GetEventHandler().ProcessEvent(event)
+
+    def clipboard_text(self) -> str:
+        copied = wx.TextDataObject()
+        assert wx.TheClipboard.Open()
+        try:
+            assert wx.TheClipboard.GetData(copied)
+        finally:
+            wx.TheClipboard.Close()
+        return copied.GetText()
+
     def add_story_that_sorts_first(self) -> None:
         """A download finishing in the background: a new story at the top
         of the list, so every other story moves down a row."""
@@ -275,9 +307,14 @@ def test_a_storys_menu_holds_what_can_be_done_to_it_in_order(library):
     assert _menu_labels(library.panel, library.row("Charlie")) == [
         "&Open in Reader",
         "Check for &Updates",
+        "Update with Fres&h Copy",
         "Re-&export...",
         None,
+        "Open Containing &Folder",
+        "Open Story Page in Bro&wser",
+        None,
         "Copy &Path",
+        "Copy Story &Link",
         None,
         "Mark &Adult",
         "Mark A&bandoned",
@@ -295,8 +332,13 @@ def test_a_plain_text_story_is_offered_neither_the_reader_nor_re_export(
     try:
         assert _menu_labels(library.panel, library.row("Bravo")) == [
             "Check for &Updates",
+            "Update with Fres&h Copy",
+            None,
+            "Open Containing &Folder",
+            "Open Story Page in Bro&wser",
             None,
             "Copy &Path",
+            "Copy Story &Link",
             None,
             "Mark &Adult",
             "Mark A&bandoned",
@@ -608,13 +650,7 @@ def test_copy_path_copies_it_logs_it_and_says_so_in_two_words(library):
 
     library.panel._copy_story_path(row)
 
-    copied = wx.TextDataObject()
-    assert wx.TheClipboard.Open()
-    try:
-        assert wx.TheClipboard.GetData(copied)
-    finally:
-        wx.TheClipboard.Close()
-    assert copied.GetText() == row.abs_path
+    assert library.clipboard_text() == row.abs_path
     assert library.logged == [f"Copied path: {row.abs_path}"]
     assert library.spoken == ["Path copied."], "a path is too long to have read out"
 
@@ -630,12 +666,25 @@ def test_a_clipboard_in_use_is_said_and_nothing_is_claimed(library, monkeypatch)
     assert library.spoken == [] and library.logged == []
 
 
+@pytest.mark.parametrize(("copy", "what"), [("_copy_story_path", "path"), ("_copy_story_link", "link")])
+def test_a_clipboard_that_refuses_the_text_is_said_and_nothing_is_claimed(library, monkeypatch, copy, what):
+    """Getting the clipboard open is not the text getting onto it."""
+    monkeypatch.setattr(wx.TheClipboard, "SetData", lambda data: False)
+
+    getattr(library.panel, copy)(library.put_cursor_on("Bravo"))
+
+    assert len(library.boxes) == 1
+    assert f"the {what} was not copied" in library.boxes[0][0]
+    assert library.spoken == [] and library.logged == []
+
+
 def test_an_update_that_was_queued_is_said_and_needs_no_box_dismissed(library):
     row = library.put_cursor_on("Bravo")
 
     library.panel._update_story(row)
 
     assert library.updates_asked_for == [row.abs_path]
+    assert library.update_options == [{"refetch_all": False}]
     assert library.boxes == []
     assert library.spoken == ["Update check queued for Bravo."]
     assert library.logged == [], "the update writes its own lines in the log"
@@ -648,7 +697,7 @@ def test_an_update_that_could_not_start_says_why_and_claims_nothing(library):
     library.panel._update_story(library.put_cursor_on("Bravo"))
 
     assert library.boxes == [
-        ("Could not start the update:\n\nNo source address is recorded in this file.", "Library Browser"),
+        ("Could not start the update:\n\nNo source address is recorded in this file.", "Library"),
     ]
     assert library.spoken == []
     assert "queued" not in library.panel.count_ctrl.GetLabel()
@@ -808,13 +857,112 @@ def test_a_second_rescan_does_not_start_while_one_is_running(library, monkeypatc
     monkeypatch.setattr(browser, "threading", SimpleNamespace(Thread=workers))
 
     library.panel._on_rescan(None)
+    assert library.spoken == ["Rescan started."]
     library.panel._on_rescan(None)
     assert workers.asked_for == 1
+    assert [text for text, _ in library.boxes] == [
+        "The library folders are still being read from the last time this was asked for.",
+    ]
 
     monkeypatch.setattr(library.panel, "reload", lambda: None)
     library.panel._rescan_done(None)
+    # Five in the main library and one in the adult one.
+    assert library.spoken[-1] == "Rescan finished: 6 stories in the library."
     library.panel._on_rescan(None)
     assert workers.asked_for == 2
+
+
+def test_a_rescan_that_fails_does_not_leave_the_list_saying_it_is_still_reading(library, monkeypatch):
+    from types import SimpleNamespace
+
+    from ficary.library import browser
+
+    monkeypatch.setattr(browser, "threading", SimpleNamespace(Thread=_ThreadsNotStarted()))
+    library.panel._on_rescan(None)
+    assert library.panel.count_ctrl.GetLabel() == "Reading the library folders again..."
+
+    library.panel._rescan_done("the disk went away")
+
+    assert library.panel.count_ctrl.GetLabel() == "Rescan failed: the disk went away"
+    assert library.logged[-1] == "Rescan failed: the disk went away"
+    assert [text for text, _ in library.boxes] == ["Rescan failed:\n\nthe disk went away"]
+    assert library.spoken == ["Rescan started."], "the box is what is read out"
+    # And another can be asked for.
+    library.panel._on_rescan(None)
+    assert library.panel.count_ctrl.GetLabel() == "Reading the library folders again..."
+
+
+def test_a_rescan_says_how_many_files_it_could_not_read_and_the_log_names_them(library, monkeypatch):
+    """A file that cannot be read keeps the entry it had, or is left out
+    if it had none. "Rescan finished" alone said nothing of either."""
+    monkeypatch.setattr(library.panel, "reload", lambda: None)
+    unread = [(Path("/lib/Broken One.epub"), "not a zip file"), (Path("/lib/Broken Two.html"), "no title")]
+
+    library.panel._rescan_done(None, unread)
+
+    finished = "Rescan finished: 6 stories in the library. 2 files could not be read; the Status log names them."
+    assert library.panel.count_ctrl.GetLabel() == finished
+    assert library.spoken == [finished]
+    assert library.logged == [
+        finished,
+        f"  Could not read {Path('/lib/Broken One.epub')}: not a zip file",
+        f"  Could not read {Path('/lib/Broken Two.html')}: no title",
+    ]
+
+
+def test_a_rescan_that_read_everything_says_nothing_of_unread_files(library, monkeypatch):
+    monkeypatch.setattr(library.panel, "reload", lambda: None)
+
+    library.panel._rescan_done(None, [])
+
+    assert library.logged == ["Rescan finished: 6 stories in the library."]
+
+
+def test_a_long_run_of_unread_files_is_cut_short_in_the_log(library, monkeypatch):
+    from ficary.library import browser
+
+    monkeypatch.setattr(library.panel, "reload", lambda: None)
+    unread = [(Path(f"/lib/Broken {number}.epub"), "not a zip file") for number in range(browser.UNREAD_FILES_LOGGED + 3)]
+
+    library.panel._rescan_done(None, unread)
+
+    assert len(library.logged) == 1 + browser.UNREAD_FILES_LOGGED + 1
+    assert library.logged[-1] == "  ... and 3 more"
+
+
+class _ThreadsRunAtOnce:
+    """Stands in for ``threading.Thread``: the work is done where it is
+    started, so a test sees what the worker did."""
+
+    def __init__(self, target=None, args=(), daemon=None):
+        self._target = target
+        self._args = args
+
+    def start(self):
+        self._target(*self._args)
+
+
+def test_the_files_each_folders_scan_could_not_read_reach_the_end_of_the_rescan(library, monkeypatch):
+    """The scans' results were thrown away, so nothing they said got as
+    far as the line that says the rescan has finished."""
+    from types import SimpleNamespace
+
+    from ficary.library import browser, scanner
+
+    def scan(root, **options):
+        return SimpleNamespace(error_files=[(Path(root) / "Broken.epub", "not a zip file")])
+
+    monkeypatch.setattr(scanner, "scan", scan)
+    monkeypatch.setattr(browser, "threading", SimpleNamespace(Thread=_ThreadsRunAtOnce))
+    monkeypatch.setattr(wx, "CallAfter", lambda function, *arguments: function(*arguments))
+    monkeypatch.setattr(library.panel, "reload", lambda: None)
+
+    library.panel._on_rescan(None)
+
+    # One from the main library's folder and one from the adult one's.
+    assert "2 files could not be read" in library.panel.count_ctrl.GetLabel()
+    assert f"  Could not read {library.main_root / 'Broken.epub'}: not a zip file" in library.logged
+    assert f"  Could not read {library.adult_root / 'Broken.epub'}: not a zip file" in library.logged
 
 
 # ── Enter ──────────────────────────────────────────────────────────────
@@ -840,7 +988,7 @@ def test_enter_on_a_plain_text_story_explains_and_does_nothing_else(
         assert library.opened_in_reader == []
         assert library.updates_asked_for == []
         assert library.boxes == [
-            ("The reader opens EPUB and HTML stories; this is a .txt.", "Library Browser"),
+            ("The reader opens EPUB and HTML stories; this is a .txt.", "Library"),
         ]
     finally:
         library.close()
@@ -863,3 +1011,640 @@ def test_the_main_window_hands_back_what_stopped_an_update(wx_app, tmp_path):
         assert f"Error: {problem}" in logged
     finally:
         frame.Destroy()
+
+
+# ── The Story Actions button ───────────────────────────────────────────
+
+
+def test_the_story_list_has_one_button_for_all_of_it(library):
+    """Seven buttons stood under the list, one for each action, and an
+    eighth for Rescan. (Close belongs to the window these tests put the
+    list in.)"""
+    buttons = [child.GetLabel() for child in library.panel.GetChildren() if isinstance(child, wx.Button)]
+    assert buttons == ["Story Actio&ns", "&Close"]
+
+
+def test_story_actions_opens_the_selected_storys_menu_under_the_button(library):
+    library.put_cursor_on("Delta")
+    library.choose = "Mark A&bandoned"
+
+    library.press_story_actions()
+
+    assert len(library.menus) == 1
+    labels, position = library.menus[0]
+    assert labels[0] == "&Open in Reader"
+    button = library.panel.actions_btn.GetScreenRect()
+    assert position == library.list.ScreenToClient(wx.Point(button.x, button.y + button.height))
+    assert library.entry("Delta").get("abandoned_at")
+
+
+def test_story_actions_is_about_the_story_the_screen_reader_is_on(library, monkeypatch):
+    """The focus can be on one story while another is selected. The
+    Details box follows the focus, so the button's menu must be about
+    that story too. It was about the selected one, while Shift+F10 and
+    Delete were about the focused one."""
+    library.put_cursor_on("Alpha")
+    monkeypatch.setattr(library.list, "GetFocusedItem", lambda: library.index_of("Delta"))
+    library.choose = "Mark A&bandoned"
+
+    library.press_story_actions()
+
+    assert library.entry("Delta").get("abandoned_at")
+    assert not library.entry("Alpha").get("abandoned_at")
+
+
+def test_with_no_row_focused_the_selected_story_is_the_one(library, monkeypatch):
+    """Windows' own list can have a selected row and no focused one:
+    selecting a row there does not move the focus to it."""
+    library.put_cursor_on("Delta")
+    monkeypatch.setattr(library.list, "GetFocusedItem", lambda: -1)
+    library.choose = "Mark A&bandoned"
+
+    library.press_story_actions()
+
+    assert library.entry("Delta").get("abandoned_at")
+
+
+def test_with_no_story_selected_the_button_is_still_about_the_focused_one(library):
+    """A click on blank space takes the selection off every story and
+    leaves the focus on one. Shift+F10 and Delete went on working there
+    and the button went grey."""
+    index = library.index_of("Charlie")
+    library.put_cursor_on("Charlie")
+    library.list.Select(index, 0)
+    assert library.list.GetFirstSelected() == -1 and library.list.GetFocusedItem() == index
+
+    assert library.panel.actions_btn.IsEnabled()
+    library.press_story_actions()
+
+    assert len(library.menus) == 1
+    assert library.cursor_is_on() == "Charlie", "opening the menu selects the story it is about"
+
+
+def test_story_actions_is_greyed_while_no_story_is_listed(library):
+    assert library.panel.actions_btn.IsEnabled()
+
+    library.panel.search_ctrl.SetValue("no story is called this")
+    library.panel._apply_filter()
+    assert not library.panel.actions_btn.IsEnabled()
+    library.press_story_actions()
+    # And called directly, where an error would not be swallowed on its
+    # way out of the button.
+    library.panel._on_story_actions(None)
+    assert library.menus == []
+
+    library.panel.search_ctrl.SetValue("")
+    library.panel._apply_filter()
+    assert library.panel.actions_btn.IsEnabled()
+
+
+def test_a_re_export_under_way_does_not_grey_the_button(library, monkeypatch):
+    """Only Re-export waits for the one that is running."""
+    from types import SimpleNamespace
+
+    from ficary.library import browser
+
+    monkeypatch.setattr(browser, "threading", SimpleNamespace(Thread=_ThreadsNotStarted()))
+    bravo = library.put_cursor_on("Bravo")
+
+    library.panel._run_reexport(bravo, Path(bravo.abs_path), "html")
+
+    assert library.panel.actions_btn.IsEnabled()
+
+
+def test_story_actions_has_an_access_key_nothing_else_in_the_main_window_claims(wx_app):
+    """Four letters were each claimed twice in this window, and a letter
+    claimed twice only moves between its two owners."""
+    from ficary.gui import MainFrame
+
+    def access_key(label):
+        return label[label.index("&") + 1].lower() if "&" in label else None
+
+    frame = MainFrame()
+    try:
+        button = frame.library_panel.actions_btn
+        claimed = []
+
+        def collect(window):
+            for child in window.GetChildren():
+                if isinstance(child, wx.TopLevelWindow):
+                    continue
+                if child is not button and isinstance(child, (wx.StaticText, wx.Button, wx.CheckBox)):
+                    claimed.append(access_key(child.GetLabel()))
+                collect(child)
+
+        collect(frame)
+        menu_bar = frame.GetMenuBar()
+        claimed += [access_key(menu_bar.GetMenuLabel(index)) for index in range(menu_bar.GetMenuCount())]
+        assert access_key(button.GetLabel()) == "n"
+        assert "n" not in claimed
+    finally:
+        frame.Destroy()
+
+
+def test_rescan_is_in_the_library_menu_and_runs_the_lists_rescan(wx_app, monkeypatch):
+    from ficary.gui import MainFrame
+
+    frame = MainFrame()
+    try:
+        asked = []
+        monkeypatch.setattr(frame.library_panel, "_on_rescan", asked.append)
+        menu_bar = frame.GetMenuBar()
+        library_menu = menu_bar.GetMenu(menu_bar.FindMenu("Library"))
+        rescan = next(item for item in library_menu.GetMenuItems() if item.GetItemLabelText() == "Rescan Library Folders")
+        chosen = wx.CommandEvent(wx.wxEVT_MENU, rescan.GetId())
+        chosen.SetEventObject(frame)
+
+        frame.GetEventHandler().ProcessEvent(chosen)
+
+        assert len(asked) == 1
+    finally:
+        frame.Destroy()
+
+
+# ── The Delete key ─────────────────────────────────────────────────────
+
+
+def test_delete_on_a_story_asks_before_deleting_it(library):
+    library.put_cursor_on("Charlie")
+    library.answers["from disk?"] = wx.NO
+
+    library.press_key(wx.WXK_DELETE)
+
+    assert "“Charlie”" in library.boxes[0][0]
+    assert (library.main_root / "Charlie - Someone.epub").exists()
+
+    library.answers["from disk?"] = wx.YES
+    library.press_key(wx.WXK_NUMPAD_DELETE)
+
+    assert not (library.main_root / "Charlie - Someone.epub").exists()
+    assert library.cursor_is_on() == "Delta"
+
+
+def test_delete_is_about_the_story_the_screen_reader_is_on(library, monkeypatch):
+    """On Windows' own list the focus can be on one row while another is
+    selected. The key is pressed on the focused one."""
+    library.put_cursor_on("Alpha")
+    monkeypatch.setattr(library.list, "GetFocusedItem", lambda: library.index_of("Delta"))
+    library.answers["from disk?"] = wx.NO
+
+    library.press_key(wx.WXK_DELETE)
+
+    assert "“Delta”" in library.boxes[0][0]
+
+
+def test_every_other_key_is_left_to_the_list(library):
+    """Letters are how a long list is searched by typing a title."""
+    library.put_cursor_on("Charlie")
+
+    left_to_the_list = library.press_key(ord("D"))
+
+    assert left_to_the_list
+    assert library.boxes == []
+
+
+@pytest.mark.parametrize("held", ["shift", "control", "alt"])
+@pytest.mark.parametrize("key_code", [wx.WXK_DELETE, wx.WXK_NUMPAD_DELETE])
+def test_delete_with_another_key_held_is_left_to_the_list(library, held, key_code):
+    """Shift+Delete and Ctrl+Delete are other keys."""
+    library.put_cursor_on("Charlie")
+    library.answers["from disk?"] = wx.NO
+
+    left_to_the_list = library.press_key(key_code, **{held: True})
+
+    assert left_to_the_list
+    assert library.boxes == []
+
+
+class _KeyPressed:
+    """A key event for calling the handler directly, where an error is
+    not swallowed on its way out of the list."""
+
+    def __init__(self, key_code: int, *, still_held: bool = False):
+        self._key_code = key_code
+        self._still_held = still_held
+        self.left_to_the_list = False
+
+    def GetKeyCode(self) -> int:
+        return self._key_code
+
+    def HasAnyModifiers(self) -> bool:
+        return False
+
+    def IsAutoRepeat(self) -> bool:
+        return self._still_held
+
+    def Skip(self) -> None:
+        self.left_to_the_list = True
+
+
+def test_a_press_is_not_thrown_away_on_the_events_word_that_it_is_a_repeat(library):
+    """wx sets a key event's "this is a held key repeating" mark on
+    Windows only. On GTK it is always no, and on a Mac it is never set,
+    so it holds whatever was in memory. Trusting it would have Delete do
+    nothing on a Mac, some of the time. The question is what stops a
+    held key: it takes the keyboard while it is up."""
+    library.put_cursor_on("Charlie")
+    library.answers["from disk?"] = wx.NO
+    said_to_be_a_repeat = _KeyPressed(wx.WXK_DELETE, still_held=True)
+
+    library.panel._on_list_key(said_to_be_a_repeat)
+
+    assert not said_to_be_a_repeat.left_to_the_list
+    assert "“Charlie”" in library.boxes[0][0]
+
+
+def test_delete_with_no_story_listed_does_nothing(library):
+    library.panel.search_ctrl.SetValue("no story is called this")
+    library.panel._apply_filter()
+
+    library.press_key(wx.WXK_DELETE)
+    library.panel._on_list_key(_KeyPressed(wx.WXK_DELETE))
+
+    assert library.boxes == []
+
+
+# ── What was added to a story's menu ───────────────────────────────────
+
+
+def test_update_with_fresh_copy_asks_for_every_chapter_again(library):
+    row = library.put_cursor_on("Bravo")
+
+    library.panel._update_story_with_fresh_copy(row)
+
+    assert library.updates_asked_for == [row.abs_path]
+    assert library.update_options == [{"refetch_all": True}]
+    assert library.spoken == ["Fresh copy queued for Bravo."]
+    assert library.logged == []
+
+
+def test_open_containing_folder_shows_the_file_and_leaves_the_talking_to_the_file_manager(library, monkeypatch):
+    from types import SimpleNamespace
+
+    from ficary.library import browser
+
+    shown = []
+    # Nothing handed back, as on Windows: Explorer's answer says nothing.
+    monkeypatch.setattr(browser, "show_in_file_manager", shown.append)
+    workers = _ThreadsNotStarted()
+    monkeypatch.setattr(browser, "threading", SimpleNamespace(Thread=workers))
+    row = library.put_cursor_on("Bravo")
+
+    library.panel._open_story_folder(row)
+
+    assert shown == [Path(row.abs_path)]
+    assert library.spoken == [], "the file manager's own window is being read out"
+    # Asked, not opened: that it was asked is all that is known.
+    assert library.logged == [f"Asked the file manager for the folder of “Bravo”: {Path(row.abs_path).parent}"]
+    assert workers.asked_for == 0, "nothing to wait for"
+
+
+class _Launcher:
+    """Stands in for the program asked to open a folder. ``in_time`` is
+    what it answers if it ends within the wait, None if it is still
+    running then; ``later`` is what it answers when it does end."""
+
+    def __init__(self, in_time, later=0):
+        self.in_time = in_time
+        self.later = later
+        self.waits = []
+
+    def wait(self, timeout=None):
+        import subprocess
+
+        self.waits.append(timeout)
+        if timeout is None:
+            return self.later
+        if self.in_time is None:
+            raise subprocess.TimeoutExpired("xdg-open", timeout)
+        return self.in_time
+
+
+def test_where_the_launchers_answer_means_something_it_is_waited_for_off_the_windows_thread(library, monkeypatch):
+    from types import SimpleNamespace
+
+    from ficary.library import browser
+
+    launcher = _Launcher(0)
+    monkeypatch.setattr(browser, "show_in_file_manager", lambda path: launcher)
+    workers = _ThreadsNotStarted()
+    monkeypatch.setattr(browser, "threading", SimpleNamespace(Thread=workers))
+
+    library.panel._open_story_folder(library.put_cursor_on("Bravo"))
+
+    assert workers.asked_for == 1
+    assert launcher.waits == [], "not waited for on the window's own thread"
+
+
+def test_a_file_manager_that_starts_and_then_fails_is_said(library, monkeypatch):
+    """xdg-open starts whether or not there is anything to open a folder
+    with. "Opened" was reported as soon as it had started, and not said
+    aloud, so someone listening got neither a window nor a word."""
+    from ficary.library import browser
+
+    monkeypatch.setattr(wx, "CallAfter", lambda function, *arguments: function(*arguments))
+    folder = Path(library.put_cursor_on("Bravo").abs_path).parent
+
+    library.panel._wait_for_launcher(_Launcher(4), folder)
+
+    assert len(library.boxes) == 1
+    assert "could not open the folder" in library.boxes[0][0]
+    assert str(folder) in library.boxes[0][0]
+    assert library.logged == [f"The file manager could not open the folder: {folder}"]
+
+
+def test_a_launcher_that_ends_content_says_nothing_more(library, monkeypatch):
+    monkeypatch.setattr(wx, "CallAfter", lambda function, *arguments: function(*arguments))
+
+    library.panel._wait_for_launcher(_Launcher(0), Path("/some/folder"))
+
+    assert library.boxes == [] and library.logged == []
+
+
+def test_a_launcher_still_running_after_the_wait_is_never_reported_on(library, monkeypatch):
+    """xdg-open can stay until the window it opened is closed. Whatever
+    it answers then, minutes later, is not news about opening it."""
+    from ficary.library import browser
+
+    monkeypatch.setattr(wx, "CallAfter", lambda function, *arguments: function(*arguments))
+    launcher = _Launcher(None, later=1)
+
+    library.panel._wait_for_launcher(launcher, Path("/some/folder"))
+
+    assert library.boxes == [] and library.logged == []
+    # Waited for a while, then left to end in its own time.
+    assert launcher.waits == [browser.LAUNCHER_WAIT_SECONDS, None]
+
+
+def test_a_file_manager_that_will_not_start_is_said_and_nothing_is_claimed(library, monkeypatch):
+    from ficary.library import browser
+
+    def will_not_start(path):
+        raise OSError("no file manager here")
+
+    monkeypatch.setattr(browser, "show_in_file_manager", will_not_start)
+
+    library.panel._open_story_folder(library.put_cursor_on("Bravo"))
+
+    assert "Could not open the folder" in library.boxes[0][0]
+    assert "no file manager here" in library.boxes[0][0]
+    assert library.logged == [] and library.spoken == []
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin", "linux"])
+def test_the_file_manager_is_asked_in_each_systems_own_way(monkeypatch, tmp_path, platform):
+    from types import SimpleNamespace
+
+    from ficary.library import browser
+
+    started = []
+    monkeypatch.setattr(browser, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setattr(browser, "subprocess", SimpleNamespace(Popen=lambda command: started.append(command) or "the program started"))
+    path = tmp_path / "Fandom Name" / "A Story - Someone.epub"
+
+    handed_back = browser.show_in_file_manager(path)
+
+    expected = {
+        # One string: Explorer wants the quotation marks inside the argument.
+        "win32": f'explorer /select,"{path}"',
+        "darwin": ["open", "-R", str(path)],
+        "linux": ["xdg-open", str(path.parent)],
+    }
+    assert started == [expected[platform]]
+    # The program is handed back where what it answers on ending says
+    # whether the folder opened. Explorer answers 1 either way.
+    assert handed_back == (None if platform == "win32" else "the program started")
+
+
+def test_open_story_page_opens_its_address_in_the_browser(library, monkeypatch):
+    from types import SimpleNamespace
+
+    from ficary.library import browser
+
+    opened = []
+    monkeypatch.setattr(browser, "webbrowser", SimpleNamespace(open=lambda address: opened.append(address) or True))
+
+    library.panel._open_story_page(library.put_cursor_on("Bravo"))
+
+    assert opened == [_url("Bravo")]
+    assert library.boxes == []
+    assert library.spoken == [], "the browser's own window is being read out"
+    assert library.logged == [f"Asked the browser for the page of “Bravo”: {_url('Bravo')}"]
+
+
+def test_with_no_browser_to_open_the_address_is_given_instead(library, monkeypatch):
+    from types import SimpleNamespace
+
+    from ficary.library import browser
+
+    monkeypatch.setattr(browser, "webbrowser", SimpleNamespace(open=lambda address: False))
+
+    library.panel._open_story_page(library.put_cursor_on("Bravo"))
+
+    assert _url("Bravo") in library.boxes[0][0]
+    assert library.logged == []
+
+
+def test_copy_story_link_copies_its_address_and_says_so(library):
+    library.panel._copy_story_link(library.put_cursor_on("Bravo"))
+
+    assert library.clipboard_text() == _url("Bravo")
+    assert library.spoken == ["Link copied."]
+    assert library.logged == [f"Copied link: {_url('Bravo')}"]
+
+
+def test_a_story_stored_under_no_web_address_is_offered_neither_its_page_nor_its_link(library):
+    """A story saved before one address was kept per story can be stored
+    under something that is not one."""
+    (library.main_root / "Old Story - Someone.epub").write_text("a story", encoding="utf-8")
+    library.index._library(library.main_root)["stories"]["from-a-creators-page/old-story"] = {
+        "relpath": "Old Story - Someone.epub", "title": "Old Story", "author": "Someone",
+        "fandoms": ["Original"], "format": "epub", "adapter": "ffn",
+    }
+    library.panel.reload()
+
+    labels = _menu_labels(library.panel, library.row("Old Story"))
+
+    assert "Open Story Page in Bro&wser" not in labels
+    assert "Copy Story &Link" not in labels
+    assert "Open Containing &Folder" in labels and "Copy &Path" in labels
+    assert None not in (labels[0], labels[-1]), "no separator left at either end"
+    assert all(not (first is None and second is None) for first, second in zip(labels, labels[1:])), "no two separators together"
+
+
+@pytest.mark.parametrize("address", [
+    "https://www.fanfiction.net/s/1/",
+    "HTTP://Example.com/s/1",
+    "http://localhost:8080/story",
+    "https://例え.jp/物語",
+])
+def test_a_whole_web_address_is_one(address):
+    from ficary.library.browser import is_web_address
+
+    assert is_web_address(address)
+
+
+@pytest.mark.parametrize("address", [
+    "https://",                        # no site in it
+    "https:///story",
+    "http://[",                        # makes the address reader raise
+    "https://example.com:port/story",
+    "https://example.com/a story",     # a space
+    'https://example.com/"quoted"',
+    "https://example.com/s/1\n",
+    "ftp://example.com/story",
+    "from-a-creators-page/old-story",
+    "",
+])
+def test_what_is_not_a_whole_web_address_is_not_one_and_raises_nothing(address):
+    from ficary.library.browser import is_web_address
+
+    assert not is_web_address(address)
+
+
+def test_a_story_stored_under_an_address_with_no_site_in_it_is_offered_neither_its_page_nor_its_link(library):
+    (library.main_root / "Half Address - Someone.epub").write_text("a story", encoding="utf-8")
+    library.index._library(library.main_root)["stories"]["https://"] = {
+        "relpath": "Half Address - Someone.epub", "title": "Half Address", "author": "Someone",
+        "fandoms": ["Original"], "format": "epub", "adapter": "ffn",
+    }
+    library.panel.reload()
+
+    labels = _menu_labels(library.panel, library.row("Half Address"))
+
+    assert "Open Story Page in Bro&wser" not in labels
+    assert "Copy Story &Link" not in labels
+
+
+# ── What the list and the Details box show ─────────────────────────────
+
+
+def test_the_list_has_four_columns(library):
+    """Every column is read out on every row. Format, Library and Added
+    are in the Details box."""
+    headings = [library.list.GetColumn(index).GetText() for index in range(library.list.GetColumnCount())]
+    assert headings == ["Title", "Author", "Fandom", "Story updated"]
+
+
+def test_details_hold_the_word_count_and_what_left_the_columns(library):
+    library.entry("Bravo")["word_count"] = 36000
+    library.entry("Bravo")["added_at"] = "2026-07-01T00:00:00Z"
+    library.panel.reload()
+
+    details = library.panel._summary_text(library.row("Bravo")).splitlines()
+
+    assert "Words: 36,000" in details
+    assert "Format: epub" in details
+    assert "Library: lib" in details
+    assert "Added: 2026-07-01" in details
+
+
+NOT_READ_YET = "Words: (not read yet; Library > Rescan Library Folders reads it from the story's file)"
+
+
+@pytest.mark.parametrize("on_record", ["36,000", True, -5, 36000.0])
+def test_a_word_count_that_is_not_a_number_is_not_shown(library, on_record):
+    """An index written by hand, or by something else. A rescan reads the
+    count from the file again."""
+    library.entry("Bravo")["word_count"] = on_record
+    library.panel.reload()
+
+    details = library.panel._summary_text(library.row("Bravo")).splitlines()
+
+    assert NOT_READ_YET in details
+
+
+def test_a_story_indexed_before_counts_were_kept_says_how_to_get_one(library):
+    assert "word_count" not in library.entry("Bravo")
+
+    details = library.panel._summary_text(library.row("Bravo")).splitlines()
+
+    assert NOT_READ_YET in details
+
+
+def test_a_story_whose_file_gives_no_count_is_not_sent_to_rescan(library):
+    """The file was read and has no Words field. Rescan was offered for
+    this too, and a rescan reads the same file and finds the same."""
+    library.entry("Bravo")["word_count"] = None
+    library.panel.reload()
+
+    details = library.panel._summary_text(library.row("Bravo")).splitlines()
+
+    assert "Words: (the story's file does not say)" in details
+
+
+def test_the_details_box_is_tall_enough_for_ten_lines_of_text(library):
+    """It showed seven and a half of eleven lines. Ten lines of text is
+    all of a story's but the last two, the path and the address, when
+    its title and fandom each fit on one line; a longer one runs on to a
+    second line of the box and pushes the rest down by one."""
+    from ficary.library.browser import DETAILS_LINES, DETAILS_LINES_SHOWN
+
+    lines = library.panel._summary_text(library.row("Bravo")).splitlines()
+    box = library.panel.summary_ctrl
+
+    assert len(lines) == DETAILS_LINES
+    assert [line.split(":")[0] for line in lines[DETAILS_LINES_SHOWN:]] == ["File", "Source"]
+    assert box.GetMinSize().height >= DETAILS_LINES_SHOWN * box.GetCharHeight()
+
+
+def test_the_details_box_is_tall_enough_for_its_frame_as_well_as_its_lines(library):
+    """Ten times the height of a line was made the height of the whole
+    box. Its frame and inner margin come out of that, so Windows cut the
+    tenth line through. wx says what they take for a box one line tall."""
+    from ficary.library.browser import DETAILS_LINES_SHOWN
+
+    box = library.panel.summary_ctrl
+    line_height = box.GetCharHeight()
+    frame_takes = box.GetSizeFromTextSize(-1, line_height).height - line_height
+
+    assert frame_takes > 0
+    assert box.GetMinSize().height >= DETAILS_LINES_SHOWN * line_height + frame_takes
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="Only Windows says exactly how much of a text box is inside its frame.",
+)
+def test_on_windows_the_tenth_details_line_is_whole_at_the_smallest_height(library):
+    """Measured in the box itself: at its smallest height, the last of
+    the lines it is meant to show ends inside it."""
+    from ficary.library.browser import DETAILS_LINES, DETAILS_LINES_SHOWN
+
+    box = library.panel.summary_ctrl
+    box.SetValue("\n".join(f"Line {number}" for number in range(1, DETAILS_LINES + 1)))
+    box.SetSize(wx.Size(400, box.GetMinSize().height))
+    line_height = box.GetCharHeight()
+    top_of_the_last_shown = box.PositionToCoords(box.XYToPosition(0, DETAILS_LINES_SHOWN - 1)).y
+
+    assert top_of_the_last_shown >= 0
+    assert top_of_the_last_shown + line_height <= box.GetClientSize().height
+
+
+def test_a_short_window_still_shows_the_details_box_under_the_list(library):
+    """With larger text on a small screen the Details box had no height
+    at all. A list asks for ten lines of height whatever it holds
+    (wxListCtrlBase::DoGetBestClientSize, "some arbitrary height"), and
+    when a window cannot give every control what it asks for, the list
+    is handed its share before the box under it and nothing was left.
+
+    The panel here is tall enough for its fixed parts, the list's
+    heading and four stories, and five lines of the Details box."""
+    panel = library.panel
+    story_list = panel.list_ctrl
+    box = panel.summary_ctrl
+    row_height = story_list.GetItemRect(0).height
+    line_height = box.GetCharHeight()
+    # Everything in the panel that is as tall as it is whatever the
+    # window's height: the search row, the two labels, the button row.
+    fixed_parts = sum(
+        part.CalcMin().height
+        for part in panel.GetSizer().GetChildren()
+        if part.GetProportion() == 0
+    )
+
+    panel.SetSize(wx.Size(900, fixed_parts + 5 * row_height + 5 * line_height + 8))
+    panel.Layout()
+
+    assert box.GetSize().height >= 3 * line_height
+    assert story_list.GetSize().height >= 4 * row_height

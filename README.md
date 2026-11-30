@@ -188,12 +188,14 @@ A quick tour of the menus:
 - **Edit** — Preferences (Ctrl+,) and Optional Features.
 - **Search** — find stories without leaving the app; see the next
   section.
-- **Library** — the Library window (Ctrl+L), a browsable list of
-  everything you've downloaded (Ctrl+B), Import Existing Folder to read
-  stories already in your library folder into the list, including ones
-  Ficary didn't download, Download New Chapters (Ctrl+Shift+N) for the
-  stories already known to have them, and a one-keystroke "check
-  everything for new chapters" (Ctrl+U).
+- **Library** — the Library window (Ctrl+L), Import Existing Folder to
+  read stories already in your library folder into the list, including
+  ones Ficary didn't download, Rescan Library Folders to read the
+  folders again and take off the list any story whose file has gone,
+  Download New Chapters (Ctrl+Shift+N) for the stories already known to
+  have them, and a one-keystroke "check everything for new chapters"
+  (Ctrl+U). The list of everything you've downloaded is the main window
+  itself.
 - **Reader** — read a downloaded story inside the app (Ctrl+R), and
   build ambient soundscapes for it.
 - **Watchlist** — follow stories, authors, or searches and get told
@@ -319,14 +321,22 @@ stories Ficary didn't download.
 
 ### Browsing
 
-**Library → Browse Library** (Ctrl+B) lists everything the scan
-found, with a live search box. Arrow through the list and the details
-pane reads out title, author, fandom, format, file path, and source
-link. From there you can open a story in the reader (Enter), check it
-for updates, re-export it to another format, copy its path, or delete
-it. Each story has its own menu of these: right-click the story, or
-press Shift+F10 or the Applications key on it. The buttons under the
-list do the same things.
+The main window lists every story in the library, with a live search
+box above the list. Arrow through the list and the Details box under
+it holds the selected story's title, author, fandom, word count,
+format, file path, and source link. Enter opens a story in the reader.
+
+Everything else that can be done to a story is in the story's own
+menu: right-click the story, press Shift+F10 or the Applications key
+on it, or use the **Story Actions** button under the list. From the
+menu you can check the story for updates or download a fresh copy of
+it, re-export it to another format, open its folder or its page on the
+site, copy its path or its link, mark it adult or abandoned, or delete
+it. The Delete key on a story asks the same question as Delete in the
+menu.
+
+**Library → Rescan Library Folders** reads the folders again and takes
+off the list any story whose file is no longer there.
 
 ### Automatic sorting
 
@@ -342,7 +352,7 @@ fandoms.
 
 Adult-site downloads can go to a completely separate folder — a
 different drive, an unsynced or encrypted location, wherever. Set
-"Adult library folder" in the Library window. The library browser
+"Adult library folder" in the Library window. The story list
 keeps adult titles hidden until you tick "Show adult", and Scan
 Library covers both folders in one pass.
 

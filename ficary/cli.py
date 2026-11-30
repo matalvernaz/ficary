@@ -204,7 +204,7 @@ def _resolve_llm_timeout(args, cli_prefs, _prefs_mod) -> int:
 def _auto_index_exported(path) -> None:
     """Best-effort: record a just-exported file in the library index
     when it landed inside a configured library root (main or separate
-    adult). Keeps Browse Library and the update tools current without
+    adult). Keeps the story list and the update tools current without
     a manual Scan Library. Silent no-op for files saved elsewhere;
     never raises — indexing must not fail an already-good download.
     """
