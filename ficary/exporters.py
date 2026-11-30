@@ -437,13 +437,16 @@ class _NoteCheckWhereabouts:
 
     def __init__(self, listener: Callable[[int | None, int], None] | None, chapters: int):
         self._listener = listener
-        self._chapters = chapters
+        self.chapters = chapters
         self._said_checking = False
+        # Whether any chapter of this book was put to the check.
+        self.checked_any = False
 
     def checking(self, place: int) -> None:
         """The chapter at ``place`` (the first is 1) is being put to the check."""
         self._tell(place)
         self._said_checking = True
+        self.checked_any = True
 
     def not_checking(self) -> None:
         """No chapter is being put to the check now. Said once, and only after a chapter was."""
@@ -455,7 +458,7 @@ class _NoteCheckWhereabouts:
         if self._listener is None:
             return
         try:
-            self._listener(place, self._chapters)
+            self._listener(place, self.chapters)
         except Exception:
             logger.warning(
                 "Whatever follows the AI note check's progress failed; "
@@ -465,17 +468,64 @@ class _NoteCheckWhereabouts:
             self._listener = None
 
 
+class ExportStopped(Exception):
+    """Stop was pressed while the AI check for author's notes was running
+    on a book. Nothing has been written: the book's file is only written
+    once every chapter is done, so an update leaves the old file as it
+    was. The model's answers so far are already saved, one chapter at a
+    time (``_llm_an_save_cache``), so trying again does not pay for
+    them twice.
+
+    Stop ended a download between chapters while they arrived, but once
+    they were all in, the check went on to the last chapter and the book
+    was saved whatever was pressed. Asked for 2026-11-30: Stop there does
+    what it does while chapters arrive."""
+
+
+def _stop_if_asked(
+    should_stop: Callable[[], bool] | None, place: int | None, chapters: int,
+) -> None:
+    """Raise :class:`ExportStopped` if ``should_stop`` says so. ``place``
+    is the chapter about to be put to the check, or None after the last."""
+    if should_stop is None or not should_stop():
+        return
+    where = (
+        f"before chapter {place} of {chapters}" if place is not None
+        else "after its last chapter"
+    )
+    raise ExportStopped(
+        f"Stopped during the AI check for author's notes, {where}. "
+        "Nothing was saved. The answers the AI gave are kept, so trying "
+        "again does not pay for them twice."
+    )
+
+
 def _note_check_config_saying_where(
     note_check, chapter, place: int, whereabouts: _NoteCheckWhereabouts,
+    should_stop: Callable[[], bool] | None = None,
 ) -> dict | None:
     """What :func:`_note_check_config_for` chooses for ``chapter``, with
-    ``whereabouts`` told whether that puts the chapter to the check."""
+    ``whereabouts`` told whether that puts the chapter to the check.
+    Before a chapter is put to it, Stop is honoured (``should_stop``)."""
     config = _note_check_config_for(note_check, chapter)
     if config:
+        _stop_if_asked(should_stop, place, whereabouts.chapters)
         whereabouts.checking(place)
     else:
         whereabouts.not_checking()
     return config
+
+
+def _note_check_over(
+    whereabouts: _NoteCheckWhereabouts, should_stop: Callable[[], bool] | None,
+) -> None:
+    """After a book's last chapter: tell ``whereabouts`` the check is
+    over, and honour a Stop pressed while the last chapter was checked.
+    A book no chapter of which was checked is quick to write, and Stop
+    is not asked about it."""
+    whereabouts.not_checking()
+    if whereabouts.checked_any:
+        _stop_if_asked(should_stop, None, whereabouts.chapters)
 
 
 def _note_check_config_for(note_check, chapter) -> dict | None:
@@ -690,6 +740,7 @@ def export_txt(
     output_path: Path | str | None = None,
     *,
     note_progress: Callable[[int | None, int], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> Path:
     chapter_notes = _chapter_notes_for_format(
         chapter_notes, supports_collapse=False,
@@ -716,14 +767,14 @@ def export_txt(
         html = _prepare_chapter_html_with_llm_fallback(
             ch.html, hr_as_stars=False, strip_notes=strip_notes,
             chapter_notes=chapter_notes,
-            llm_config=_note_check_config_saying_where(note_check, ch, place, whereabouts),
+            llm_config=_note_check_config_saying_where(note_check, ch, place, whereabouts, should_stop),
             note_check=note_check,
             site_name=site_name, story_id=story.id,
             chapter_number=ch.number, progress=progress,
             structural_notes=_structural_notes_for(ch),
         )
         buf.write(html_to_text(html))
-    whereabouts.not_checking()
+    _note_check_over(whereabouts, should_stop)
     _report_note_check(note_check, progress)
     with single_flight.path_lock(path):
         # Shared: a new book gets the system's usual permissions, so a
@@ -798,6 +849,7 @@ def export_html(
     output_path: Path | str | None = None,
     *,
     note_progress: Callable[[int | None, int], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> Path:
     chapter_notes = _chapter_notes_for_format(
         chapter_notes, supports_collapse=True,
@@ -877,7 +929,7 @@ def export_html(
             ch.html, hr_as_stars, strip_notes,
             chapter_notes=chapter_notes,
             ornament_tokens=ornament_tokens,
-            llm_config=_note_check_config_saying_where(note_check, ch, i, whereabouts),
+            llm_config=_note_check_config_saying_where(note_check, ch, i, whereabouts, should_stop),
             note_check=note_check,
             site_name=site_name,
             story_id=story.id,
@@ -887,7 +939,7 @@ def export_html(
         )
         buf.write(chapter_html)
         buf.write("\n</div><hr>\n")
-    whereabouts.not_checking()
+    _note_check_over(whereabouts, should_stop)
     _report_note_check(note_check, progress)
 
     buf.write("</body>\n</html>\n")
@@ -3101,6 +3153,7 @@ def export_epub(
     output_path: Path | str | None = None,
     *,
     note_progress: Callable[[int | None, int], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> Path:
     chapter_notes = _chapter_notes_for_format(
         chapter_notes, supports_collapse=False,
@@ -3275,7 +3328,7 @@ def export_epub(
             ch.html, hr_as_stars, strip_notes,
             chapter_notes=chapter_notes,
             ornament_tokens=ornament_tokens,
-            llm_config=_note_check_config_saying_where(note_check, ch, place, whereabouts),
+            llm_config=_note_check_config_saying_where(note_check, ch, place, whereabouts, should_stop),
             note_check=note_check,
             site_name=site_prefix,
             story_id=story.id,
@@ -3291,7 +3344,7 @@ def export_epub(
         ec.add_item(css)
         book.add_item(ec)
         epub_chapters.append(ec)
-    whereabouts.not_checking()
+    _note_check_over(whereabouts, should_stop)
     _report_note_check(note_check, progress)
 
     book.toc = [title_page] + epub_chapters

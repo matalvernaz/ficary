@@ -181,9 +181,11 @@ A quick tour of the menus:
   page — an author profile, AO3 series, tag listing, FFN community or
   Wattpad reading list (Ctrl+Shift+L). **Stop downloads** (Ctrl+.)
   stops everything in progress: the story being downloaded stops at
-  the end of its current chapter, downloads still waiting their turn
-  are dropped, and an audiobook stops after the piece it is speaking.
-  Chapters already fetched are kept, so trying again carries on from
+  the end of its current chapter, or of the chapter the AI is checking
+  for author's notes, downloads still waiting their turn are dropped,
+  and an audiobook stops after the piece it is speaking. A story
+  stopped part-way is not saved. Chapters already fetched, and the
+  AI's answers so far, are kept, so trying again carries on from
   there. The Add Story window's **Stop** button does the same.
 - **Edit** — Preferences (Ctrl+,) and Optional Features.
 - **Search** — find stories without leaving the app; see the next

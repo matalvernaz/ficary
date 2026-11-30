@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+**Stop during the AI author's-note check**
+
+* Stop (and a library update's Cancel) now stops a download while the
+  AI checks its chapters for author's notes, as it does while the
+  chapters arrive: the check ends after the chapter it is on, and the
+  story is not saved, so an update leaves the file as it was. The
+  chapters, and the answers the AI has given, are kept, so trying
+  again carries on from there without paying for those answers twice.
+  Until now the check went on to the last chapter and the story was
+  saved whatever was pressed. An audiobook already stopped.
+
 ## 2.20.36 — 2026-11-30
 
 **A rescan keeps what it should**

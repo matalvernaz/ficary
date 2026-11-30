@@ -3958,7 +3958,7 @@ class MainFrame(wx.Frame):
                 self._auto_index_download(m4b)
             return m4b
 
-        from .exporters import EXPORTERS
+        from .exporters import EXPORTERS, ExportStopped
         exporter = EXPORTERS[params.fmt]
         an_llm_config = params.llm_render_config if params.llm_strip_notes else None
         if an_llm_config:
@@ -3990,16 +3990,23 @@ class MainFrame(wx.Frame):
             else:
                 job.say(f"{doing}, checking chapter {place} of {chapters} for author's notes.")
 
-        path = exporter(
-            story, output_dir, template=params.filename_template,
-            hr_as_stars=params.hr_as_stars, strip_notes=params.strip_notes,
-            html_style=params.html_style,
-            chapter_notes=params.chapter_notes,
-            llm_config=an_llm_config,
-            progress=self._export_line,
-            output_path=update_path,
-            note_progress=checking_for_notes,
-        )
+        try:
+            path = exporter(
+                story, output_dir, template=params.filename_template,
+                hr_as_stars=params.hr_as_stars, strip_notes=params.strip_notes,
+                html_style=params.html_style,
+                chapter_notes=params.chapter_notes,
+                llm_config=an_llm_config,
+                progress=self._export_line,
+                output_path=update_path,
+                note_progress=checking_for_notes,
+                # Stop during the AI check stops the download, as it does
+                # between chapters (see exporters.ExportStopped).
+                should_stop=lambda: self._stop_requested(params),
+            )
+        except ExportStopped as exc:
+            self._log(f"  {exc}")
+            raise DownloadCancelled(str(exc)) from exc
         self._auto_index_download(path)
         return path
 

@@ -22,6 +22,7 @@ from .exporters import (
     DEFAULT_HTML_STYLE,
     DEFAULT_TEMPLATE,
     EXPORTERS,
+    ExportStopped,
     HTML_STYLES,
     check_format_deps,
 )
@@ -1186,8 +1187,10 @@ def _download_one(
 
     ``cancel_event`` (if given) stops the story at the next chapter
     once it is set, by raising :class:`DownloadCancelled`. An audiobook
-    render stops the same way, between pieces of speech. A story whose
-    chapters have all arrived is still saved.
+    render stops the same way, between pieces of speech, and so does the
+    AI check for author's notes, between the chapters it checks. A story
+    whose chapters have all arrived is still saved, unless that check is
+    running on it.
 
     ``brief`` (a library update in the desktop app): each chapter, and
     then saving, goes to ``brief.now`` instead of a status line; the
@@ -1606,25 +1609,31 @@ def _download_one(
                     else:
                         brief.now(f"checking chapter {place} of {chapters} for author's notes")
 
-            path = exporter(
-                story,
-                str(output_dir),
-                template=args.name,
-                hr_as_stars=args.hr_as_stars,
-                strip_notes=args.strip_notes,
-                # getattr: this shared path is also reached from tests
-                # with hand-built namespaces that predate this option.
-                html_style=getattr(args, "html_style", DEFAULT_HTML_STYLE),
-                chapter_notes=getattr(args, "chapter_notes", DEFAULT_CHAPTER_NOTES),
-                llm_config=_llm_strip_notes_config(args),
-                progress=export_progress,
-                note_progress=checking_for_notes,
-                # An update writes straight to the file it is updating.
-                # Exporting under the templated name first and renaming
-                # afterwards destroyed whatever unrelated book already
-                # sat at that templated name.
-                output_path=update_path,
-            )
+            try:
+                path = exporter(
+                    story,
+                    str(output_dir),
+                    template=args.name,
+                    hr_as_stars=args.hr_as_stars,
+                    strip_notes=args.strip_notes,
+                    # getattr: this shared path is also reached from tests
+                    # with hand-built namespaces that predate this option.
+                    html_style=getattr(args, "html_style", DEFAULT_HTML_STYLE),
+                    chapter_notes=getattr(args, "chapter_notes", DEFAULT_CHAPTER_NOTES),
+                    llm_config=_llm_strip_notes_config(args),
+                    progress=export_progress,
+                    note_progress=checking_for_notes,
+                    # Stop during the AI check stops the story, as Stop
+                    # between chapters does (see exporters.ExportStopped).
+                    should_stop=cancel_event.is_set if cancel_event is not None else None,
+                    # An update writes straight to the file it is updating.
+                    # Exporting under the templated name first and renaming
+                    # afterwards destroyed whatever unrelated book already
+                    # sat at that templated name.
+                    output_path=update_path,
+                )
+            except ExportStopped as exc:
+                raise DownloadCancelled(str(exc)) from exc
 
         # Filename preservation on update: the exporter was handed
         # ``update_path`` above, so a hand-renamed file keeps its name
