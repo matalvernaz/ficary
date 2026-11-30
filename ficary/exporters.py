@@ -416,6 +416,68 @@ def _new_note_check(llm_config: dict | None, strip_notes: bool):
     return NoteCheckRun(llm_config if strip_notes else None)
 
 
+class _NoteCheckWhereabouts:
+    """Tells whoever is waiting which chapter the AI note check is on,
+    and when it is no longer on any.
+
+    ``listener`` is called with a chapter's place in the book and how
+    many chapters the book has, as that chapter is put to the check. It
+    is called once more, with None for the place, when the check has
+    moved on from the last chapter it was put to: the book is finished
+    with, or the check was given up, or the chapters that follow are
+    ones it leaves alone. Without that last call a status bar would go
+    on saying "checking chapter 12" while something else was being done.
+
+    The check asks a model about one chapter at a time and can take ten
+    seconds or more for each, so a book of 35 was six and a half minutes with
+    nothing to say how far it had got.
+
+    Nothing the listener does can stop the book being written. The
+    first thing it raises is logged, and it is not called again."""
+
+    def __init__(self, listener: Callable[[int | None, int], None] | None, chapters: int):
+        self._listener = listener
+        self._chapters = chapters
+        self._said_checking = False
+
+    def checking(self, place: int) -> None:
+        """The chapter at ``place`` (the first is 1) is being put to the check."""
+        self._tell(place)
+        self._said_checking = True
+
+    def not_checking(self) -> None:
+        """No chapter is being put to the check now. Said once, and only after a chapter was."""
+        if self._said_checking:
+            self._said_checking = False
+            self._tell(None)
+
+    def _tell(self, place: int | None) -> None:
+        if self._listener is None:
+            return
+        try:
+            self._listener(place, self._chapters)
+        except Exception:
+            logger.warning(
+                "Whatever follows the AI note check's progress failed; "
+                "the book goes on without it being told.",
+                exc_info=True,
+            )
+            self._listener = None
+
+
+def _note_check_config_saying_where(
+    note_check, chapter, place: int, whereabouts: _NoteCheckWhereabouts,
+) -> dict | None:
+    """What :func:`_note_check_config_for` chooses for ``chapter``, with
+    ``whereabouts`` told whether that puts the chapter to the check."""
+    config = _note_check_config_for(note_check, chapter)
+    if config:
+        whereabouts.checking(place)
+    else:
+        whereabouts.not_checking()
+    return config
+
+
 def _note_check_config_for(note_check, chapter) -> dict | None:
     """The LLM config to check ``chapter`` with, or None to leave the
     LLM out of this chapter.
@@ -626,6 +688,8 @@ def export_txt(
     html_style: str = DEFAULT_HTML_STYLE,  # accepted for signature parity; HTML-only
     chapter_notes: str = DEFAULT_CHAPTER_NOTES,
     output_path: Path | str | None = None,
+    *,
+    note_progress: Callable[[int | None, int], None] | None = None,
 ) -> Path:
     chapter_notes = _chapter_notes_for_format(
         chapter_notes, supports_collapse=False,
@@ -646,18 +710,20 @@ def export_txt(
     buf.write("=" * 60 + "\n")
     display_ns = chapter_display_numbers((c.number, c.title) for c in story.chapters)
     note_check = _new_note_check(llm_config, strip_notes)
-    for ch in story.chapters:
+    whereabouts = _NoteCheckWhereabouts(note_progress, len(story.chapters))
+    for place, ch in enumerate(story.chapters, 1):
         buf.write(f"\n\n--- {format_chapter_heading(display_ns[ch.number], ch.title)} ---\n\n")
         html = _prepare_chapter_html_with_llm_fallback(
             ch.html, hr_as_stars=False, strip_notes=strip_notes,
             chapter_notes=chapter_notes,
-            llm_config=_note_check_config_for(note_check, ch),
+            llm_config=_note_check_config_saying_where(note_check, ch, place, whereabouts),
             note_check=note_check,
             site_name=site_name, story_id=story.id,
             chapter_number=ch.number, progress=progress,
             structural_notes=_structural_notes_for(ch),
         )
         buf.write(html_to_text(html))
+    whereabouts.not_checking()
     _report_note_check(note_check, progress)
     with single_flight.path_lock(path):
         # Shared: a new book gets the system's usual permissions, so a
@@ -730,6 +796,8 @@ def export_html(
     html_style: str = DEFAULT_HTML_STYLE,
     chapter_notes: str = DEFAULT_CHAPTER_NOTES,
     output_path: Path | str | None = None,
+    *,
+    note_progress: Callable[[int | None, int], None] | None = None,
 ) -> Path:
     chapter_notes = _chapter_notes_for_format(
         chapter_notes, supports_collapse=True,
@@ -797,6 +865,7 @@ def export_html(
         _story_ornament_tokens(story.chapters) if hr_as_stars else frozenset()
     )
     note_check = _new_note_check(llm_config, strip_notes)
+    whereabouts = _NoteCheckWhereabouts(note_progress, len(story.chapters))
     for i, ch in enumerate(story.chapters, 1):
         ch_title = escape(format_chapter_heading(display_ns[ch.number], ch.title))
         anchor_n = ch.number if ch.number else i
@@ -808,7 +877,7 @@ def export_html(
             ch.html, hr_as_stars, strip_notes,
             chapter_notes=chapter_notes,
             ornament_tokens=ornament_tokens,
-            llm_config=_note_check_config_for(note_check, ch),
+            llm_config=_note_check_config_saying_where(note_check, ch, i, whereabouts),
             note_check=note_check,
             site_name=site_name,
             story_id=story.id,
@@ -818,6 +887,7 @@ def export_html(
         )
         buf.write(chapter_html)
         buf.write("\n</div><hr>\n")
+    whereabouts.not_checking()
     _report_note_check(note_check, progress)
 
     buf.write("</body>\n</html>\n")
@@ -3029,6 +3099,8 @@ def export_epub(
     html_style: str = DEFAULT_HTML_STYLE,  # accepted for signature parity; HTML-only
     chapter_notes: str = DEFAULT_CHAPTER_NOTES,
     output_path: Path | str | None = None,
+    *,
+    note_progress: Callable[[int | None, int], None] | None = None,
 ) -> Path:
     chapter_notes = _chapter_notes_for_format(
         chapter_notes, supports_collapse=False,
@@ -3190,7 +3262,8 @@ def export_epub(
     )
     display_ns = chapter_display_numbers((c.number, c.title) for c in story.chapters)
     note_check = _new_note_check(llm_config, strip_notes)
-    for ch in story.chapters:
+    whereabouts = _NoteCheckWhereabouts(note_progress, len(story.chapters))
+    for place, ch in enumerate(story.chapters, 1):
         ch_heading = format_chapter_heading(display_ns[ch.number], ch.title)
         ec = epub.EpubHtml(
             title=ch_heading,
@@ -3202,7 +3275,7 @@ def export_epub(
             ch.html, hr_as_stars, strip_notes,
             chapter_notes=chapter_notes,
             ornament_tokens=ornament_tokens,
-            llm_config=_note_check_config_for(note_check, ch),
+            llm_config=_note_check_config_saying_where(note_check, ch, place, whereabouts),
             note_check=note_check,
             site_name=site_prefix,
             story_id=story.id,
@@ -3218,6 +3291,7 @@ def export_epub(
         ec.add_item(css)
         book.add_item(ec)
         epub_chapters.append(ec)
+    whereabouts.not_checking()
     _report_note_check(note_check, progress)
 
     book.toc = [title_page] + epub_chapters

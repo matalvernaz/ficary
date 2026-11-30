@@ -668,8 +668,20 @@ def real_menu_by_real_keys(window):
         del panel._ask_menu
 
 
+def status_bar_during_the_note_check(window):
+    """The main window while the AI note check runs on one story of a batch: the longest sentence the status bar is given, to see how much of it shows."""
+    from ficary import activity
+
+    sentence = 'Downloading 2 of 5: "Stars Over the Harbour", checking chapter 12 of 35 for author\'s notes.'
+    with activity.Job(sentence):
+        window.GetStatusBar().refresh()
+        snap("main-window-status-bar", window)
+        report.append(f"main-window-status-bar: the bar holds {window.GetStatusBar().GetStatusText()!r}")
+    window.GetStatusBar().refresh()
+
+
 # The main window, the Add Story window and the Library window.
-walk("main-window", lambda: main_window, keep=True)
+walk("main-window", lambda: main_window, keep=True, then=status_bar_during_the_note_check)
 try:
     story_menu(main_window)
     story_menu_by_real_input(main_window)

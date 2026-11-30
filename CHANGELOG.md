@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+**The AI author's-note check says how far it has got**
+
+* While the AI check runs, the status bar says which chapter it is on:
+  "checking chapter 12 of 35 for author's notes". That holds for a
+  download, a library update and an audiobook. It used to say "checking
+  for author's notes, then saving" once and nothing more until the
+  check was over, which for a book of 35 chapters was six and a half
+  minutes.
+* Nothing is added to the status log and nothing is spoken as the
+  chapters go by. The log still has one line when the check starts and
+  one when it ends, and the first now says that the status bar has the
+  rest.
+* For an audiobook the bar goes back to "Making the audiobook" once
+  the check is over. Every chapter is checked before any is read
+  aloud, and until now the bar still said whatever the download had
+  last said.
+
 **The story list: one Story Actions button, four columns, more in a story's menu**
 
 * The seven buttons under the story list (Open in Reader, Check for

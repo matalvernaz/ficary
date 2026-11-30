@@ -1587,6 +1587,7 @@ def _download_one(
         else:
             exporter = EXPORTERS[args.format]
             export_progress = status
+            checking_for_notes = None
             if brief is not None:
                 # The AI check can take minutes, which "saving" alone
                 # would not explain.
@@ -1595,6 +1596,16 @@ def _download_one(
                 else:
                     brief.now("saving")
                 export_progress = brief_export_line
+
+                def checking_for_notes(place, chapters):
+                    # Which chapter the check is on, and "saving" again
+                    # once it is over: the one sentence above sat there
+                    # for the whole check.
+                    if place is None:
+                        brief.now("saving")
+                    else:
+                        brief.now(f"checking chapter {place} of {chapters} for author's notes")
+
             path = exporter(
                 story,
                 str(output_dir),
@@ -1607,6 +1618,7 @@ def _download_one(
                 chapter_notes=getattr(args, "chapter_notes", DEFAULT_CHAPTER_NOTES),
                 llm_config=_llm_strip_notes_config(args),
                 progress=export_progress,
+                note_progress=checking_for_notes,
                 # An update writes straight to the file it is updating.
                 # Exporting under the templated name first and renaming
                 # afterwards destroyed whatever unrelated book already

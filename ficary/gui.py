@@ -3875,6 +3875,15 @@ class MainFrame(wx.Frame):
             def audio_progress(current, total, title):
                 render_job.say(f"{making}, chapter {current} of {total}.")
 
+            def checking_for_notes(place, chapters):
+                # Every chapter is checked before any is read aloud. Once
+                # that is over the sentence is the audiobook's own again,
+                # until the first chapter is spoken.
+                if place is None:
+                    render_job.say(f"{making}.")
+                else:
+                    render_job.say(f"{making}, checking chapter {place} of {chapters} for author's notes.")
+
             backend = params.audio_backend or "builtin"
             size = params.audio_size
             rate = params.speech_rate if params.speech_rate is not None else 0
@@ -3923,6 +3932,7 @@ class MainFrame(wx.Frame):
                         hr_as_stars=params.hr_as_stars,
                         chapter_notes=params.chapter_notes,
                         cancel_event=cancel,
+                        note_progress=checking_for_notes,
                     )
                 except AudiobookCancelled as exc:
                     # Translate here, where tts is already imported, so
@@ -3952,15 +3962,34 @@ class MainFrame(wx.Frame):
         exporter = EXPORTERS[params.fmt]
         an_llm_config = params.llm_render_config if params.llm_strip_notes else None
         if an_llm_config:
+            # One line, and where the rest is: the check can take
+            # minutes, and someone reading this log saw the line and
+            # then nothing.
+            where = (
+                ", one call per chapter. The status bar says which chapter it is on."
+                if job is not None else " (one call per chapter)"
+            )
             self._log(
                 f"  AI A/N check: {an_llm_config['provider']}/"
-                f"{an_llm_config['model']} (one call per chapter)"
+                f"{an_llm_config['model']}{where}"
             )
         if job is not None:
             # The AI check can take minutes, which "saving" alone would
             # not explain.
             saving = "checking for author's notes, then saving" if an_llm_config else "saving"
             job.say(f"{doing}, {saving}.")
+
+        def checking_for_notes(place, chapters):
+            # Which chapter the check is on, where a download's chapters
+            # are said; "saving" again once it is over. One sentence sat
+            # there for the whole check, six and a half minutes for a long book.
+            if job is None:
+                return
+            if place is None:
+                job.say(f"{doing}, saving.")
+            else:
+                job.say(f"{doing}, checking chapter {place} of {chapters} for author's notes.")
+
         path = exporter(
             story, output_dir, template=params.filename_template,
             hr_as_stars=params.hr_as_stars, strip_notes=params.strip_notes,
@@ -3969,6 +3998,7 @@ class MainFrame(wx.Frame):
             llm_config=an_llm_config,
             progress=self._export_line,
             output_path=update_path,
+            note_progress=checking_for_notes,
         )
         self._auto_index_download(path)
         return path

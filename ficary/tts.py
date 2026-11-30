@@ -71,6 +71,7 @@ def _run_silent(cmd, **kwargs):
     return subprocess.run(cmd, **kwargs)
 
 from .exporters import (
+    _NoteCheckWhereabouts,
     _is_part_marker_divider,
     _story_ornament_tokens,
     _structural_notes_for,
@@ -3889,8 +3890,16 @@ def generate_audiobook(
     incomplete_callback=None,
     character_voices=None,
     mix_character_engines=False,
+    *,
+    note_progress=None,
 ):
     """Generate an M4B audiobook from a Story with character voice mapping.
+
+    note_progress(place, chapters) is told which chapter the AI note
+    check is on, and (None, chapters) once that check is over: every
+    chapter is checked before any is read aloud, and working out who
+    speaks each line comes after it, so this is not progress_callback's
+    count (see ``exporters._NoteCheckWhereabouts``).
 
     narrator_voice overrides the default NARRATOR_VOICE constant.
     character_voices, when given, is the list of voice ids characters
@@ -4009,7 +4018,8 @@ def generate_audiobook(
     )
     full_text = ""
     chapter_texts = []
-    for ch in story.chapters:
+    whereabouts = _NoteCheckWhereabouts(note_progress, len(story.chapters))
+    for place, ch in enumerate(story.chapters, 1):
         # Each pass here can be an LLM round-trip per chapter, so a
         # Cancel during preprocessing used to keep billing requests for
         # the whole book before the first chapter-loop check.
@@ -4026,17 +4036,23 @@ def generate_audiobook(
             # Backstop: regex-based strip_note_paragraphs may have left
             # disguised A/Ns (mid-chapter outros, beta thanks dressed as
             # prose). Ask the LLM to flag any remaining ones.
+            whereabouts.checking(place)
             text = _llm_strip_an_paragraphs(
                 text, note_check.config,
                 note_check=note_check,
                 chapter_label=f"chapter {ch.number}",
             )
-        elif note_check.stopped:
-            # The check was given up on earlier in this book. Count the
-            # chapter, so the closing line says how many went without.
-            note_check.chapter_skipped()
+        else:
+            whereabouts.not_checking()
+            if note_check.stopped:
+                # The check was given up on earlier in this book. Count
+                # the chapter, so the closing line says how many went
+                # without.
+                note_check.chapter_skipped()
         chapter_texts.append(text)
         full_text += text + "\n"
+    # Before the voices are worked out, which can take as long again.
+    whereabouts.not_checking()
 
     # Say how the note check went before the long part of the render
     # starts. A listener otherwise finds out from hearing the notes.
