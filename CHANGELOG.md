@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+**A rescan keeps what it should**
+
+* Library > Rescan Library Folders took away every story's adult and
+  abandoned marks, reset the date it was added, and forgot when the
+  update check had last asked the site about it. A file given its
+  story's address by hand in Review Ambiguous lost the address. All of
+  that is kept now. Marks already lost to an earlier rescan cannot be
+  brought back.
+* A rescan no longer drops the stories in a folder it cannot open: one
+  it has no permission for, or one on a network drive that is away for
+  a moment. They keep their place in the list, and a copy of a story
+  in such a folder stays listed as a copy; the folder is named in the
+  Status log. When the library folder itself could not be opened, a
+  rescan emptied the whole list.
+* A rescan or a re-export that failed with an error giving no reason
+  was reported as having worked ("Re-exported ... to: None"). It now
+  says it failed, and names the kind of error.
+
 **The AI author's-note check says how far it has got**
 
 * While the AI check runs, the status bar says which chapter it is on:
@@ -36,12 +54,6 @@
   menu's help lines say how it differs from Import Existing Folder:
   Rescan takes off the list any story whose file is no longer there,
   Import leaves the list as it is and adds to it.
-* **A rescan no longer wipes what each story's file does not say.** It
-  took away every story's adult and abandoned marks, reset the date it
-  was added, and forgot what the update check had last learnt about
-  it, so the next check asked the site about every story again. All of
-  that is kept now. Marks already lost to an earlier rescan cannot be
-  brought back.
 * A story's menu has four more commands: **Update with Fresh Copy**
   (every chapter downloaded again, which until now was only under File
   and asked for the file), **Open Containing Folder** (the file's
@@ -74,15 +86,6 @@
   story list was a window of its own, and since it moved into the main
   window each only put the cursor back on the list. Message boxes from
   the story list are titled "Library", no longer "Library Browser".
-* A rescan or a re-export that failed with an error giving no reason
-  was reported as having worked ("Re-exported ... to: None"). It now
-  says it failed, and names the kind of error.
-* A rescan no longer drops the stories in a folder it cannot open: one
-  it has no permission for, or one on a network drive that is away for
-  a moment. They keep their place in the list, and a copy of a story
-  in such a folder stays listed as a copy; the folder is named in the
-  Status log. When the library folder itself could not be opened, a
-  rescan emptied the whole list.
 
 ## 2.20.35 — 2026-11-30
 

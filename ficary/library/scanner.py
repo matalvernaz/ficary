@@ -347,6 +347,10 @@ def _carry_over_after_clearing(
     them from every story. Its copies are the ones the walk found,
     which is how a copy deleted since stops being listed.
 
+    Nor does a file always say what story it is. One given its address
+    by hand in Review Ambiguous still names none, so the walk lists it
+    apart again; its old entry, address and all, is put back instead.
+
     What a folder the walk could not list held. The walk never saw those
     files, so it cannot know they have gone: no permission, or a network
     share away for a moment, is far likelier. Clearing dropped them all
@@ -371,6 +375,8 @@ def _carry_over_after_clearing(
         return
     state = index.library_state(root)
     stories = state["stories"]
+    # The files the walk found and could not tie to a story.
+    found_without_address = {entry.get("relpath") for entry in state["untrackable"]}
 
     def unlisted_folder_of(rel: str) -> Optional[Path]:
         """The folder that could not be listed that ``rel`` lies in."""
@@ -385,6 +391,16 @@ def _carry_over_after_clearing(
         old_places = [before.get("relpath"), *_as_list(before.get("duplicate_relpaths"))]
         unseen = [rel for rel in old_places if rel and unlisted_folder_of(rel) is not None]
         now = stories.get(url)
+        if now is None and before.get("relpath") in found_without_address:
+            # Its file is there and names no story: an address given by
+            # hand, or one the file has lost since. The address stands.
+            stories[url] = dict(before)
+            state["untrackable"] = [
+                entry for entry in state["untrackable"]
+                if entry.get("relpath") != before.get("relpath")
+            ]
+            found_without_address.discard(before.get("relpath"))
+            continue
         if now is None:
             if not unseen:
                 continue  # gone: what a clearing scan is for

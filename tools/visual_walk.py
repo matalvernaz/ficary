@@ -443,6 +443,8 @@ def wait_for_input(seconds):
             while loop.Pending() and time.monotonic() < end:
                 loop.Dispatch()
             loop.ProcessIdle()
+            # What other threads asked the window to do (wx.CallAfter). On GTK neither of the above hands those out in a loop of this kind, so a rescan's "finished" never reached the window.
+            wx.GetApp().ProcessPendingEvents()
             time.sleep(0.03)
     finally:
         del running
@@ -895,6 +897,37 @@ def folder_window_on_windows():
         stuck.cancel()
 
 
+def rescan_through_the_library_menu(window):
+    """Library > Rescan Library Folders for real in the main window, after a story has been marked adult and abandoned in the story list: whether the rescan ends, what the line under the list says, and whether the marks are still on the story. A rescan wiped them until 2.20.36. Last but one in the walk: the adult story leaves the list."""
+    from ficary.library.index import LibraryIndex
+
+    panel = window.library_panel
+    stuck = end_the_walk_if_stuck(180, "rescan through the Library menu")
+    try:
+        panel.reload()
+        title = panel._rows[0].title
+        panel._toggle_story_abandoned(next(row for row in panel._rows if row.title == title))
+        panel._toggle_story_adult(next(row for row in panel._rows if row.title == title))
+        window._on_rescan_library_menu(None)
+        end = time.monotonic() + 120
+        while panel._rescan_running and time.monotonic() < end:
+            wait_for_input(0.2)
+        entry = next(
+            entry for _url, entry in LibraryIndex.load().stories_in(library_root.resolve())
+            if entry.get("title") == title
+        )
+        ended = "ended" if not panel._rescan_running else "was STILL RUNNING after 2 minutes"
+        report.append(
+            f"rescan through the Library menu: {ended}; the line says {panel.count_ctrl.GetLabel()!r}; "
+            f"{title!r} adult={entry.get('adult')!r}, abandoned={'yes' if entry.get('abandoned_at') else 'NO'}"
+        )
+    except Exception:
+        report.append("rescan through the Library menu: FAILED\n" + traceback.format_exc(limit=4))
+    finally:
+        stuck.cancel()
+
+
+rescan_through_the_library_menu(main_window)
 folder_window_on_windows()
 
 (output / "sizes.txt").write_text("\n".join(report) + "\n", encoding="utf-8")

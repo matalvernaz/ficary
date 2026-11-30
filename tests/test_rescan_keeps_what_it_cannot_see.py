@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import os
 import stat
+import time
 from pathlib import Path
 
 import pytest
@@ -327,3 +328,91 @@ def test_with_old_stories_marked_abandoned_a_locked_folder_does_not_stop_the_res
     after = _entries(index_path, root)
     assert sorted(after) == ["In The Locked Folder", "Kept Because It Is There"], "saved, the deleted story pruned"
     assert result.error_files[0][0] == root / "Locked"
+
+
+# ── An address given by hand ────────────────────────────────────
+
+
+def test_an_address_given_by_hand_is_kept(library):
+    """Review Ambiguous ties a file that names no story to one on a site.
+    The file still names none, so a rescan listed it as unidentified
+    again and the address was gone."""
+    from ficary.library.review import promote_untrackable
+
+    root, index_path = library
+    (root / "Readable" / "No Address.txt").write_text("A story with nothing to say where it came from.", encoding="utf-8")
+    scan(root, index_path=index_path, abandoned_after_days=0)
+    index = LibraryIndex.load(index_path)
+    relpath = str(Path("Readable") / "No Address.txt")
+    assert promote_untrackable(index, root, relpath, "https://www.fanfiction.net/s/77/1/").ok
+    index = LibraryIndex.load(index_path)
+    for _url, entry in index.stories_in(root):
+        if entry["relpath"] == relpath:
+            entry["adult"] = True
+    index.save()
+    given_before = [url for url, entry in LibraryIndex.load(index_path).stories_in(root) if entry["relpath"] == relpath]
+    assert len(given_before) == 1
+
+    scan(root, index_path=index_path, clear_existing=True, abandoned_after_days=0)
+
+    index = LibraryIndex.load(index_path)
+    given = [(url, entry) for url, entry in index.stories_in(root) if entry["relpath"] == relpath]
+    assert [url for url, _entry in given] == given_before
+    assert given[0][1]["adult"] is True
+    assert relpath not in [entry["relpath"] for entry in index.untrackable_in(root)], "not listed apart as well"
+
+
+# ── Rescan from the Library menu, start to end ───────────────────
+
+
+def _wait_until(condition, seconds: float = 30.0) -> bool:
+    """Hand out what other threads have asked the window to do, until
+    ``condition`` holds or ``seconds`` pass."""
+    import wx
+
+    end = time.monotonic() + seconds
+    while not condition() and time.monotonic() < end:
+        wx.GetApp().ProcessPendingEvents()
+        time.sleep(0.02)
+    wx.GetApp().ProcessPendingEvents()
+    return condition()
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="builds a real window (run under xvfb-run -a)")
+def test_rescan_from_the_library_menu_keeps_marks_set_in_the_story_list(wx_app, tmp_path):
+    """The real menu item, the real list, a real scan on its own thread,
+    and the library index the program uses (a test's own, here)."""
+    from ficary import gui
+    from ficary import prefs as prefs_module
+
+    root = (tmp_path / "lib").resolve()
+    _book(root / "Fandom", 1, "Marked In The List")
+    _book(root / "Fandom", 2, "Left As It Was")
+    scan(root, abandoned_after_days=0)
+    frame = gui.MainFrame()
+    spoken: list = []
+    frame._announce = spoken.append
+    try:
+        frame.prefs.set(prefs_module.KEY_LIBRARY_PATH, str(root))
+        panel = frame.library_panel
+        panel.reload()
+
+        def the_marked_one():
+            return next(row for row in panel._rows if row.title == "Marked In The List")
+
+        panel._toggle_story_abandoned(the_marked_one())
+        panel._toggle_story_adult(the_marked_one())
+        marked = {url: entry for url, entry in LibraryIndex.load().stories_in(root)}
+        assert any(entry.get("adult") and entry.get("abandoned_at") for entry in marked.values())
+
+        frame._on_rescan_library_menu(None)
+        assert _wait_until(lambda: not panel._rescan_running), "the rescan ended"
+
+        after = {entry["title"]: entry for _url, entry in LibraryIndex.load().stories_in(root)}
+        assert after["Marked In The List"]["adult"] is True
+        assert after["Marked In The List"]["abandoned_at"]
+        assert panel.count_ctrl.GetLabel() == "Rescan finished: 2 stories in the library."
+        assert spoken[-1] == "Rescan finished: 2 stories in the library."
+    finally:
+        frame._clip_timer.Stop()
+        frame.Destroy()
