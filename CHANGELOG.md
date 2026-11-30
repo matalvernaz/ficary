@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.20.36 — 2026-11-30
 
 **A rescan keeps what it should**
 
