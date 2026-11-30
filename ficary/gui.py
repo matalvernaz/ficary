@@ -3131,6 +3131,11 @@ class MainFrame(wx.Frame):
         the library browser's Check-for-Updates action, so both route
         through the same source-URL detection, format pinning, merge-in-
         place, and per-site queueing.
+
+        Returns None when the update was queued, or what stopped it (the
+        file carries no source address, say), which is also written to
+        the status log. It used to return the same way in both cases,
+        and the story list went on to say "Update started" either way.
         """
         from .updater import extract_source_url, count_chapters
 
@@ -3139,7 +3144,7 @@ class MainFrame(wx.Frame):
             existing = count_chapters(path)
         except (ValueError, FileNotFoundError) as e:
             self._log(f"Error: {e}")
-            return
+            return str(e) or type(e).__name__
 
         mode = " (fresh re-download)" if refetch_all else ""
         self._log(
@@ -3171,6 +3176,7 @@ class MainFrame(wx.Frame):
             params=params,
             update_path=update_path,
         )
+        return None
 
     def _on_update_refetch_all(self, event):
         """Update handler that forces a full upstream re-fetch.

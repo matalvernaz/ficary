@@ -352,8 +352,151 @@ def optional_features_states(window):
     last_button_focused(window)
 
 
+def photograph_screen(path):
+    """Save a picture of the whole screen. A popup menu is a window of its own, so a picture of the window it belongs to leaves the menu out."""
+    if wx.Platform == "__WXMSW__":
+        screen = wx.ScreenDC()
+        size = screen.GetSize()
+        bitmap = wx.Bitmap(size.width, size.height)
+        memory = wx.MemoryDC(bitmap)
+        memory.Blit(0, 0, size.width, size.height, screen, 0, 0)
+        memory.SelectObject(wx.NullBitmap)
+        bitmap.SaveFile(str(path), wx.BITMAP_TYPE_PNG)
+        return
+    subprocess.run(["import", "-window", "root", str(path)], check=False)
+
+
+def close_open_menu():
+    """Close the popup menu that is open, as Escape does."""
+    if wx.Platform == "__WXMSW__":
+        import ctypes
+
+        ctypes.windll.user32.EndMenu()
+        return
+    wx.UIActionSimulator().Char(wx.WXK_ESCAPE)
+
+
+def story_menu(window):
+    """The main window with a story's own menu open, asked for as Shift+F10 asks for it on the second story. Showing a menu does not return until it closes, so a timer photographs the screen while it is up and then closes it. The menu's items are listed beside the controls."""
+    panel = window.library_panel
+    story_list = panel.list_ctrl
+    window.Raise()
+    story_list.SetFocus()
+    story_list.Select(1)
+    story_list.Focus(1)
+    settle()
+    item_lines = []
+    for action in panel._story_actions(panel._visible[1]):
+        if action is None:
+            item_lines.append("(separator)")
+        else:
+            item_lines.append(f"MenuItem: label={action.label!r}" + (" (unavailable)" if action.unavailable else ""))
+    (controls / "main-window-story-menu.txt").write_text("\n".join(item_lines) + "\n", encoding="utf-8")
+    photographed = []
+
+    def photograph_then_close():
+        photograph_screen(shots / "main-window-story-menu.png")
+        photographed.append(True)
+        close_open_menu()
+
+    def give_up():
+        # The menu is still open, so the walk would wait on it for ever. Say so and stop.
+        report.append("main-window-story-menu: FAILED, the menu did not close")
+        (output / "sizes.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
+        print("\n".join(report), flush=True)
+        os._exit(3)
+
+    wx.CallLater(900, photograph_then_close)
+    stuck = wx.CallLater(20000, give_up)
+    request = wx.ContextMenuEvent(wx.wxEVT_CONTEXT_MENU, story_list.GetId(), wx.DefaultPosition)
+    request.SetEventObject(story_list)
+    story_list.GetEventHandler().ProcessEvent(request)
+    stuck.Stop()
+    if photographed:
+        report.append("main-window-story-menu: photographed with the menu open, then closed")
+    else:
+        report.append("main-window-story-menu: NOT photographed, the menu never opened or closed before the picture")
+
+
+def wait_for_input(seconds):
+    """Let the window take key presses and mouse clicks for a while. ``settle`` cannot be used for this: wx.SafeYield switches every window off while it runs, so input sent meanwhile is thrown away."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        wx.GetApp().Yield(True)
+        time.sleep(0.03)
+
+
+def press_keys(simulator, key_code, modifiers, xdotool_name):
+    """Press a key as a person would. Off Windows, xdotool does it where it is installed: wx's own simulator cannot send the Applications key there."""
+    import shutil
+
+    if wx.Platform != "__WXMSW__" and shutil.which("xdotool"):
+        subprocess.run(["xdotool", "key", xdotool_name], check=False)
+        return
+    simulator.Char(key_code, modifiers)
+
+
+def story_menu_by_real_input(window):
+    """Whether real key presses and mouse clicks reach the story list as requests for a story's menu: Shift+F10, the Applications key, a right click on a story, and one on the blank space under the stories, which should ask for nothing. No menu is shown; a stand-in notes each request. The report also says where the focus was, since keys go to whatever has it."""
+    panel = window.library_panel
+    story_list = panel.list_ctrl
+    asked = []
+
+    def note_the_request(menu, position):
+        asked.append(position)
+        return wx.ID_NONE
+
+    panel._ask_menu = note_the_request
+    try:
+        window.Raise()
+        story_list.SetFocus()
+        story_list.Select(0)
+        story_list.Focus(0)
+        settle()
+        wait_for_input(0.5)
+        simulator = wx.UIActionSimulator()
+
+        def tried(name, action):
+            before = len(asked)
+            action()
+            wait_for_input(1.0)
+            requests = asked[before:]
+            if not requests:
+                outcome = "no menu asked for"
+            else:
+                where = "at the mouse" if requests[0] is None else "under the row"
+                outcome = f"{len(requests)} menu asked for, {where}"
+            report.append(f"real input, {name}: {outcome}; cursor on row {story_list.GetFirstSelected()}; focus on {describe_focus(window)}")
+
+        def right_click_at(point):
+            simulator.MouseMove(point.x, point.y)
+            simulator.MouseClick(wx.MOUSE_BTN_RIGHT)
+
+        # The mouse first: a click in the window is also what makes it the one the keyboard goes to.
+        third = story_list.GetItemRect(2)
+        on_the_third_story = story_list.ClientToScreen(wx.Point(third.x + 40, third.y + third.height // 2))
+        tried("right click on the third story", lambda: right_click_at(on_the_third_story))
+        last = story_list.GetItemRect(story_list.GetItemCount() - 1)
+        under_the_stories = story_list.ClientToScreen(wx.Point(last.x + 40, last.y + last.height + 60))
+        tried("right click on blank space under the stories", lambda: right_click_at(under_the_stories))
+        second = story_list.GetItemRect(1)
+        on_the_second_story = story_list.ClientToScreen(wx.Point(second.x + 40, second.y + second.height // 2))
+        simulator.MouseMove(on_the_second_story.x, on_the_second_story.y)
+        simulator.MouseClick(wx.MOUSE_BTN_LEFT)
+        wait_for_input(0.5)
+        tried("Shift+F10 on the second story", lambda: press_keys(simulator, wx.WXK_F10, wx.MOD_SHIFT, "shift+F10"))
+        tried("Applications key on the second story", lambda: press_keys(simulator, wx.WXK_WINDOWS_MENU, wx.MOD_NONE, "Menu"))
+    finally:
+        del panel._ask_menu
+
+
 # The main window, the Add Story window and the Library window.
 walk("main-window", lambda: main_window, keep=True)
+try:
+    story_menu(main_window)
+    story_menu_by_real_input(main_window)
+except Exception:
+    report.append("main-window-story-menu: FAILED\n" + traceback.format_exc(limit=4))
 walk("add-story-window", lambda: main_window.add_story_frame, keep=True, then=audiobook_format)
 main_window.add_story_frame.Hide()
 main_window._on_library_menu(None)

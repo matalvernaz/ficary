@@ -286,7 +286,9 @@ class PreferencesDialog(wx.Dialog):
         self.announce_ctrl.SetToolTip(
             "Your screen reader says when a download, a library update or "
             "an audiobook finishes, and when the check at launch finds "
-            "new chapters, wherever you are working. Only ever through a "
+            "new chapters, wherever you are working. It also says what "
+            "was done to a story from the library list: that its path was "
+            "copied, that it was deleted. Only ever through a "
             "screen reader, never the computer's own voice."
         )
         sizer.Add(self.announce_ctrl, 0, wx.ALL, 6)

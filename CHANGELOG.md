@@ -1,5 +1,64 @@
 # Changelog
 
+## Unreleased
+
+**Each story in the library has its own menu**
+
+* Right-click a story in the library list, or press Shift+F10 or the
+  Applications key with it focused, for a menu of what can be done to
+  that story: Open in Reader, Check for Updates, Re-export, Copy Path,
+  Mark Adult or Mark Not Adult, Mark Abandoned or Revive Story, and
+  Delete. From the keyboard the menu opens under the story's row. A
+  right click on empty space or on the column headings opens nothing.
+  The buttons under the list are still there and do the same things.
+* The menu holds only what applies to the story it was opened on. A
+  plain-text story is offered neither the reader nor Re-export, which
+  both need chapters. Re-export is greyed while another story is being
+  re-exported.
+* What is chosen is done to the story the menu was opened on, even
+  when a download finishing has reloaded the list behind the open
+  menu. If that story has left the library in the meantime, nothing is
+  done and a message says so.
+
+**The list keeps your place**
+
+* Deleting a story, or marking one adult while adult stories are
+  hidden, used to send the cursor back to the first story in the list.
+  It now goes to the story after the one that left, or to the one
+  before it at the end of the list. A new search still starts from its
+  first match.
+* Two copies of one story, one in the main library and one in the
+  adult library, are no longer taken for each other when the list
+  puts the cursor back after a reload.
+
+**What was done to a story is said, and said correctly**
+
+* Copy Path, Mark Adult, Mark Abandoned, Delete and Re-export wrote
+  their result on the line under the list, where a screen reader does
+  not speak it. The result now also goes into the status log, and the
+  screen reader says a short form of it ("Path copied.", "Deleted" and
+  the title) when "Have your screen reader say when a download
+  finishes" is ticked in Preferences. Marking a story adult while
+  adult stories are hidden says that it is hidden now, since it has
+  just gone from under the cursor.
+* Check for Updates on one story no longer puts up an "Update started"
+  box to dismiss; that it was queued is said and shown instead. It
+  used to say "Update started" even when the update could not start
+  (a file with no source address in it, for one). That is now a message
+  giving the reason.
+* "Deleted" was wiped off the line under the list by the reload that
+  followed it. It stays now.
+* Marking a story abandoned said "Marked abandoned" even when nothing
+  had changed, because the story already was. It now says so.
+* The question before a delete names the story as well as its file,
+  and nothing is deleted if the story's file changed in the library
+  while the question was up.
+* Copy Path says so when another program has the clipboard, where it
+  used to do nothing.
+* A second re-export or rescan can no longer be started while one is
+  running. The buttons were greyed for it, but moving to another story
+  lit them up again.
+
 ## 2.20.34 — 2026-11-27
 
 **AI requests can run on a Claude plan, through Claude Code**

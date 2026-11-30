@@ -324,7 +324,9 @@ found, with a live search box. Arrow through the list and the details
 pane reads out title, author, fandom, format, file path, and source
 link. From there you can open a story in the reader (Enter), check it
 for updates, re-export it to another format, copy its path, or delete
-it.
+it. Each story has its own menu of these: right-click the story, or
+press Shift+F10 or the Applications key on it. The buttons under the
+list do the same things.
 
 ### Automatic sorting
 

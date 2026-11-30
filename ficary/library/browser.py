@@ -19,6 +19,11 @@ focus change so a keyboard-only user hears the full details (path, URL,
 library) without leaving the list. Enter (or double-click) opens the selected
 story in the reader.
 
+Each story has its own menu of what can be done to it: a right click on the
+story, or Shift+F10 or the Applications key with the story focused. The list
+itself stays a list. The menu is built from :meth:`LibraryPanel._story_actions`
+for the story it was opened on, and holds only what applies to that story.
+
 Structure: all of the above lives in :class:`LibraryPanel`, a plain
 ``wx.Panel`` so it can be hosted standalone (:class:`LibraryBrowserFrame`,
 the Library window) *or* embedded directly in the main window as the
@@ -32,7 +37,7 @@ import logging
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 import wx
 from ..gui_layout import fit_to_contents
@@ -90,6 +95,23 @@ need one rebuild per letter, and with a screen reader attached each
 rebuild is work the reader has to observe too."""
 
 
+READER_SUFFIXES = (".epub", ".html", ".htm")
+"""The file types the reader opens and Re-export can read back. A
+plain-text file has no chapters for either to work from."""
+
+MENU_INDENT_PX = 24
+"""How far in from a row's left edge its menu opens when it was asked
+for from the keyboard: under the title, clear of the edge of the list."""
+
+BOX_TITLE = "Library Browser"
+"""The title of every message box the story list shows."""
+
+StoryKey = tuple[str, str]
+"""What tells one story from every other: its library folder and the
+address it is stored under. The address alone is not enough, since the
+same story can be in the main library and in the adult one."""
+
+
 def _added_display(added_at: str) -> str:
     """Human column value for an ISO ``added_at`` stamp: just the date
     part; empty for entries indexed before the field existed (their
@@ -130,6 +152,25 @@ class _Row:
     populate older entries."""
 
 
+@dataclass(frozen=True)
+class StoryAction:
+    """One thing that can be done to a story, as its menu offers it.
+
+    ``key`` is the action's fixed name. A choice made in the menu is
+    turned back into a key, and the key is looked up again for the story
+    as it is when the menu closes, so nothing runs on what the list
+    showed when the menu opened. ``unavailable`` says why the action
+    cannot run just now (a job of its kind is still running); the menu
+    then shows it greyed instead of leaving it out, so the menu keeps its
+    shape from one minute to the next. An action that can never apply to
+    a story is not in that story's list at all."""
+
+    key: str
+    label: str
+    run: Callable[["_Row"], None]
+    unavailable: str = ""
+
+
 class LibraryPanel(wx.Panel):
     """Browse the indexed library and act on individual stories.
 
@@ -154,6 +195,18 @@ class LibraryPanel(wx.Panel):
         # and search-as-you-type; None when nothing is scheduled.
         self._refresh_later = None
         self._filter_later = None
+        # The search text and the Show adult tick at the last filter pass.
+        # When neither has changed and the story the cursor was on has
+        # gone, the cursor goes to its neighbour instead of the top.
+        self._last_filter: Optional[tuple[str, bool]] = None
+        # One re-export and one rescan at a time. Each runs on a worker
+        # thread, and a story's menu can ask for another while the
+        # buttons that used to be the only way in are greyed.
+        self._reexport_running = False
+        self._rescan_running = False
+        # A story's menu is open. A second request while it is cannot
+        # open another on top of it.
+        self._story_menu_open = False
         self._own_window_id = self.GetId()
         self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
         self._build_ui()
@@ -220,7 +273,9 @@ class LibraryPanel(wx.Panel):
             self.list_ctrl,
             "Every story the last scan indexed. Arrow through the list to "
             "hear each story's details below; press Enter to open the "
-            "selected story in the reader.",
+            "selected story in the reader. For everything else that can be "
+            "done to a story, right-click it, or press Shift+F10 or the "
+            "Applications key on it.",
         )
         for col, (heading, width) in enumerate(_COLUMNS):
             self.list_ctrl.InsertColumn(col, heading, width=width)
@@ -231,6 +286,10 @@ class LibraryPanel(wx.Panel):
         self.list_ctrl.Bind(wx.EVT_LIST_ITEM_DESELECTED, self._on_deselect)
         self.list_ctrl.Bind(wx.EVT_LIST_ITEM_ACTIVATED, self._on_activate)
         self.list_ctrl.Bind(wx.EVT_LIST_COL_CLICK, self._on_col_click)
+        # A story's own menu. The mouse and the keyboard ask for it
+        # through different events: see the two handlers.
+        self.list_ctrl.Bind(wx.EVT_LIST_ITEM_RIGHT_CLICK, self._on_item_right_click)
+        self.list_ctrl.Bind(wx.EVT_CONTEXT_MENU, self._on_context_menu)
         sizer.Add(self.list_ctrl, 3, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
 
         self.count_ctrl = wx.StaticText(self, label="")
@@ -563,8 +622,12 @@ class LibraryPanel(wx.Panel):
         # What the list shows right now, and which row the user is on,
         # captured before either changes.
         previous = self._visible
-        selected = self._selected_row()
-        keep_url = selected.url if selected is not None else None
+        previous_index = self.list_ctrl.GetFirstSelected()
+        on_a_row = 0 <= previous_index < len(previous)
+        keep = self._story_key(previous[previous_index]) if on_a_row else None
+        filter_now = (query, show_adult)
+        filter_changed = filter_now != self._last_filter
+        self._last_filter = filter_now
         visible = [r for r in self._rows if matches(r)]
         self._visible = visible
 
@@ -573,7 +636,7 @@ class LibraryPanel(wx.Panel):
         # screen reader and drops the user's place in the list; a story
         # finishing its update in the background deserves neither.
         if (
-            [r.url for r in visible] == [r.url for r in previous]
+            [self._story_key(r) for r in visible] == [self._story_key(r) for r in previous]
             and self.list_ctrl.GetItemCount() == len(previous)
         ):
             self._refresh_cells(visible)
@@ -582,7 +645,10 @@ class LibraryPanel(wx.Panel):
 
         self._update_count()
         if visible:
-            self._restore_selection(keep_url)
+            target = self._row_to_land_on(
+                visible, previous, previous_index, keep, filter_changed,
+            )
+            self._restore_selection(target)
             self._enable_actions(True)
         else:
             self._enable_actions(False)
@@ -628,20 +694,45 @@ class LibraryPanel(wx.Panel):
                 if self.list_ctrl.GetItemText(i, col) != text:
                     self.list_ctrl.SetItem(i, col, text)
 
-    def _restore_selection(self, keep_url: Optional[str]) -> None:
-        """Put the cursor back on ``keep_url`` if it is still listed,
-        otherwise on the first row.
+    def _row_to_land_on(
+        self,
+        visible: list[_Row],
+        previous: list[_Row],
+        previous_index: int,
+        keep: Optional[StoryKey],
+        filter_changed: bool,
+    ) -> int:
+        """Which row of ``visible`` the cursor belongs on, now that the
+        list has changed from ``previous``.
+
+        The story it was on, wherever that has moved to. When that story
+        has left the list while the search and the Show adult tick stayed
+        as they were (it was deleted, marked adult while those are
+        hidden, or dropped by a rescan), the nearest story after it that
+        is still listed, or failing that the nearest before it: the
+        reader keeps their place. Deleting the two-hundredth story used
+        to send the cursor to the first. A new search starts from the
+        top, as before."""
+        position = {self._story_key(row): index for index, row in enumerate(visible)}
+        if keep in position:
+            return position[keep]
+        if keep is None or filter_changed:
+            return 0
+        for row in previous[previous_index + 1:]:
+            if self._story_key(row) in position:
+                return position[self._story_key(row)]
+        for row in reversed(previous[:previous_index]):
+            if self._story_key(row) in position:
+                return position[self._story_key(row)]
+        return 0
+
+    def _restore_selection(self, target: int) -> None:
+        """Put the cursor on row ``target`` of the list.
 
         Select and Focus are skipped when the row is already current:
         each is a focus event to a screen reader, and re-announcing the
         row the user is already on is exactly the interruption a
         background refresh must not cause."""
-        target = 0
-        if keep_url is not None:
-            for i, row in enumerate(self._visible):
-                if row.url == keep_url:
-                    target = i
-                    break
         if self.list_ctrl.GetFirstSelected() != target:
             self.list_ctrl.Select(target)
         if self.list_ctrl.GetFocusedItem() != target:
@@ -676,9 +767,14 @@ class LibraryPanel(wx.Panel):
             self._enable_actions(False)
         event.Skip()
 
-    def _on_activate(self, event: wx.Event) -> None:
+    def _on_activate(self, event: wx.ListEvent) -> None:
         # Enter / double-click on a row reads it — the natural default.
-        self._on_open(event)
+        # The row is the one the event names. A story the reader cannot
+        # open (plain text) gets the reader's own explanation rather
+        # than some other action standing in for it.
+        index = event.GetIndex()
+        if 0 <= index < len(self._visible):
+            self._open_story(self._visible[index])
 
     def _update_summary(self, row: _Row) -> None:
         text = self._summary_text(row)
@@ -740,14 +836,228 @@ class LibraryPanel(wx.Panel):
         ):
             btn.Enable(enabled)
 
+    # ── A story's own menu ─────────────────────────────────────
+
+    @staticmethod
+    def _story_key(row: _Row) -> StoryKey:
+        """The key that tells ``row``'s story from every other."""
+        return (str(row.root), row.url)
+
+    def _row_for_key(self, key: StoryKey) -> Optional[_Row]:
+        """The story with this key as the library has it now, or None
+        when it is no longer in the library."""
+        for row in self._rows:
+            if self._story_key(row) == key:
+                return row
+        return None
+
+    def _story_actions(self, row: _Row) -> list[Optional[StoryAction]]:
+        """What can be done to ``row``, in the order its menu shows it.
+        None stands for a separator line.
+
+        The order is the usual one for the menu of a thing: opening it
+        first, since that is what Enter does, then the other things done
+        with the story, then copying, then its settings, with Delete
+        last. The reader and Re-export need a file with chapters in it,
+        so a plain-text story is offered neither."""
+        has_chapters = Path(row.abs_path).suffix.lower() in READER_SUFFIXES
+        actions: list[Optional[StoryAction]] = []
+        if has_chapters:
+            actions.append(StoryAction("open", "&Open in Reader", self._open_story))
+        actions.append(StoryAction("update", "Check for &Updates", self._update_story))
+        if has_chapters:
+            still_exporting = (
+                "Another story is still being re-exported. Try again when it has finished."
+                if self._reexport_running else ""
+            )
+            actions.append(StoryAction(
+                "reexport", "Re-&export...", self._reexport_story,
+                unavailable=still_exporting,
+            ))
+        actions.append(None)
+        actions.append(StoryAction("copy_path", "Copy &Path", self._copy_story_path))
+        actions.append(None)
+        actions.append(StoryAction(
+            "adult",
+            "Mark &Not Adult" if row.is_adult else "Mark &Adult",
+            self._toggle_story_adult,
+        ))
+        actions.append(StoryAction(
+            "abandoned",
+            "&Revive Story" if row.is_abandoned else "Mark A&bandoned",
+            self._toggle_story_abandoned,
+        ))
+        actions.append(None)
+        actions.append(StoryAction("delete", "&Delete...", self._delete_story))
+        return actions
+
+    def _build_story_menu(
+        self, actions: list[Optional[StoryAction]],
+    ) -> tuple[wx.Menu, dict[int, str]]:
+        """A popup menu holding ``actions``, and which action each of its
+        items stands for (item id to action key)."""
+        menu = wx.Menu()
+        key_for_item: dict[int, str] = {}
+        for action in actions:
+            if action is None:
+                menu.AppendSeparator()
+                continue
+            item = menu.Append(wx.ID_ANY, action.label)
+            if action.unavailable:
+                item.Enable(False)
+            key_for_item[item.GetId()] = action.key
+        return menu, key_for_item
+
+    def _ask_menu(self, menu: wx.Menu, position: Optional[wx.Point]) -> int:
+        """Show ``menu`` over the list and wait for a choice. Returns the
+        chosen item's id, or ``wx.ID_NONE`` when it was closed without
+        one. ``position`` is in the list's own coordinates; None means
+        where the mouse pointer is.
+
+        The only place a popup menu is really shown. It does not return
+        until the menu closes, so the tests put a stand-in here."""
+        if position is None:
+            return self.list_ctrl.GetPopupMenuSelectionFromUser(menu)
+        return self.list_ctrl.GetPopupMenuSelectionFromUser(menu, position)
+
+    def _show_story_menu(self, row: _Row, position: Optional[wx.Point]) -> None:
+        """Open ``row``'s menu and do what is chosen from it."""
+        if self._story_menu_open:
+            return
+        story = self._story_key(row)
+        menu, key_for_item = self._build_story_menu(self._story_actions(row))
+        self._story_menu_open = True
+        try:
+            chosen = self._ask_menu(menu, position)
+        finally:
+            self._story_menu_open = False
+            menu.Destroy()
+        action_key = key_for_item.get(chosen)
+        if action_key is not None:
+            self.run_story_action(action_key, story)
+
+    def run_story_action(self, action_key: str, story: StoryKey) -> bool:
+        """Do the action named ``action_key`` to the story with the key
+        ``story``. Returns whether it was started.
+
+        Both are looked up afresh. While a menu is open the list goes on
+        being reloaded behind it (a download finishing, a rescan), so the
+        row the menu was opened on may by now describe a file that has
+        moved or a story that has gone, and an action offered then may no
+        longer be possible."""
+        row = self._row_for_key(story)
+        if row is None:
+            wx.MessageBox(
+                "That story is no longer in the library, so nothing was done.",
+                BOX_TITLE, wx.OK | wx.ICON_INFORMATION, self,
+            )
+            return False
+        for action in self._story_actions(row):
+            if action is None or action.key != action_key:
+                continue
+            if action.unavailable:
+                wx.MessageBox(
+                    action.unavailable,
+                    BOX_TITLE, wx.OK | wx.ICON_INFORMATION, self,
+                )
+                return False
+            action.run(row)
+            return True
+        wx.MessageBox(
+            "That can no longer be done to this story, so nothing was done.",
+            BOX_TITLE, wx.OK | wx.ICON_INFORMATION, self,
+        )
+        return False
+
+    def _on_item_right_click(self, event: wx.ListEvent) -> None:
+        """A right click on a story: open that story's menu at the mouse.
+
+        The native list on Windows and the generic one elsewhere both
+        select the row and report it here, and neither reports a click
+        on blank space or on the column headers as a row, so those open
+        nothing. (The generic list reports a right click in an empty
+        list as row -1.)"""
+        index = event.GetIndex()
+        if not 0 <= index < len(self._visible):
+            return
+        self._put_cursor_on(index)
+        self._show_story_menu(self._visible[index], None)
+
+    def _on_context_menu(self, event: wx.ContextMenuEvent) -> None:
+        """Shift+F10 or the Applications key: open the focused story's
+        menu, under its row.
+
+        The keyboard's request carries no position, (-1, -1), on every
+        platform. One that does carry a position was made by the mouse:
+        a right click on a story has been answered as a right click
+        already, and anywhere else there is no story for a menu to be
+        about, so it is left alone."""
+        if event.GetPosition() != wx.DefaultPosition:
+            return
+        index = self.list_ctrl.GetFocusedItem()
+        if not 0 <= index < len(self._visible):
+            return
+        self._put_cursor_on(index)
+        self.list_ctrl.EnsureVisible(index)
+        row_rect = self.list_ctrl.GetItemRect(index)
+        # Under the row and a little in from its left edge. That edge is
+        # off to the left of the list once it has been scrolled sideways.
+        under_the_row = wx.Point(
+            max(row_rect.x, 0) + self.FromDIP(MENU_INDENT_PX),
+            row_rect.y + row_rect.height,
+        )
+        self._show_story_menu(self._visible[index], under_the_row)
+
+    def _put_cursor_on(self, index: int) -> None:
+        """Select and focus row ``index`` unless it is so already, so the
+        highlight and the screen reader's place are both on the story a
+        menu is about."""
+        if self.list_ctrl.GetFirstSelected() != index:
+            self.list_ctrl.Select(index)
+        if self.list_ctrl.GetFocusedItem() != index:
+            self.list_ctrl.Focus(index)
+
+    # ── Saying what an action did ──────────────────────────────
+
+    def _report(self, shown: str, spoken: str = "", *, log: bool = True) -> None:
+        """Say what a story action did, in three places: the line under
+        the list, the main window's status log, and the screen reader.
+
+        Setting the line's text is silent in a screen reader, so the
+        line alone told a blind user nothing. ``spoken`` is the short
+        form for the screen reader, which should not have a file path
+        read out to it; it defaults to ``shown``. ``log`` is False when
+        whatever did the work has put a line of its own in the log."""
+        self.count_ctrl.SetLabel(shown)
+        write_to_log = getattr(self._main, "_log", None)
+        if log and callable(write_to_log):
+            write_to_log(shown)
+        announce = getattr(self._main, "_announce", None)
+        if callable(announce):
+            announce(spoken or shown)
+
+    def _select_story(self, story: StoryKey) -> bool:
+        """Put the cursor on the story with this key, if the list is
+        showing it. Returns whether it is."""
+        for index, row in enumerate(self._visible):
+            if self._story_key(row) == story:
+                self._restore_selection(index)
+                self._enable_actions(True)
+                return True
+        return False
+
     # ── Actions ────────────────────────────────────────────────
+    #
+    # Each action is a method that takes the story's row. The buttons
+    # call it with the selected row; a story's menu calls it, through
+    # run_story_action, with the row of the story it was opened on.
 
     def _require_file(self, row: _Row) -> Optional[Path]:
         """Return the story's existing Path, or warn and return None."""
         if not row.abs_path:
             wx.MessageBox(
                 "This entry has no file path on record (index-only).",
-                "Library Browser", wx.OK | wx.ICON_WARNING, self,
+                BOX_TITLE, wx.OK | wx.ICON_WARNING, self,
             )
             return None
         path = Path(row.abs_path)
@@ -755,25 +1065,28 @@ class LibraryPanel(wx.Panel):
             wx.MessageBox(
                 f"The file is no longer on disk:\n\n{path}\n\n"
                 "Rescan to refresh the list.",
-                "Library Browser", wx.OK | wx.ICON_WARNING, self,
+                BOX_TITLE, wx.OK | wx.ICON_WARNING, self,
             )
             return None
         return path
 
     def _on_open(self, event: wx.Event) -> None:
         row = self._selected_row()
-        if row is None:
-            return
+        if row is not None:
+            self._open_story(row)
+
+    def _open_story(self, row: _Row) -> None:
+        """Open ``row`` in the built-in reader, or say why it can't be."""
         path = self._require_file(row)
         if path is None:
             return
         # The reader understands EPUB/HTML; TXT has no chapter structure
         # to navigate, so it isn't a reader source.
-        if path.suffix.lower() not in (".epub", ".html", ".htm"):
+        if path.suffix.lower() not in READER_SUFFIXES:
             wx.MessageBox(
                 f"The reader opens EPUB and HTML stories; this is a "
                 f"{path.suffix or 'file'}.",
-                "Library Browser", wx.OK | wx.ICON_INFORMATION, self,
+                BOX_TITLE, wx.OK | wx.ICON_INFORMATION, self,
             )
             return
         self._main._open_reader_for_file(
@@ -782,8 +1095,11 @@ class LibraryPanel(wx.Panel):
 
     def _on_update(self, event: wx.Event) -> None:
         row = self._selected_row()
-        if row is None:
-            return
+        if row is not None:
+            self._update_story(row)
+
+    def _update_story(self, row: _Row) -> None:
+        """Ask the story's site for new chapters and merge any in."""
         path = self._require_file(row)
         if path is None:
             return
@@ -791,36 +1107,57 @@ class LibraryPanel(wx.Panel):
             wx.MessageBox(
                 "The main window is busy with another job. Wait for it to "
                 "finish, then try again.",
-                "Library Browser", wx.OK | wx.ICON_INFORMATION, self,
+                BOX_TITLE, wx.OK | wx.ICON_INFORMATION, self,
             )
             return
         # Reuse the main window's single-file update pipeline so progress,
         # merge-in-place, and per-site queueing all behave identically to
-        # the File → Update flow.
+        # the File → Update flow. It hands back what stopped it, if
+        # anything did: it used to return the same way whether or not the
+        # update had been queued, and "Update started" was said either way.
         try:
-            self._main._begin_update_for_path(str(path))
+            problem = self._main._begin_update_for_path(str(path))
         except Exception as exc:
+            problem = str(exc) or type(exc).__name__
+        if problem:
             wx.MessageBox(
-                f"Could not start the update:\n\n{exc}",
-                "Library Browser", wx.OK | wx.ICON_ERROR, self,
+                f"Could not start the update:\n\n{problem}",
+                BOX_TITLE, wx.OK | wx.ICON_ERROR, self,
             )
             return
-        wx.MessageBox(
-            "Update started — watch the main window's status pane for "
-            "progress.",
-            "Library Browser", wx.OK | wx.ICON_INFORMATION, self,
+        # No message box to dismiss: the update's own lines are in the
+        # status log, and the screen reader says this one.
+        self._report(
+            f"Update check queued for “{row.title}”. Its progress is in the status log.",
+            f"Update check queued for {row.title}.",
+            log=False,
         )
 
     def _on_copy_path(self, event: wx.Event) -> None:
         row = self._selected_row()
-        if row is None or not row.abs_path:
+        if row is not None:
+            self._copy_story_path(row)
+
+    def _copy_story_path(self, row: _Row) -> None:
+        """Put the path of the story's file on the clipboard."""
+        if not row.abs_path:
+            wx.MessageBox(
+                "This entry has no file path on record (index-only).",
+                BOX_TITLE, wx.OK | wx.ICON_WARNING, self,
+            )
             return
-        if wx.TheClipboard.Open():
-            try:
-                wx.TheClipboard.SetData(wx.TextDataObject(row.abs_path))
-            finally:
-                wx.TheClipboard.Close()
-            self.count_ctrl.SetLabel(f"Copied path: {row.abs_path}")
+        if not wx.TheClipboard.Open():
+            wx.MessageBox(
+                "Another program is using the clipboard, so the path was "
+                "not copied. Try again in a moment.",
+                BOX_TITLE, wx.OK | wx.ICON_WARNING, self,
+            )
+            return
+        try:
+            wx.TheClipboard.SetData(wx.TextDataObject(row.abs_path))
+        finally:
+            wx.TheClipboard.Close()
+        self._report(f"Copied path: {row.abs_path}", "Path copied.")
 
     def _entry_for_row(self, idx, row: _Row):
         """Return the mutable index entry dict for ``row``, or None.
@@ -838,24 +1175,15 @@ class LibraryPanel(wx.Panel):
                 return candidate
         return None
 
-    def _reselect_by_url(self, url: str) -> bool:
-        """After a reload, reselect the row for ``url`` if it's still in
-        the filtered view (a story hidden by the adult filter won't be),
-        so the user's cursor doesn't jump. Returns whether it was found."""
-        for i, row in enumerate(self._visible):
-            if row.url == url:
-                self.list_ctrl.Select(i)
-                self.list_ctrl.Focus(i)
-                self._update_summary(row)
-                self._enable_actions(True)
-                return True
-        return False
-
     def _on_toggle_adult_flag(self, event: wx.Event) -> None:
         row = self._selected_row()
-        if row is None:
-            return
+        if row is not None:
+            self._toggle_story_adult(row)
+
+    def _toggle_story_adult(self, row: _Row) -> None:
+        """Mark the story adult, or clear that mark."""
         new_adult = not row.is_adult
+        story = self._story_key(row)
         try:
             from .index import LibraryIndex
             idx = LibraryIndex.load()
@@ -864,7 +1192,7 @@ class LibraryPanel(wx.Panel):
                 wx.MessageBox(
                     "This story is no longer in the index. Rescan and try "
                     "again.",
-                    "Library Browser", wx.OK | wx.ICON_WARNING, self,
+                    BOX_TITLE, wx.OK | wx.ICON_WARNING, self,
                 )
                 return
             entry["adult"] = new_adult
@@ -872,25 +1200,34 @@ class LibraryPanel(wx.Panel):
         except Exception as exc:
             wx.MessageBox(
                 f"Could not update the story:\n\n{exc}",
-                "Library Browser", wx.OK | wx.ICON_ERROR, self,
+                BOX_TITLE, wx.OK | wx.ICON_ERROR, self,
             )
             return
         self.reload()
-        found = self._reselect_by_url(row.url)
-        msg = (
-            f"Marked “{row.title}” as adult."
-            if new_adult else
-            f"Marked “{row.title}” as not adult."
-        )
-        if new_adult and not found and not self.adult_chk.GetValue():
-            msg += " It's now hidden — tick Show adult to see it."
-        self.count_ctrl.SetLabel(msg)
+        still_listed = self._select_story(story)
+        if not new_adult:
+            self._report(
+                f"Marked “{row.title}” as not adult.",
+                "Marked as not adult.",
+            )
+            return
+        shown = f"Marked “{row.title}” as adult."
+        spoken = "Marked as adult."
+        if not still_listed and not self.adult_chk.GetValue():
+            # Say why the story has just gone from under the cursor.
+            shown += " It's now hidden — tick Show adult to see it."
+            spoken += " It is hidden now, because Show adult is not ticked."
+        self._report(shown, spoken)
 
     def _on_toggle_abandoned(self, event: wx.Event) -> None:
         row = self._selected_row()
-        if row is None:
-            return
+        if row is not None:
+            self._toggle_story_abandoned(row)
+
+    def _toggle_story_abandoned(self, row: _Row) -> None:
+        """Mark the story abandoned, so update checks skip it, or revive it."""
         reviving = row.is_abandoned
+        story = self._story_key(row)
         try:
             from .index import LibraryIndex
             from .abandoned import mark_abandoned_urls, revive_abandoned
@@ -906,40 +1243,71 @@ class LibraryPanel(wx.Panel):
         except Exception as exc:
             wx.MessageBox(
                 f"Could not update the story:\n\n{exc}",
-                "Library Browser", wx.OK | wx.ICON_ERROR, self,
+                BOX_TITLE, wx.OK | wx.ICON_ERROR, self,
             )
             return
         self.reload()
-        self._reselect_by_url(row.url)
-        self.count_ctrl.SetLabel(
-            f"Revived “{row.title}” — it will be checked for "
-            "updates again."
-            if reviving else
-            f"Marked “{row.title}” abandoned — update checks "
-            "will skip it until you revive it."
-        )
+        self._select_story(story)
+        if not changed:
+            # The index did not hold the story as the list showed it.
+            # Saying "Marked abandoned" here, as this used to, would be
+            # reporting a change that was not made.
+            if self._row_for_key(story) is None:
+                self._report(f"“{row.title}” is no longer in the library, so nothing was changed.")
+            elif reviving:
+                self._report(f"“{row.title}” was not marked abandoned, so nothing was changed.")
+            else:
+                self._report(f"“{row.title}” was already marked abandoned, so nothing was changed.")
+            return
+        if reviving:
+            self._report(
+                f"Revived “{row.title}” — it will be checked for updates again.",
+                "Revived. It will be checked for updates again.",
+            )
+        else:
+            self._report(
+                f"Marked “{row.title}” abandoned — update checks will skip it until you revive it.",
+                "Marked abandoned. Update checks will skip it.",
+            )
 
     def _on_delete(self, event: wx.Event) -> None:
         row = self._selected_row()
-        if row is None:
-            return
+        if row is not None:
+            self._delete_story(row)
+
+    def _delete_story(self, row: _Row) -> None:
+        """Delete the story's file, after asking, and drop it from the index."""
         path = self._require_file(row)
         if path is None:
             return
+        story = self._story_key(row)
+        # The question names the story: the path alone does not say which
+        # one it is to someone listening to it.
         if wx.MessageBox(
-            f"Delete this story file from disk?\n\n{path}\n\n"
+            f"Delete “{row.title}” from disk?\n\n{path}\n\n"
             "This cannot be undone.",
             "Delete story",
             wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
             self,
         ) != wx.YES:
             return
+        # The list can have been reloaded while the question was up. Only
+        # delete the file the question was about.
+        current = self._row_for_key(story)
+        if current is None or current.abs_path != row.abs_path:
+            wx.MessageBox(
+                "The story changed in the library while you were being "
+                "asked, so nothing was deleted. Find it in the list and "
+                "try again.",
+                BOX_TITLE, wx.OK | wx.ICON_INFORMATION, self,
+            )
+            return
         try:
             path.unlink()
         except OSError as exc:
             wx.MessageBox(
                 f"Could not delete the file:\n\n{exc}",
-                "Library Browser", wx.OK | wx.ICON_ERROR, self,
+                BOX_TITLE, wx.OK | wx.ICON_ERROR, self,
             )
             return
         # Drop it from the index too, so it doesn't reappear until a
@@ -951,15 +1319,33 @@ class LibraryPanel(wx.Panel):
                 idx.save()
         except Exception:
             logger.debug("index remove after delete failed", exc_info=True)
-        self.count_ctrl.SetLabel(f"Deleted: {path.name}")
+        # Reload, then report. The reload rewrites the line under the
+        # list, and used to wipe "Deleted" off it as soon as it was written.
+        # The cursor lands on the story after the deleted one.
         self.reload()
+        shown = f"Deleted “{row.title}” ({path.name})."
+        spoken = f"Deleted {row.title}."
+        if not self._visible:
+            shown += " No stories are listed now."
+            spoken += " No stories are listed now."
+        self._report(shown, spoken)
 
     def _on_reexport(self, event: wx.Event) -> None:
         row = self._selected_row()
-        if row is None:
-            return
+        if row is not None:
+            self._reexport_story(row)
+
+    def _reexport_story(self, row: _Row) -> None:
+        """Ask for a format and write the story out again in it."""
         path = self._require_file(row)
         if path is None:
+            return
+        if self._reexport_running:
+            wx.MessageBox(
+                "Another story is still being re-exported. Try again when "
+                "it has finished.",
+                BOX_TITLE, wx.OK | wx.ICON_INFORMATION, self,
+            )
             return
         with wx.SingleChoiceDialog(
             self, "Re-export this story to which format?", "Re-export",
@@ -971,34 +1357,57 @@ class LibraryPanel(wx.Panel):
         self._run_reexport(row, path, fmt)
 
     def _run_reexport(self, row: _Row, path: Path, fmt: str) -> None:
+        # One at a time, and the check is here rather than only on the
+        # buttons: moving to another row lights the buttons up again, and
+        # a story's menu never looked at them.
+        if self._reexport_running:
+            return
+        self._reexport_running = True
         self.count_ctrl.SetLabel(f"Re-exporting {row.title} to {fmt.upper()}...")
         self._enable_actions(False)
         out_dir = str(path.parent)
+        title = row.title
 
         def worker():
             try:
                 result = _reexport_file(path, fmt, out_dir)
             except Exception as exc:  # surface any read/export failure
-                wx.CallAfter(self._reexport_done, None, str(exc))
+                wx.CallAfter(self._reexport_done, None, str(exc), title, fmt)
                 return
-            wx.CallAfter(self._reexport_done, result, None)
+            wx.CallAfter(self._reexport_done, result, None, title, fmt)
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _reexport_done(self, result: Optional[str], error: Optional[str]) -> None:
-        self._enable_actions(True)
+    def _reexport_done(
+        self, result: Optional[str], error: Optional[str],
+        title: str = "", fmt: str = "",
+    ) -> None:
+        if not self:
+            return
+        self._reexport_running = False
+        self._enable_actions(self._selected_row() is not None)
         if error:
             wx.MessageBox(
                 f"Re-export failed:\n\n{error}",
-                "Library Browser", wx.OK | wx.ICON_ERROR, self,
+                BOX_TITLE, wx.OK | wx.ICON_ERROR, self,
             )
             self.count_ctrl.SetLabel("Re-export failed.")
             return
-        self.count_ctrl.SetLabel(f"Re-exported to: {result}")
+        # Said aloud: it finishes some time after it was asked for, with
+        # nothing on screen moving when it does.
+        self._report(
+            f"Re-exported “{title}” to: {result}",
+            f"Re-exported {title} to {fmt.upper()}.",
+        )
 
     def _on_rescan(self, event: wx.Event) -> None:
         # Rescan every configured root (main + separate adult), then reload.
         from .scanner import scan
+
+        # One at a time, whatever asked for it: two scans of the same
+        # folders at once would each rewrite the index under the other.
+        if self._rescan_running:
+            return
 
         roots: list[Path] = []
         for key in (_prefs.KEY_LIBRARY_PATH, _prefs.KEY_LIBRARY_ADULT_PATH):
@@ -1012,9 +1421,10 @@ class LibraryPanel(wx.Panel):
             wx.MessageBox(
                 "No library folder is configured. Set one in the Library "
                 "window first.",
-                "Library Browser", wx.OK | wx.ICON_INFORMATION, self,
+                BOX_TITLE, wx.OK | wx.ICON_INFORMATION, self,
             )
             return
+        self._rescan_running = True
         self.count_ctrl.SetLabel("Rescanning...")
         self.rescan_btn.Enable(False)
 
@@ -1036,11 +1446,14 @@ class LibraryPanel(wx.Panel):
         threading.Thread(target=worker, daemon=True).start()
 
     def _rescan_done(self, error: Optional[str]) -> None:
+        if not self:
+            return
+        self._rescan_running = False
         self.rescan_btn.Enable(True)
         if error:
             wx.MessageBox(
                 f"Rescan failed:\n\n{error}",
-                "Library Browser", wx.OK | wx.ICON_ERROR, self,
+                BOX_TITLE, wx.OK | wx.ICON_ERROR, self,
             )
             return
         self.reload()

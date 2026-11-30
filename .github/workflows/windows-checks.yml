@@ -1,12 +1,18 @@
 name: Windows checks
 
-# Runs, on Windows, the tests of the part of Ficary that starts another
-# program: the Claude Code provider. Starting a program is where
-# Windows differs most. Text is not UTF-8 unless asked for; writing to
-# a program that is not reading has no time limit of its own; stopping
-# a program does not stop what it started; and a folder cannot be
-# removed while a program is still ending in it. The main test run is
-# on Linux only, so none of that is seen there.
+# Runs, on Windows, the tests of the parts of Ficary that differ most
+# there. The main test run is on Linux only, so none of this is seen
+# in it.
+#
+# The Claude Code provider starts another program. Text is not UTF-8
+# unless asked for; writing to a program that is not reading has no
+# time limit of its own; stopping a program does not stop what it
+# started; and a folder cannot be removed while a program is still
+# ending in it.
+#
+# The library's story list is Windows' own list control there and a
+# generic one on Linux. The two differ in how a row is selected and
+# focused, which a story's menu depends on.
 # Run by hand once this file is on master:
 #   gh workflow run windows-checks.yml --ref reader
 # or from any commit, by pushing it to the windows-checks branch:
@@ -47,3 +53,9 @@ jobs:
           # Windows always has one.
           DISPLAY: windows
         run: python -m pytest tests/test_claude_code_provider.py -v
+
+      - name: Story list and story menu tests
+        if: success() || failure()
+        env:
+          DISPLAY: windows
+        run: python -m pytest tests/test_library_story_menu.py tests/test_library_browser.py -v
