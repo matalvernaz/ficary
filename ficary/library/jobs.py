@@ -140,6 +140,15 @@ class LibraryJobs:
         except RuntimeError:
             pass
 
+    def _reply(self, line: str) -> None:
+        """Answer a command that did nothing, with why: in the status pane, and said by the screen reader whatever the setting for finished jobs. Safe from any thread."""
+        if not self._alive:
+            return
+        try:
+            self._main._reply(line)
+        except RuntimeError:
+            pass
+
     def _post_update_line(self, line: str) -> None:
         """A library update's progress line. Its closing lines are kept for the screen reader, which hears them once the whole update has ended. Safe from any thread."""
         if line and line.lstrip().startswith(("Library update complete", "Library update cancelled")):
@@ -149,11 +158,11 @@ class LibraryJobs:
     def _refused_because_busy(self) -> bool:
         """True, having said why, when another library job is running, or the story list's Rescan is: a job beside a rescan would rewrite the index under it, and a reorganize would move files the rescan is reading."""
         if self._running is not None:
-            self._say(busy_message(self._running))
+            self._reply(busy_message(self._running))
             return True
         story_list = getattr(self._main, "library_panel", None)
         if getattr(story_list, "_rescan_running", False):
-            self._say(RESCAN_RUNNING_MESSAGE)
+            self._reply(RESCAN_RUNNING_MESSAGE)
             return True
         return False
 
@@ -473,12 +482,9 @@ class LibraryJobs:
         index = LibraryIndex.load()
         untrackable = untrackable_for_root(index, root)
         if not untrackable:
-            wx.MessageBox(
-                (
-                    "No untrackable files in this library. "
-                    f"Use {IMPORT_EXISTING_FOLDER} first, or everything is already identified."
-                ),
-                "Library", wx.OK | wx.ICON_INFORMATION, self._main,
+            self._reply(
+                "No untrackable files in this library. "
+                f"Use {IMPORT_EXISTING_FOLDER} first, or everything is already identified."
             )
             return
         dialog = ReviewDialog(self._main, idx=index, root=root, untrackable=untrackable)
@@ -513,11 +519,7 @@ class LibraryJobs:
             )
             return
         if not moves:
-            self._say("Library is already organized — no moves needed.")
-            wx.MessageBox(
-                "This library is already organized — no moves needed.",
-                "Library", wx.OK | wx.ICON_INFORMATION, self._main,
-            )
+            self._reply("This library is already organized — no moves needed.")
             return
         preview = ReorganizePreviewDialog(self._main, root=root, moves=moves)
         try:

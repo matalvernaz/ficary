@@ -139,6 +139,9 @@ class _Library:
         # The main window, as far as the list uses it.
         self.logged: list[str] = []
         self.spoken: list[str] = []
+        # Said whatever the setting for finished jobs: the answer to a
+        # command that did nothing.
+        self.replied: list[str] = []
         self.opened_in_reader: list[str] = []
         self.updates_asked_for: list[str] = []
         self.update_options: list[dict] = []
@@ -146,6 +149,7 @@ class _Library:
         self.main = wx.Frame(None)
         self.main._log = self.logged.append
         self.main._announce = self.spoken.append
+        self.main._announce_now = self.replied.append
         self.main._open_reader_for_file = (
             lambda path, **details: self.opened_in_reader.append(path)
         )
@@ -279,6 +283,15 @@ class _Library:
             "fandoms": ["Original"], "format": "epub", "adapter": "ffn",
         }
         self.panel.reload()
+
+
+def answered_without_a_box(library, message: str) -> None:
+    """The story list answered with ``message`` the way it answers a command that did nothing (a box until 2026-12-01, when Matt asked for fewer): on the line under the list and in the status log, and said by the screen reader whatever the setting for finished jobs, so through the main window's way of saying things at once, not its way of announcing finished jobs."""
+    assert library.boxes == []
+    assert library.panel.count_ctrl.GetLabel() == message
+    assert library.logged[-1] == message
+    assert library.replied == [message]
+    assert message not in library.spoken
 
 
 @pytest.fixture
@@ -555,9 +568,7 @@ def test_a_story_that_went_while_its_menu_was_open_is_left_alone(library):
 
     library.context_menu_request()
 
-    assert [text for text, _ in library.boxes] == [
-        "That story is no longer in the library, so nothing was done.",
-    ]
+    answered_without_a_box(library, "That story is no longer in the library, so nothing was done.")
     for title in _TITLES:
         assert (library.main_root / f"{title} - Someone.epub").exists(), title
 
@@ -571,9 +582,28 @@ def test_an_action_that_stopped_applying_while_the_menu_was_open_is_not_run(libr
 
     library.context_menu_request()
 
-    assert [text for text, _ in library.boxes] == [
-        "Another story is still being re-exported. Try again when it has finished.",
-    ]
+    answered_without_a_box(library, "Another story is still being re-exported. Try again when it has finished.")
+
+
+def test_an_action_the_story_no_longer_offers_is_not_run(library):
+    """The menu was made, then the story changed so the chosen command is no longer in its menu at all."""
+    row = library.put_cursor_on("Charlie")
+    assert library.panel.run_story_action("no-such-command", library.panel._story_key(row)) is False
+    answered_without_a_box(library, "That can no longer be done to this story, so nothing was done.")
+
+
+def test_re_export_reached_while_one_runs_says_why_without_asking_for_a_format(library):
+    """The menu offers Re-export greyed while one runs, so this is the check behind it, for any other way the command is reached."""
+    library.panel._reexport_running = True
+    library.panel._reexport_story(library.put_cursor_on("Charlie"))
+    answered_without_a_box(library, "Another story is still being re-exported. Try again when it has finished.")
+
+
+def test_an_update_asked_for_while_the_main_window_is_busy_says_why_it_waits(library):
+    library.main._global_busy = True
+    library.panel._update_story(library.put_cursor_on("Charlie"))
+    assert library.updates_asked_for == []
+    answered_without_a_box(library, "The main window is busy with another job. Wait for it to finish, then try again.")
 
 
 def test_two_copies_under_one_address_are_told_apart_by_their_folder(
@@ -788,7 +818,10 @@ def test_nothing_is_deleted_when_the_story_changed_while_the_question_was_up(lib
     library.panel._delete_story(library.put_cursor_on("Charlie"))
 
     assert (library.main_root / "Charlie moved.epub").exists()
-    assert "nothing was deleted" in library.boxes[-1][0]
+    # The question was the only box; why nothing happened is the answer.
+    assert [text for text, _ in library.boxes if "nothing was deleted" in text] == []
+    assert len(library.replied) == 1 and "nothing was deleted" in library.replied[0]
+    assert library.panel.count_ctrl.GetLabel() == library.replied[0]
     assert "Charlie" in [row.title for row in library.panel._visible]
     assert library.spoken == []
 
@@ -864,9 +897,9 @@ def test_a_second_rescan_does_not_start_while_one_is_running(library, monkeypatc
     assert library.spoken == ["Rescan started."]
     library.panel._on_rescan(None)
     assert workers.asked_for == 1
-    assert [text for text, _ in library.boxes] == [
-        "The library folders are still being read from the last time this was asked for.",
-    ]
+    assert library.boxes == []
+    assert library.panel.count_ctrl.GetLabel() == "The library folders are still being read from the last time this was asked for."
+    assert library.replied == ["The library folders are still being read from the last time this was asked for."]
 
     monkeypatch.setattr(library.panel, "reload", lambda: None)
     library.panel._rescan_done(None)
@@ -1088,9 +1121,7 @@ def test_enter_on_a_plain_text_story_explains_and_does_nothing_else(
 
         assert library.opened_in_reader == []
         assert library.updates_asked_for == []
-        assert library.boxes == [
-            ("The reader opens EPUB and HTML stories; this is a .txt.", "Library"),
-        ]
+        answered_without_a_box(library, "The reader opens EPUB and HTML stories; this is a .txt.")
     finally:
         library.close()
 

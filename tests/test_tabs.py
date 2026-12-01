@@ -182,6 +182,39 @@ def test_a_sites_form_with_its_scroll_bar_showing_is_not_cut_off_on_the_right(ma
     assert _shortfall(main)[0] == 0
 
 
+def settle_at(main, width, height):
+    main.SetSize(width, height)
+    for _ in range(10):
+        pump(5)
+        time.sleep(0.02)
+
+
+def test_on_a_1024_pixel_screen_a_sites_form_fits_and_its_results_scroll_across(main):
+    """The results list's columns add up to about 970 pixels, and asked for whole they made every site's form that wide: on the Windows runner's 1024-pixel screen, with the form's scroll bar showing, its right-hand edge was cut off (2026-12-01). The list scrolls across its own columns there instead."""
+    from ficary.gui_layout import _shortfall
+
+    ffn = main._open_search("ffn").panel_for("ffn")
+    pump(10)
+    main.SetMinSize(wx.DefaultSize)
+    settle_at(main, 1024, 520)
+    print(f"window {main.GetSize()}, form's room {ffn.GetClientSize()}, form's least width {ffn.GetSizer().GetMinSize().width}")
+    assert ffn.GetVirtualSize().height > ffn.GetClientSize().height
+    assert ffn.GetClientSize().width >= ffn.GetSizer().GetMinSize().width
+    assert _shortfall(main)[0] == 0
+
+
+def test_the_width_the_search_tab_asks_for_shows_every_results_column(main):
+    """The list asks only for a little width of its own, but the window is still widened, where the screen allows, until every column shows. (Measured at the width asked for rather than through the fitting itself: on GTK the fitting's last step measures before the toolkit has resized the window, and widened it to the whole screen here.)"""
+    ffn = main._open_search("ffn").panel_for("ffn")
+    pump(10)
+    main.SetMinSize(wx.DefaultSize)
+    settle_at(main, main._search_sites_width(), 600)
+    results = ffn.results_ctrl
+    columns = sum(results.GetColumnWidth(column) for column in range(results.GetColumnCount()))
+    print(f"window {main.GetSize()}, results list {results.GetClientSize()}, its columns {columns}")
+    assert results.GetClientSize().width >= columns
+
+
 def test_next_and_previous_tab_go_round(main):
     main._on_next_tab()
     main._on_next_tab()

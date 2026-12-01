@@ -1066,26 +1066,17 @@ class LibraryPanel(wx.Panel):
         longer be possible."""
         row = self._row_for_key(story)
         if row is None:
-            wx.MessageBox(
-                "That story is no longer in the library, so nothing was done.",
-                BOX_TITLE, wx.OK | wx.ICON_INFORMATION, self,
-            )
+            self._reply("That story is no longer in the library, so nothing was done.")
             return False
         for action in self._story_actions(row):
             if action is None or action.key != action_key:
                 continue
             if action.unavailable:
-                wx.MessageBox(
-                    action.unavailable,
-                    BOX_TITLE, wx.OK | wx.ICON_INFORMATION, self,
-                )
+                self._reply(action.unavailable)
                 return False
             action.run(row)
             return True
-        wx.MessageBox(
-            "That can no longer be done to this story, so nothing was done.",
-            BOX_TITLE, wx.OK | wx.ICON_INFORMATION, self,
-        )
+        self._reply("That can no longer be done to this story, so nothing was done.")
         return False
 
     def _on_item_right_click(self, event: wx.ListEvent) -> None:
@@ -1202,6 +1193,13 @@ class LibraryPanel(wx.Panel):
         if speak and callable(announce):
             announce(spoken or shown)
 
+    def _reply(self, text: str) -> None:
+        """Answer a command that did nothing, with why: in the line under the list and the status log, as ``_report`` does, and said by the screen reader whatever the setting for finished jobs. These were boxes to close until Matt asked for fewer (2026-11-30)."""
+        self._report(text, speak=False)
+        say = getattr(self._main, "_announce_now", None)
+        if callable(say):
+            say(text)
+
     def _select_story(self, story: StoryKey) -> bool:
         """Put the cursor on the story with this key, if the list is
         showing it. Returns whether it is."""
@@ -1244,10 +1242,9 @@ class LibraryPanel(wx.Panel):
         # The reader understands EPUB/HTML; TXT has no chapter structure
         # to navigate, so it isn't a reader source.
         if path.suffix.lower() not in READER_SUFFIXES:
-            wx.MessageBox(
+            self._reply(
                 f"The reader opens EPUB and HTML stories; this is a "
-                f"{path.suffix or 'file'}.",
-                BOX_TITLE, wx.OK | wx.ICON_INFORMATION, self,
+                f"{path.suffix or 'file'}."
             )
             return
         self._main._open_reader_for_file(
@@ -1266,10 +1263,9 @@ class LibraryPanel(wx.Panel):
         if path is None:
             return
         if getattr(self._main, "_global_busy", False):
-            wx.MessageBox(
+            self._reply(
                 "The main window is busy with another job. Wait for it to "
-                "finish, then try again.",
-                BOX_TITLE, wx.OK | wx.ICON_INFORMATION, self,
+                "finish, then try again."
             )
             return
         # Reuse the main window's single-file update pipeline so progress,
@@ -1556,11 +1552,10 @@ class LibraryPanel(wx.Panel):
         # delete the file the question was about.
         current = self._row_for_key(story)
         if current is None or current.abs_path != row.abs_path:
-            wx.MessageBox(
+            self._reply(
                 "The story changed in the library while you were being "
                 "asked, so nothing was deleted. Find it in the list and "
-                "try again.",
-                BOX_TITLE, wx.OK | wx.ICON_INFORMATION, self,
+                "try again."
             )
             return
         try:
@@ -1597,10 +1592,9 @@ class LibraryPanel(wx.Panel):
         if path is None:
             return
         if self._reexport_running:
-            wx.MessageBox(
+            self._reply(
                 "Another story is still being re-exported. Try again when "
-                "it has finished.",
-                BOX_TITLE, wx.OK | wx.ICON_INFORMATION, self,
+                "it has finished."
             )
             return
         with wx.SingleChoiceDialog(
@@ -1663,10 +1657,9 @@ class LibraryPanel(wx.Panel):
         # One at a time, whatever asked for it: two scans of the same
         # folders at once would each rewrite the index under the other.
         if self._rescan_running:
-            wx.MessageBox(
+            self._reply(
                 "The library folders are still being read from the last "
-                "time this was asked for.",
-                BOX_TITLE, wx.OK | wx.ICON_INFORMATION, self,
+                "time this was asked for."
             )
             return
         # Nor beside a library job: a rescan while files are being moved
@@ -1676,7 +1669,7 @@ class LibraryPanel(wx.Panel):
         library_job = getattr(getattr(self._main, "library_jobs", None), "running", None)
         if library_job is not None:
             from .jobs import busy_message
-            wx.MessageBox(busy_message(library_job), BOX_TITLE, wx.OK | wx.ICON_INFORMATION, self)
+            self._reply(busy_message(library_job))
             return
 
         roots: list[Path] = []

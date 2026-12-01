@@ -28,6 +28,30 @@
   form is wider than the screen, and its right-hand end is cut off; a
   screen reader still reaches all of it.
 
+**Fewer boxes to close**
+
+* A command that finds nothing to do, or can't be done just now, says
+  why in the status pane and through the screen reader, whatever the
+  setting for finished jobs, instead of in a box to close. That covers
+  Check for App Updates finding nothing newer, Preview Voices finding
+  nobody speaking, Review Ambiguous Files with nothing to review,
+  Reorganize Library with nothing to move, and a library command
+  waiting for another to finish, which before only wrote a status pane
+  line that nobody heard.
+* On the story list it also goes on the line under the list: a story
+  that left the library, or a command it no longer offers, while its
+  menu was open; Open in Reader on a plain text story; an update asked
+  for while another job runs; a second Re-export or Rescan; a Rescan
+  waiting for a library job; and a delete whose story changed while
+  the question was up.
+* On the Search tab, Show Parts for a series with no parts loaded says
+  so in the summary box. On the Watchlist tab, running a paused watch,
+  or removing one that had already gone, says why on the tab's status
+  line. Review Ambiguous Files says it has no more files on its own
+  status line once the last is promoted.
+* Questions are still boxes, and so are failures that need something
+  done about them.
+
 **A story's author's favourites, and its file in your own program**
 
 * A story's menu has Author's Favourites: the stories its author liked,

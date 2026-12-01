@@ -445,11 +445,10 @@ class WatchlistPanel(wx.Panel):
             if dlg.ShowModal() != wx.ID_YES:
                 return
         if not self._store.remove(watch.id):
-            wx.MessageBox(
-                "That watch is no longer on disk — someone else may have "
-                "removed it. Refreshing.",
-                "Remove failed", wx.OK | wx.ICON_WARNING, self,
-            )
+            self._reload()
+            # After the reload, which rewrites the status line.
+            self._reply("That watch is no longer on disk — someone else may have removed it. The watchlist has been read again.")
+            return
         logger.info("Removed watch %s (%s)", watch.id, watch.display_label())
         self._reload()
 
@@ -494,10 +493,7 @@ class WatchlistPanel(wx.Panel):
             return
         watch = self._watches[idx]
         if not watch.enabled:
-            wx.MessageBox(
-                "That watch is paused. Resume it before running a poll.",
-                "Run failed", wx.OK | wx.ICON_INFORMATION, self,
-            )
+            self._reply("That watch is paused. Resume it before running a poll.")
             return
         self._run_poll(
             watch_ids={watch.id},
@@ -604,6 +600,13 @@ class WatchlistPanel(wx.Panel):
         else:
             summary = f"Poll complete ({label}): no changes."
         self._say_poll_outcome(summary)
+
+    def _reply(self, line: str) -> None:
+        """Answer a command that did nothing, with why: on the tab's status line, in the main window's status pane, and said by the screen reader whatever the setting for finished jobs. These were boxes to close until Matt asked for fewer (2026-11-30)."""
+        self.status_ctrl.SetLabel(line)
+        reply = getattr(self.main_frame, "_reply", None)
+        if callable(reply):
+            reply(line)
 
     def _say_poll_outcome(self, line: str) -> None:
         """How a poll ended: in the tab's status line, and, since the poll may have been started with Ctrl+Shift+W from another tab, in the main window's status pane and to the screen reader as a finished job."""

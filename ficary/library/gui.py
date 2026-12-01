@@ -329,15 +329,18 @@ class ReviewDialog(wx.Dialog):
             self.list_ctrl.Select(new_i)
             self.list_ctrl.Focus(new_i)
         self.url_ctrl.SetValue("")
-        self.status_ctrl.SetLabel(
-            f"Promoted to {result.adapter}. "
-            f"{len(self._pending)} file(s) remaining."
-        )
-        if not self._pending:
-            wx.MessageBox(
-                "No more untrackable files.",
-                "Library", wx.OK | wx.ICON_INFORMATION, self,
+        if self._pending:
+            self.status_ctrl.SetLabel(
+                f"Promoted to {result.adapter}. "
+                f"{len(self._pending)} file(s) remaining."
             )
+            return
+        # The last one: said, and kept on the status line, rather than a
+        # box to close (Matt asked for fewer, 2026-11-30).
+        done = f"Promoted to {result.adapter}. No more untrackable files."
+        self.status_ctrl.SetLabel(done)
+        from ..announce import announce
+        announce(done)
 
     def _on_skip(self, event: wx.Event) -> None:
         i = self._selected_index()

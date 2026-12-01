@@ -287,6 +287,15 @@ def _erotica_search_spec():
     }
 
 
+# The results list's own least width, in pixels at 100% scaling. Its
+# columns add up to about 970 pixels: asked for whole, they set the width
+# of every site's form, and once a short window gave the form a scroll
+# bar, a 1024-pixel screen cut off the form's right-hand edge
+# (2026-12-01). The list scrolls across its own columns when it must, and
+# the window is widened for all of them where the screen allows
+# (``SearchPanel.width_wanted``).
+RESULTS_NARROWEST = 400
+
 # The Search button's two labels: it stops the search its own site is running.
 SEARCH_BUTTON_LABEL = "S&earch"
 STOP_SEARCH_BUTTON_LABEL = "Stop S&earch"
@@ -408,6 +417,7 @@ class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
         panel = self
         sizer = wx.BoxSizer(wx.VERTICAL)
         pad = 6
+        self._results_padding = pad
 
         if self.site_key == "ffn":
             self._build_ffn_navigation(panel, sizer, pad)
@@ -526,6 +536,7 @@ class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
             style=wx.LC_REPORT | wx.BORDER_SUNKEN,
         )
         self.results_ctrl.SetName(f"{self.spec['label']} results")
+        self.results_ctrl.SetMinSize((self.FromDIP(RESULTS_NARROWEST), -1))
         self.results_ctrl.EnableCheckBoxes(True)
         for i, (col_label, width) in enumerate(_SEARCH_COLUMNS):
             self.results_ctrl.InsertColumn(i, col_label, width=width)
@@ -1663,11 +1674,12 @@ class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
             return
         parts = row.get("series_parts") or []
         if not parts:
-            wx.MessageBox(
-                "No parts have been loaded for this series yet.",
-                "Series parts",
-                wx.OK | wx.ICON_INFORMATION, self,
-            )
+            # In the summary box and said, rather than a box to close
+            # (Matt asked for fewer, 2026-11-30).
+            message = "No parts have been loaded for this series yet."
+            self.summary_ctrl.SetValue(message)
+            self._log(message)
+            self._reply(message)
             return
         dlg = SeriesPartsDialog(self, row["title"], parts)
         if dlg.ShowModal() == wx.ID_OK:
@@ -1734,6 +1746,19 @@ class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
             self._log(message)
             self._reply(message)
         return True
+
+    def width_wanted(self) -> int:
+        """How wide the form would like to be: its least width, or wider, so that its results list shows every column without scrolling across them."""
+        results = self.results_ctrl
+        columns = sum(results.GetColumnWidth(column) for column in range(results.GetColumnCount()))
+        # Beside the columns: the list's border, its own scroll bar once
+        # it holds more results than it shows, and the padding around it.
+        beside = (
+            results.GetWindowBorderSize().width
+            + wx.SystemSettings.GetMetric(wx.SYS_VSCROLL_X, results)
+            + 2 * self._results_padding
+        )
+        return max(self.GetSizer().GetMinSize().width, columns + beside)
 
     def focus_query(self) -> None:
         """Put the cursor in the query box, where Ctrl+1 to Ctrl+5 land."""
@@ -1832,6 +1857,12 @@ class SearchArea(wx.Panel):
     def panels(self) -> list:
         """Every site's panel made so far."""
         return list(self._panels.values())
+
+    def width_wanted(self) -> int:
+        """How wide the area would like to be, for the widest site's form made so far as that form would like (``SearchPanel.width_wanted``). It can be a few pixels more than needed when the site with the widest form is not the one with the most to add."""
+        least = self.GetSizer().GetMinSize().width
+        more = [panel.width_wanted() - panel.GetSizer().GetMinSize().width for panel in self.panels()]
+        return least + max(more, default=0)
 
     def current_site(self):
         """The key of the site showing, or None before any is."""

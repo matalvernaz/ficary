@@ -237,12 +237,12 @@ def test_nothing_starts_while_a_rescan_runs(main, monkeypatch):
 
 
 def test_a_rescan_does_not_start_beside_a_job(main, monkeypatch):
-    """A rescan while files are being moved takes off the list the stories whose files are on their way."""
+    """A rescan while files are being moved takes off the list the stories whose files are on their way. Why it waits is said, and put on the line under the story list: it was a box until 2026-12-01."""
     main.library_jobs._running = library_jobs.REORGANIZE
-    boxes = []
-    monkeypatch.setattr(wx, "MessageBox", lambda message, *args, **kwargs: boxes.append(message))
     main.library_panel._on_rescan(None)
-    assert boxes == [library_jobs.busy_message(library_jobs.REORGANIZE)]
+    waits = library_jobs.busy_message(library_jobs.REORGANIZE)
+    assert main.replied == [waits]
+    assert main.library_panel.count_ctrl.GetLabel() == waits
     assert not main.library_panel._rescan_running
 
 

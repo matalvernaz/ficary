@@ -1284,6 +1284,11 @@ class MainFrame(wx.Frame):
 
         announce(text.strip())
 
+    def _reply(self, text: str) -> None:
+        """Answer a command that found nothing to do, or can't be done just now, with why: a line in the status pane, said by the screen reader whatever the setting for finished jobs. These were boxes to close until Matt asked for fewer (2026-11-30); a question, or a failure that needs something done about it, is still a box. Safe from any thread."""
+        self._log_as_is(text)
+        self._announce_now(text)
+
     def _show_early_warnings(self) -> None:
         """Stop holding warnings, and put the ones logged while the window
         was being built into the status pane, through the pane's own
@@ -3216,13 +3221,11 @@ class MainFrame(wx.Frame):
 
     def _open_voice_dialog(self, voices, mapper, narrator_voice):
         if not voices:
-            wx.MessageBox(
+            self._reply(
                 "No speaking characters detected in chapter 1. The fic "
                 "may be first-person narration with no dialogue, or the "
                 "dialogue attribution heuristic couldn't find attributed "
-                "speakers.",
-                "Preview",
-                wx.OK | wx.ICON_INFORMATION, self,
+                "speakers."
             )
             return
         dlg = VoicePreviewDialog(self, voices, mapper, narrator_voice)
@@ -3353,9 +3356,9 @@ class MainFrame(wx.Frame):
         grow_to_fit(self)
 
     def _search_sites_width(self) -> int:
-        """How wide the window must be to show the widest site the Search tab has shown whole."""
+        """How wide the window would like to be for the widest site the Search tab has shown: its whole form, and its results list's every column."""
         self.Layout()
-        needed = self.search_area.GetSizer().GetMinSize().width
+        needed = self.search_area.width_wanted()
         # A site's form scrolls up and down when the window is too short
         # for it, and the scroll bar takes its width from the form.
         needed += wx.SystemSettings.GetMetric(wx.SYS_VSCROLL_X, self)
@@ -4785,9 +4788,7 @@ class MainFrame(wx.Frame):
                 author_url = author_favourites.author_url_from_site(story_url, scraper)
             address = author_favourites.favourites_address(site, author_url) if author_url else ""
             if not address:
-                reason = f"Could not find who wrote “{title}” on its site."
-                self._log(reason)
-                self._announce_now(reason)
+                self._reply(f"Could not find who wrote “{title}” on its site.")
                 return
             reason = self._run_picker_download(
                 address, scraper, kind=author_favourites.PICKER_KIND[site], params=params,
@@ -5645,8 +5646,7 @@ class MainFrame(wx.Frame):
         from .library.jobs import NO_UPDATE_RUNNING_MESSAGE
 
         if not self.library_jobs.cancel_running_update():
-            self._log(NO_UPDATE_RUNNING_MESSAGE)
-            self._announce_now(NO_UPDATE_RUNNING_MESSAGE)
+            self._reply(NO_UPDATE_RUNNING_MESSAGE)
 
     def _on_update_stop_library_update(self, event):
         """Stop Library Update is on only while an update runs, so the menu says whether one is running."""
@@ -5779,13 +5779,7 @@ class MainFrame(wx.Frame):
                 )
                 return
             if info is None:
-                wx.CallAfter(self._log, "You have the latest version.")
-                wx.CallAfter(
-                    wx.MessageBox,
-                    "You have the latest version of ficary.",
-                    "Check for Updates",
-                    wx.OK | wx.ICON_INFORMATION, self,
-                )
+                wx.CallAfter(self._reply, "You have the latest version of Ficary.")
                 return
             # User asked explicitly — clear any previously-skipped
             # version and any in-flight snooze so the prompt actually
