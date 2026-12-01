@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.20.40 — 2026-12-01
 
 **The cursor stays in the search form**
 
