@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.20.38 — 2026-12-01
 
 **One search window**
 
