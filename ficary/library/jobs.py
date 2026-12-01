@@ -36,6 +36,11 @@ _RUNNING_NAMES = {
 
 # The status pane's line when Stop Library Update finds nothing to stop.
 NO_UPDATE_RUNNING_MESSAGE = "No library update is running."
+# Library > Stop Library Update's answers while one runs. The update
+# stops between steps, so it runs on for a while after the first press,
+# and a second press said no update was running.
+UPDATE_STOPPING_MESSAGE = "Stopping the library update after its current step."
+UPDATE_ALREADY_STOPPING_MESSAGE = "The library update is already stopping, after its current step."
 
 # Said when a library job is asked for while Rescan Library Folders runs.
 RESCAN_RUNNING_MESSAGE = (
@@ -81,6 +86,12 @@ class LibraryJobs:
     @property
     def update_running(self) -> bool:
         return self._running == UPDATE
+
+    @property
+    def update_stopping(self) -> bool:
+        """An update is running and has been asked to stop."""
+        cancel_event = self._update_cancel_event
+        return self._running == UPDATE and cancel_event is not None and cancel_event.is_set()
 
     def shutdown(self) -> None:
         """The main window is closing: stop an update and touch nothing on the screen from now on."""
@@ -305,12 +316,11 @@ class LibraryJobs:
         return True
 
     def cancel_running_update(self) -> bool:
-        """Stop the library update in progress (Library > Stop Library Update, and Stop downloads); returns whether there was one to stop. Other downloads carry on."""
+        """Stop the library update in progress (Library > Stop Library Update, and Stop downloads); returns whether one was running, one already stopping included. Other downloads carry on. The caller says what came of it."""
         cancel_event = self._update_cancel_event
-        if cancel_event is None or self._running != UPDATE or cancel_event.is_set():
+        if cancel_event is None or self._running != UPDATE:
             return False
         cancel_event.set()
-        self._say("Cancel requested — finishing current step...")
         return True
 
     def _update_one_root(self, root, *, force, refetch_all, recheck_interval, cancel_event, only_waiting=False) -> None:

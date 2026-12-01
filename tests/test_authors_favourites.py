@@ -113,6 +113,29 @@ def test_royal_roads_favourites_are_read_with_each_storys_own_author(monkeypatch
     assert works[1]["status"] == "Stub"
 
 
+def test_royal_roads_favourites_are_read_from_every_page(monkeypatch):
+    """The tab holds a dozen stories to a page, and only the first page was read (found in review, checked on a real profile, 2026-12-01)."""
+    pagination = (
+        '<ul class="pagination justify-content-center">'
+        '<li class="page-active"><a data-page="1" href="/profile/10/favorites?page=1">1</a></li>'
+        '<li><a data-page="2" href="/profile/10/favorites?page=2">2</a></li>'
+        '<li><a data-page="2" href="/profile/10/favorites?page=2">Last »</a></li></ul>'
+    )
+    first = ROYAL_ROAD_FAVOURITES.replace("</body>", pagination + "</body>")
+    second = ROYAL_ROAD_FAVOURITES.replace("/fiction/25137/first-favourite", "/fiction/777/on-page-two").replace("First Favourite", "On Page Two")
+    pages = {
+        "https://www.royalroad.com/profile/10/favorites": first,
+        "https://www.royalroad.com/profile/10/favorites?page=2": second,
+    }
+    scraper = RoyalRoadScraper()
+    asked = []
+    monkeypatch.setattr(scraper, "_fetch", lambda url, **options: asked.append(url) or pages[url])
+    _owner, works = scraper.scrape_favorite_works("https://www.royalroad.com/profile/10")
+    assert asked == list(pages)
+    # The second page's own story, and not the one both pages share twice.
+    assert [work["title"] for work in works] == ["First Favourite", "Second Favourite", "On Page Two"]
+
+
 def test_royal_roads_own_stories_are_still_the_owners(monkeypatch):
     scraper = RoyalRoadScraper()
     page = ROYAL_ROAD_FAVOURITES.replace("Owner's Favorites", "Owner's Fictions")
@@ -247,15 +270,29 @@ def run_picker(main, url, scraper, kind):
     return answer[0]
 
 
+FFN_AUTHOR_PAGE_HTML = """<html><head><title>Someone | FanFiction</title></head><body>
+<div id="st_inside">
+  <div class="z-list mystories" data-storyid="1" data-title="Own"><a class="stitle" href="/s/1/1">Own</a></div>
+  <div class="z-list mystories" data-storyid="3" data-title="Own and Liked"><a class="stitle" href="/s/3/1">Own and Liked</a></div>
+</div>
+<div id="fs_inside">
+  <div class="z-list" data-storyid="2" data-title="Liked"><a class="stitle" href="/s/2/1">Liked</a><a href="/u/9">Another</a></div>
+  <div class="z-list" data-storyid="3" data-title="Own and Liked"><a class="stitle" href="/s/3/1">Own and Liked</a><a href="/u/777">Someone</a></div>
+</div>
+</body></html>"""
+
+
 @needs_display
-def test_ffn_favourites_are_the_author_pages_favourites_section(main):
-    works = [
-        {"title": "Own", "url": "https://www.fanfiction.net/s/1", "section": "own"},
-        {"title": "Liked", "url": "https://www.fanfiction.net/s/2", "section": "favorites"},
-    ]
-    scraper = types.SimpleNamespace(scrape_author_works=lambda url, include_favorites=False: ("Someone", works if include_favorites else works[:1]))
+def test_ffn_favourites_are_the_author_pages_favourites_section(main, monkeypatch):
+    """The real scraper on a page where one story is both the author's and a favourite: read with the author's own stories first, it was left out of the favourites (found in review, 2026-12-01)."""
+    from ficary.scraper import FFNScraper
+
+    scraper = FFNScraper(use_cache=False)
+    monkeypatch.setattr(scraper, "_fetch", lambda url, **options: FFN_AUTHOR_PAGE_HTML)
     assert run_picker(main, AUTHOR_PAGE, scraper, "favourites") is None
-    assert main.pickers == [("Favourite stories of Someone", [works[1]])]
+    [(title, works)] = main.pickers
+    assert title == "Favourite stories of Someone"
+    assert [work["title"] for work in works] == ["Liked", "Own and Liked"]
 
 
 @needs_display
@@ -299,7 +336,7 @@ def test_a_wattpad_author_with_several_lists_is_asked_which(main, monkeypatch):
 @needs_display
 def test_an_author_with_no_favourites_says_so(main):
     scraper = types.SimpleNamespace(scrape_favorite_works=lambda url: ("Owner", []))
-    assert run_picker(main, "https://www.royalroad.com/profile/10/favorites", scraper, "rr_favourites") == "No entries found on this favourites."
+    assert run_picker(main, "https://www.royalroad.com/profile/10/favorites", scraper, "rr_favourites") == "No stories found in the author's favourites."
     lists_scraper = types.SimpleNamespace(scrape_user_reading_lists=lambda url: ("Someone", []))
     assert run_picker(main, "https://www.wattpad.com/user/Someone", lists_scraper, "wattpad_lists") == "Someone has no public reading lists."
     assert main.pickers == []
@@ -335,6 +372,14 @@ def test_the_authors_page_comes_from_the_file_first(main, monkeypatch):
 
 
 @needs_display
+def test_a_link_in_the_file_to_another_sites_page_is_passed_over_for_the_sites(main, monkeypatch):
+    """A file made by another program, or a story moved, can link the author somewhere else; that page has no favourites to list here (found in review, 2026-12-01)."""
+    asked = favourites_worker(main, monkeypatch, file_says="https://archiveofourown.org/users/Someone", site_says=AUTHOR_PAGE)
+    assert asked["site"] == STORY
+    assert asked["picker"] == (AUTHOR_PAGE, "favourites")
+
+
+@needs_display
 def test_the_site_is_asked_when_the_file_has_no_link(main, monkeypatch):
     asked = favourites_worker(main, monkeypatch, file_says="", site_says=AUTHOR_PAGE)
     assert asked["site"] == STORY
@@ -351,8 +396,8 @@ def test_no_author_found_is_said_and_frees_the_app(main, monkeypatch):
 
 @needs_display
 def test_why_nothing_was_listed_is_said(main, monkeypatch):
-    favourites_worker(main, monkeypatch, file_says=AUTHOR_PAGE, picker_answers="No entries found on this favourite stories.")
-    assert main.replied == ["No entries found on this favourite stories."]
+    favourites_worker(main, monkeypatch, file_says=AUTHOR_PAGE, picker_answers="No stories found in the author's favourite stories.")
+    assert main.replied == ["No stories found in the author's favourite stories."]
     assert not main._global_busy
 
 

@@ -2540,7 +2540,7 @@ class FFNScraper(BaseScraper):
 
         return author_name, story_urls
 
-    def scrape_author_works(self, url, *, include_favorites=False):
+    def scrape_author_works(self, url, *, include_favorites=False, only_favorites=False):
         """Fetch an FFN author page and return (author_name, [work_dict]).
 
         Each dict has keys: title, url, author, words, chapters, rating,
@@ -2549,7 +2549,10 @@ class FFNScraper(BaseScraper):
         data-* attributes — no extra HTTP calls.
 
         When include_favorites is True, rows from #fs_inside are appended
-        after the author's own stories, tagged with section="favorites".
+        after the author's own stories, tagged with section="favorites";
+        a story the author wrote and favourited is listed once, as theirs.
+        With only_favorites, the favourites alone, that story included
+        (a story's Author's Favourites list left it out).
         """
         html = self._fetch(url)
         soup = BeautifulSoup(html, "lxml")
@@ -2561,9 +2564,12 @@ class FFNScraper(BaseScraper):
             if "|" in title_text:
                 author_name = title_text.split("|")[0].strip()
 
-        sections = [("st_inside", "own")]
-        if include_favorites:
-            sections.append(("fs_inside", "favorites"))
+        if only_favorites:
+            sections = [("fs_inside", "favorites")]
+        else:
+            sections = [("st_inside", "own")]
+            if include_favorites:
+                sections.append(("fs_inside", "favorites"))
 
         works = []
         seen_ids = set()

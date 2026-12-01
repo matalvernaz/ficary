@@ -181,6 +181,34 @@ class TestAuthorWorks:
         assert fav["status"] == "In-Progress"
         assert fav["author"] == "Another Writer"
 
+    def test_a_story_the_author_wrote_and_favourited_is_among_their_favourites(self):
+        """With the own stories read first, it was taken for one of theirs and left out of their favourites (found in review, 2026-12-01)."""
+        html = """
+        <html><body>
+          <title>Writer | FanFiction</title>
+          <div id="st_inside">
+            <div class="z-list mystories" data-storyid="1" data-title="Mine and Loved">
+              <a class="stitle" href="/s/1/1">Mine and Loved</a>
+            </div>
+          </div>
+          <div id="fs_inside">
+            <div class="z-list" data-storyid="1" data-title="Mine and Loved">
+              <a class="stitle" href="/s/1/1">Mine and Loved</a>
+            </div>
+            <div class="z-list" data-storyid="99" data-title="Fave Tale">
+              <a class="stitle" href="/s/99/1">Fave Tale</a>
+            </div>
+          </div>
+        </body></html>
+        """
+        scraper = FFNScraper(use_cache=False)
+        with mock.patch.object(scraper, "_fetch", return_value=html):
+            _name, favourites = scraper.scrape_author_works("https://www.fanfiction.net/u/1", only_favorites=True)
+            _name, everything = scraper.scrape_author_works("https://www.fanfiction.net/u/1", include_favorites=True)
+        assert [(work["title"], work["section"]) for work in favourites] == [("Mine and Loved", "favorites"), ("Fave Tale", "favorites")]
+        # The author's list still has it once.
+        assert [work["title"] for work in everything] == ["Mine and Loved", "Fave Tale"]
+
     def test_summary_extracted_from_row(self):
         html = """
         <html><body>

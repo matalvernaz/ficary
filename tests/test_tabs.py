@@ -141,6 +141,13 @@ def test_ctrl_1_to_5_show_the_search_tab_on_their_site_with_the_cursor_in_its_qu
     assert focused[-1] == "royalroad"
 
 
+def test_ctrl_2_to_5_used_first_make_only_their_own_sites_form(main):
+    """The tab shown with no site chosen showed FFN first, which built FFN's form and widened the window for it (found in review, 2026-12-01)."""
+    main._open_search("wattpad")
+    assert main.search_area.current_site() == "wattpad"
+    assert main.search_area.panel_for("ffn", make=False) is None
+
+
 def test_the_search_tab_reached_another_way_shows_the_first_site(main):
     """Ctrl+Tab or Next Tab, not Ctrl+1 to 5: the Search in box would otherwise have nothing chosen and the tab nothing in it."""
     assert main.search_area.current_site() is None
@@ -347,6 +354,48 @@ def test_f5_refreshes_from_anywhere_on_the_watchlist_tab_and_delete_only_from_th
     assert removes == [True]
 
 
+def test_the_watchlist_tab_keeps_the_chosen_watch_when_it_shows_again(main):
+    """The tab reads the watchlist again each time it shows; the selection went with it, and Remove, Pause and Run Selected went off (found in review, 2026-12-01)."""
+    from ficary.watchlist import Watch, WatchlistStore
+
+    store = WatchlistStore.load_default()
+    first, second = Watch(target="https://www.fanfiction.net/s/1/", site="ffn"), Watch(target="https://www.fanfiction.net/s/2/", site="ffn")
+    store.add(first)
+    store.add(second)
+    main._on_watchlist_menu(None)
+    panel = main.watchlist_panel
+    row = panel._painted_ids.index(second.id)
+    panel.list_ctrl.Select(row)
+    panel.list_ctrl.Focus(row)
+    pump(3)
+    main._on_go_to_story_list(None)
+    main._on_watchlist_menu(None)
+    pump(3)
+    chosen = panel.list_ctrl.GetFirstSelected()
+    assert panel._painted_ids[chosen] == second.id
+    assert panel.list_ctrl.GetFocusedItem() == chosen
+    assert panel.remove_btn.IsEnabled()
+
+
+def test_a_watchlist_that_cant_be_read_is_a_box_once_then_a_line(main, monkeypatch):
+    """The tab reads the file each time it shows: a box on every visit was too many. Later visits say it, and the status line keeps it instead of "the watchlist is empty"."""
+    from ficary import gui_watchlist
+
+    def unreadable(cls):
+        raise ValueError("bad JSON at line 3")
+
+    monkeypatch.setattr(gui_watchlist.WatchlistStore, "load_default", classmethod(unreadable))
+    boxes = []
+    monkeypatch.setattr(wx, "MessageBox", lambda message, *args, **kwargs: boxes.append(message))
+    main._on_watchlist_menu(None)
+    main._on_go_to_story_list(None)
+    main._on_watchlist_menu(None)
+    assert len(boxes) == 1
+    said = "Could not load the watchlist: bad JSON at line 3"
+    assert main.watchlist_panel.status_ctrl.GetLabel() == said
+    assert main.replied == [said]
+
+
 def test_a_watchlist_button_with_the_cursor_hands_it_to_the_list_before_going_off(main, monkeypatch):
     panel = main._show_watchlist_tab()
     events = []
@@ -410,6 +459,77 @@ def test_on_windows_each_tab_command_puts_the_real_cursor_on_the_screen_in_its_t
     assert results["Ctrl+W"][0] == "Watchlist" and results["Ctrl+W"][3]
     assert results["Ctrl+L"][0] == "Library" and results["Ctrl+L"][2] == main.library_panel.list_ctrl.GetName()
     assert all(seen for _tab, _kind, _label, seen in results.values())
+
+
+def test_a_window_widened_for_a_site_is_moved_back_onto_the_screen(main, monkeypatch):
+    """Widened from where it stood, its right-hand edge could pass the screen's, with the filters there out of reach (found in review, 2026-12-01)."""
+    main._open_search("ffn")
+    pump(10)
+    main.SetMinSize(wx.DefaultSize)
+    settle_at(main, 600, 600)
+    assert main.GetSize().width < main._search_sites_width()
+    moved = []
+    monkeypatch.setattr(gui, "fit_on_screen", lambda window: moved.append(window))
+    main._fit_search_sites()
+    assert moved == [main]
+
+
+def test_a_maximized_window_is_left_as_it_is(main, monkeypatch):
+    """Windows reports a maximized window a little wider than the screen, so the widening rule would have narrowed it and un-maximized it."""
+    main._open_search("ffn")
+    pump(10)
+    monkeypatch.setattr(main, "IsMaximized", lambda: True)
+    monkeypatch.setattr(main, "SetSize", lambda *args: pytest.fail("a maximized window was resized"))
+    monkeypatch.setattr("ficary.gui_layout.grow_to_fit", lambda window: pytest.fail("a maximized window was grown"))
+    main._fit_search_sites()
+
+
+def run_event_loop(seconds: float) -> None:
+    """Run an event loop for ``seconds``: on Windows a plain yield hands out no key press while no loop is running (tools/visual_walk.py's wait_for_input)."""
+    loop = wx.GUIEventLoop()
+    running = wx.EventLoopActivator(loop)
+    try:
+        ends = time.monotonic() + seconds
+        while time.monotonic() < ends:
+            while loop.Pending() and time.monotonic() < ends:
+                loop.Dispatch()
+            loop.ProcessIdle()
+            wx.GetApp().ProcessPendingEvents()
+            time.sleep(0.02)
+    finally:
+        del running
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a real Ctrl+Tab through Windows' own keyboard handling: the Windows checks")
+def test_on_windows_ctrl_tab_changes_the_main_tab_from_anywhere_in_it(main):
+    """A site's form sits in a book of its own inside the Search tab, and a panel hands Ctrl+Tab only to its parent: the review thought it would stop at that inner book and move the cursor as Tab does (2026-12-01)."""
+    import ctypes
+
+    main.Raise()
+    ctypes.windll.user32.SetForegroundWindow(main.GetHandle())
+    ffn = main._open_search("ffn").panel_for("ffn")
+    run_event_loop(0.5)
+    results = {}
+    for name, tab, control in (
+        ("FFN's query box", main.search_area, ffn.query_ctrl),
+        ("the Search in box", main.search_area, main.search_area.site_choice),
+        ("the story list", main.library_panel, main.library_panel.list_ctrl),
+    ):
+        main._select_tab(tab, focus=False)
+        control.SetFocus()
+        run_event_loop(0.3)
+        if wx.Window.FindFocus() is not control:
+            pytest.skip("the test machine's window could not take the cursor")
+        before = showing(main)
+        wx.UIActionSimulator().Char(wx.WXK_TAB, wx.MOD_CONTROL)
+        run_event_loop(1.0)
+        focused = wx.Window.FindFocus()
+        results[name] = (before, showing(main), main.search_area.current_site(), f"{type(focused).__name__} {focused.GetName() if focused else None!r}")
+    print("\n" + "\n".join(f"Ctrl+Tab from {name}: tab {before} -> {after}, site {site}, cursor on {cursor}" for name, (before, after, site, cursor) in results.items()))
+    assert results["FFN's query box"][1] == "Watchlist"
+    assert results["the Search in box"][1] == "Watchlist"
+    assert results["the story list"][1] == "Search"
+    assert {site for _before, _after, site, _cursor in results.values()} == {"ffn"}
 
 
 def test_the_window_widens_for_a_site_but_never_narrows_or_passes_the_screen():

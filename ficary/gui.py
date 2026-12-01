@@ -2135,14 +2135,17 @@ class MainFrame(wx.Frame):
         # tearing down the frame.
         # A library job was the Library window's, which asked before
         # closing on one; it has no window of its own now, so the main
-        # window asks. Its question covers the downloads an update runs.
-        library_job = self.library_jobs.running
-        if library_job is not None and self._should_confirm_close():
-            if not self._confirm_close_during_library_job(library_job):
+        # window asks. Its question covers the downloads an update runs
+        # (on its own thread, so they don't make the window busy).
+        # Anything else running is asked about as well: with only the
+        # job's question, Close anyway stopped other downloads, renders
+        # and searches without a word (found in review, 2026-12-01).
+        if self._should_confirm_close():
+            library_job = self.library_jobs.running
+            if library_job is not None and not self._confirm_close_during_library_job(library_job):
                 event.Veto()
                 return
-        elif self._downloading and self._should_confirm_close():
-            if not self._confirm_close_during_busy():
+            if self._downloading and not self._confirm_close_during_busy():
                 event.Veto()
                 return
 
@@ -3325,8 +3328,12 @@ class MainFrame(wx.Frame):
 
     def _open_search(self, site_key):
         """Ctrl+1 to Ctrl+5: the Search tab on one site, with the cursor in its query box. Returns the tab."""
+        # The site first: the tab shown with none chosen shows the first,
+        # FFN, which built FFN's form and widened the window for it
+        # before the site asked for (found in review, 2026-12-01).
+        self.search_area.show_site(site_key, focus_query=False)
         self._select_tab(self.search_area, focus=False)
-        self.search_area.show_site(site_key)
+        self.search_area.panel_for(site_key).focus_query()
         return self.search_area
 
     def _on_search_site_shown(self, site_key, panel) -> None:
@@ -3342,6 +3349,12 @@ class MainFrame(wx.Frame):
             return
         from .gui_layout import grow_to_fit
 
+        if self.IsMaximized() or self.IsFullScreen():
+            # It has the whole screen already. Windows also reports a
+            # maximized window a little wider than the screen, which the
+            # rule below would narrow, un-maximizing it.
+            self.Layout()
+            return
         wanted = self._search_sites_width()
         try:
             screen = wx.Display(max(0, wx.Display.GetFromWindow(self))).GetClientArea().width
@@ -3352,6 +3365,10 @@ class MainFrame(wx.Frame):
         if width != size.width:
             self.SetSize(width, size.height)
             self.SetMinSize((min(wanted, screen), self.GetMinSize().height))
+            # Widened from where it stood, its right-hand edge could pass
+            # the screen's, with the filters there out of reach: it is
+            # moved back on.
+            fit_on_screen(self)
         self.Layout()
         grow_to_fit(self)
 
@@ -4783,10 +4800,16 @@ class MainFrame(wx.Frame):
                 ao3_user_agent=params.ao3_user_agent,
                 cf_solve=params.cf_solve,
             )
+            # The author's page as the story's file links it, if that
+            # link is on the story's own site and leads to favourites;
+            # else as the story's page on the site gives it.
             author_url = author_favourites.author_url_from_file(story_path)
-            if not author_url:
+            address = ""
+            if author_url and author_favourites.site_of(author_url) == site:
+                address = author_favourites.favourites_address(site, author_url)
+            if not address:
                 author_url = author_favourites.author_url_from_site(story_url, scraper)
-            address = author_favourites.favourites_address(site, author_url) if author_url else ""
+                address = author_favourites.favourites_address(site, author_url) if author_url else ""
             if not address:
                 self._reply(f"Could not find who wrote “{title}” on its site.")
                 return
@@ -4893,8 +4916,7 @@ class MainFrame(wx.Frame):
             if kind == "favourites":
                 # A FanFiction.net author's Favorite Stories: a section of
                 # their page the author list reads as well.
-                owner, works = scraper.scrape_author_works(url, include_favorites=True)
-                works = [work for work in works if work.get("section") == "favorites"]
+                owner, works = scraper.scrape_author_works(url, only_favorites=True)
                 title = f"Favourite stories of {owner}"
             elif kind == "rr_favourites":
                 owner, works = scraper.scrape_favorite_works(url)
@@ -4960,7 +4982,15 @@ class MainFrame(wx.Frame):
             return reason
 
         if not works:
-            reason = f"No entries found on this {label}."
+            where = {
+                "bookmarks": "these bookmarks",
+                "readings": "this reading list",
+                "forum": "this forum section",
+                "favourites": "the author's favourite stories",
+                "rr_favourites": "the author's favourites",
+                "wattpad_lists": "the author's reading lists",
+            }.get(kind, "this author page")
+            reason = f"No stories found in {where}."
             self._log(reason)
             return reason
         self._log(f"Loaded {len(works)} entries. Showing picker...")
@@ -5128,6 +5158,10 @@ class MainFrame(wx.Frame):
             label = {
                 "bookmarks": "Bookmarks batch",
                 "forum": "Forum section batch",
+                "readings": "Reading list batch",
+                "favourites": "Favourites batch",
+                "rr_favourites": "Favourites batch",
+                "wattpad_lists": "Reading list batch",
             }.get(kind, "Author batch")
             summary = _batch_summary(
                 label, total=len(urls), succeeded=succeeded,
@@ -5643,9 +5677,14 @@ class MainFrame(wx.Frame):
         """Library > Stop Library Update: stop the update and nothing else,
         as the Library window's Cancel Update did. Stop downloads (Ctrl+.)
         stops every download as well."""
-        from .library.jobs import NO_UPDATE_RUNNING_MESSAGE
+        from .library.jobs import NO_UPDATE_RUNNING_MESSAGE, UPDATE_ALREADY_STOPPING_MESSAGE, UPDATE_STOPPING_MESSAGE
 
-        if not self.library_jobs.cancel_running_update():
+        jobs = self.library_jobs
+        if jobs.update_stopping:
+            self._reply(UPDATE_ALREADY_STOPPING_MESSAGE)
+        elif jobs.cancel_running_update():
+            self._reply(UPDATE_STOPPING_MESSAGE)
+        else:
             self._reply(NO_UPDATE_RUNNING_MESSAGE)
 
     def _on_update_stop_library_update(self, event):

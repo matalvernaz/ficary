@@ -98,6 +98,12 @@ class WatchlistPanel(wx.Panel):
         self.prefs = main_frame.prefs
         self._store = None
         self._watches: list[Watch] = []
+        # The id of each row's watch as last painted, to find the watch
+        # the cursor was on once the list is painted again.
+        self._painted_ids: list[str] = []
+        # The last reason the watchlist couldn't be read, shown in a box
+        # once: the tab reads it again each time it shows.
+        self._last_load_error = None
         # Manual poll spawns a worker thread that calls run_once
         # against the store; closing the frame mid-poll would otherwise
         # land _on_poll_done on a destroyed frame.
@@ -241,20 +247,34 @@ class WatchlistPanel(wx.Panel):
         is repainted empty; a subsequent Refresh can recover once the
         underlying disk error is resolved.
         """
+        failure = None
         try:
             self._store = WatchlistStore.load_default()
             self._watches = self._store.all()
         except Exception as exc:
             logger.exception("Failed to load watchlist")
             self._store = None
-            wx.MessageBox(
-                f"Could not load the watchlist:\n\n{exc}",
-                "Watchlist error",
-                wx.OK | wx.ICON_ERROR, self,
-            )
             self._watches = []
+            failure = f"Could not load the watchlist: {exc}"
+            # In a box the first time; the tab reads the file again each
+            # time it shows, and a box on every visit was too many.
+            if failure != self._last_load_error:
+                wx.MessageBox(
+                    f"Could not load the watchlist:\n\n{exc}",
+                    "Watchlist error",
+                    wx.OK | wx.ICON_ERROR, self,
+                )
+                self._last_load_error = failure
+                failure = None
+        else:
+            self._last_load_error = None
         self._repaint_list()
         self._update_status_summary()
+        if self._last_load_error:
+            # Not "the watchlist is empty": it couldn't be read.
+            self.status_ctrl.SetLabel(self._last_load_error)
+        if failure:
+            self._reply(failure)
 
     def _require_store(self) -> bool:
         """Refuse a mutating action when the store failed to load.
@@ -274,6 +294,14 @@ class WatchlistPanel(wx.Panel):
 
     def _repaint_list(self):
         ctrl = self.list_ctrl
+        # The watch the cursor was on, by its id, to put it back there:
+        # the tab reads the watchlist again each time it shows, and with
+        # the selection gone Remove, Pause and Run Selected went off.
+        selected_row = ctrl.GetFirstSelected()
+        focused_row = ctrl.GetFocusedItem()
+        painted = self._painted_ids
+        keep_selected = painted[selected_row] if 0 <= selected_row < len(painted) else None
+        keep_focused = painted[focused_row] if 0 <= focused_row < len(painted) else None
         ctrl.Freeze()
         try:
             ctrl.DeleteAllItems()
@@ -285,6 +313,12 @@ class WatchlistPanel(wx.Panel):
                 ctrl.SetItem(row, 2, self._describe_target(w))
                 ctrl.SetItem(row, 3, w.last_checked_at or "Never")
                 ctrl.SetItem(row, 4, self._describe_status(w))
+            self._painted_ids = [w.id for w in self._watches]
+            for row, watch_id in enumerate(self._painted_ids):
+                if watch_id == keep_selected:
+                    ctrl.Select(row)
+                if watch_id == keep_focused:
+                    ctrl.Focus(row)
         finally:
             ctrl.Thaw()
         self._on_selection_change()

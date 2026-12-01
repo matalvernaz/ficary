@@ -75,7 +75,8 @@ def test_discard_save_blocker_unblocks_save(tmp_path: Path, monkeypatch):
     # writing the file should now succeed.
     idx.save()
     raw = json.loads(idx_path.read_text())
-    assert raw == {"version": SCHEMA_VERSION, "libraries": {}}
+    # A new index is marked as having its details decoded (2.21.0).
+    assert raw == {"version": SCHEMA_VERSION, "libraries": {}, "character_references_decoded": True}
 
 
 def test_unparseable_json_is_kept_aside_not_written_over(tmp_path: Path):

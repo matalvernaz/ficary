@@ -11,14 +11,15 @@
   the window. Ctrl+Tab, or View > Next Tab and Previous Tab (Ctrl+Page
   Down and Ctrl+Page Up, which also work from the status pane), go
   round the tabs, and each tab puts the cursor back where it last was.
-* Watchlist > Run All Watches Now (Ctrl+Shift+W) checks every watch
-  from any tab, and what it finds is said in the status pane and by
-  the screen reader. In the watchlist's own window it was Ctrl+R,
-  which is Open reader in the main window. On the Watchlist tab, F5
-  reads the watchlist again and Delete removes the watch chosen in its
-  list.
+* Watchlist > Run All Watches Now (Ctrl+Shift+W) checks every watch from
+  any tab. What it finds is written in the status pane, and said by the
+  screen reader when Preferences has it say when a download finishes, as
+  for a download. In the watchlist's own window it was Ctrl+R, which is
+  Open reader in the main window. On the Watchlist tab, F5 reads the
+  watchlist again and Delete removes the watch chosen in its list.
 * A search that finishes while another tab is showing leaves the cursor
-  where it is, and the screen reader says what it found.
+  where it is, and the screen reader says what it found, when
+  Preferences has it say when a download finishes.
 * A site's search form too tall for the window scrolls up and down, so
   its results list is never squeezed out of sight, as FFN's was on a
   1024 by 768 screen with text at 150% (the known limit in 2.20.38).
@@ -88,6 +89,9 @@
   answering the address Ficary asked for a list's stories. Ficary asks
   the one it answers now, so Add from URL list works with a reading
   list again.
+* Royal Road splits a profile's longer lists into pages, a dozen
+  stories to a page, and only the first page was read. Every page is
+  read now, for an author's stories as for their favourites.
 
 **No Library window**
 
@@ -104,8 +108,11 @@
   bar, beside downloads. One runs at a time, and Rescan Library Folders
   waits for it too; a command asked for meanwhile says why it waits.
 * Quitting while a library update, import or reorganize runs asks
-  first. Closing the Library window asked, but quitting Ficary with an
-  update still checking the sites stopped it without a word.
+  first, unless Warn before closing during an active download is
+  turned off in Preferences. Closing the Library window asked, but
+  quitting Ficary with an update still checking the sites stopped it
+  without a word. Downloads, audiobooks or searches running beside the
+  job are asked about too.
 * A library command with no library folder set asks for one, as a
   download does.
 * Known limit: with larger text, Preferences' eight tabs no longer fit

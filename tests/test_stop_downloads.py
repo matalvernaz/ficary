@@ -294,6 +294,20 @@ class TestBatches:
         assert window.exported == []
         assert "Author batch stopped: 0 saved, 0 failed, 1 stopped part-way, 2 not started, out of 3." in logged(window)
 
+    @pytest.mark.parametrize("kind, called", [
+        ("favourites", "Favourites batch"),
+        ("rr_favourites", "Favourites batch"),
+        ("wattpad_lists", "Reading list batch"),
+    ])
+    def test_a_batch_from_an_authors_favourites_says_what_it_is(self, window, monkeypatch, kind, called):
+        """It said "Author batch" (found in review, 2026-12-01)."""
+        params = params_for(window)
+        urls = [royal_road(next(_numbers)) for _ in range(2)]
+        scraper = FakeScraper(on_chapter=lambda url, number: url == urls[0] and number == 1 and window._on_stop())
+        monkeypatch.setattr(window, "_scraper_for", lambda *args, **kwargs: scraper)
+        window._run_picked_batch(urls, kind, params=params)
+        assert f"{called} stopped:" in logged(window)
+
     def test_stop_between_two_stories_starts_no_more(self, window, monkeypatch):
         """Pressed while the first story was being saved: it is saved, and the next one does not start."""
         params = params_for(window)

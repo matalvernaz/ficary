@@ -124,3 +124,50 @@ def test_a_title_with_a_plain_ampersand_is_left_alone(tmp_path):
     (entry,) = LibraryIndex.load(index_path)._data["libraries"][root]["stories"].values()
     assert entry["title"] == "Bread & Butter"
     assert entry["author"] == "AT&T Fan"
+
+
+def _an_index_holding(tmp_path, title: str, *, marked: bool) -> tuple:
+    index_path = tmp_path / "library-index.json"
+    root = str(tmp_path / "library")
+    raw = {
+        "version": 1,
+        "libraries": {root: {"stories": {"https://archiveofourown.org/works/1": {"relpath": "a.epub", "title": title, "author": "Someone"}}}},
+    }
+    if marked:
+        raw["character_references_decoded"] = True
+    index_path.write_text(json.dumps(raw), encoding="utf-8")
+    return index_path, root
+
+
+def _title_after_loading(index_path, root) -> str:
+    (entry,) = LibraryIndex.load(index_path)._data["libraries"][root]["stories"].values()
+    return entry["title"]
+
+
+def test_an_ampersand_before_letters_is_not_taken_for_a_reference(tmp_path):
+    """html.unescape also decodes some names with no semicolon, as browsers do: "&not", "&reg", "&para". A title read from an EPUB is plain text, and was turned into "Love¬hing" (found in review, 2026-12-01)."""
+    for title in ("Love&nothing", "Sirius&regulus", "Lost&paradise"):
+        index_path, root = _an_index_holding(tmp_path, title, marked=False)
+        assert _title_after_loading(index_path, root) == title
+
+
+def test_the_details_are_decoded_once_and_the_index_marked(tmp_path):
+    """Decoded on every load, a title whose own words hold a reference ("Love&amp;nothing", read correctly from its file now) lost a little more each time."""
+    index_path, root = _an_index_holding(tmp_path, "Firebird&#39;s Fury", marked=False)
+    index = LibraryIndex.load(index_path)
+    index.save()
+    saved = json.loads(index_path.read_text(encoding="utf-8"))
+    assert saved["character_references_decoded"] is True
+    (entry,) = saved["libraries"][root]["stories"].values()
+    assert entry["title"] == "Firebird's Fury"
+
+    index_path, root = _an_index_holding(tmp_path, "Love&amp;nothing", marked=True)
+    assert _title_after_loading(index_path, root) == "Love&amp;nothing"
+
+
+def test_a_new_index_is_marked_from_the_start(tmp_path):
+    """Nothing in it was stored before details were decoded."""
+    index_path = tmp_path / "library-index.json"
+    index = LibraryIndex.load(index_path)
+    index.save()
+    assert json.loads(index_path.read_text(encoding="utf-8"))["character_references_decoded"] is True

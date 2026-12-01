@@ -36,6 +36,10 @@ def _parse_abbreviated_count(raw: str) -> int:
         return 0
 
 
+# The most pages of one profile tab read, a dozen stories to a page.
+MOST_PROFILE_TAB_PAGES = 100
+
+
 class RoyalRoadScraper(BaseScraper):
     """Scraper for royalroad.com."""
 
@@ -439,73 +443,88 @@ class RoyalRoadScraper(BaseScraper):
 
         seen = set()
         works = []
-        for card in soup.find_all("div", class_="mt-overlay-3"):
-            a = card.find("a", href=re.compile(r"^/fiction/\d+(?:/[^/]+)?/?$"))
-            if a is None:
-                continue
-            match = re.search(r"/fiction/(\d+)", a["href"])
-            if not match:
-                continue
-            fid = match.group(1)
-            if fid in seen:
-                continue
-            seen.add(fid)
+        # Every page of the tab: Favorites holds a dozen stories to a
+        # page, and only the first was read (found 2026-12-01).
+        for page in self._profile_tab_pages(soup, tab_url):
+            for card in page.find_all("div", class_="mt-overlay-3"):
+                a = card.find("a", href=re.compile(r"^/fiction/\d+(?:/[^/]+)?/?$"))
+                if a is None:
+                    continue
+                match = re.search(r"/fiction/(\d+)", a["href"])
+                if not match:
+                    continue
+                fid = match.group(1)
+                if fid in seen:
+                    continue
+                seen.add(fid)
 
-            h2 = card.find("h2")
-            work_title = ""
-            status = ""
-            words = ""
-            if h2 is not None:
-                # h2 holds the title as its first text line, then
-                # <small>STUB</small> / <small>2.7k pages</small>.
-                first_line = next(
-                    (
-                        t.strip() for t in h2.find_all(string=True)
-                        if t.strip()
-                    ),
-                    "",
-                )
-                work_title = first_line
-                h2_text = h2.get_text(" ", strip=True)
-                if re.search(r"\bSTUB\b", h2_text):
-                    status = "Stub"
-                p_m = re.search(r"([\d.]+k?|\d[\d,]*)\s+pages", h2_text, re.I)
-                if p_m:
-                    pages = _parse_abbreviated_count(p_m.group(1))
-                    if pages:
-                        words = f"~{pages * RR_WORDS_PER_PAGE:,}"
-            if not work_title:
-                work_title = a.get_text(strip=True) or f"Fiction {fid}"
+                h2 = card.find("h2")
+                work_title = ""
+                status = ""
+                words = ""
+                if h2 is not None:
+                    # h2 holds the title as its first text line, then
+                    # <small>STUB</small> / <small>2.7k pages</small>.
+                    first_line = next(
+                        (
+                            t.strip() for t in h2.find_all(string=True)
+                            if t.strip()
+                        ),
+                        "",
+                    )
+                    work_title = first_line
+                    h2_text = h2.get_text(" ", strip=True)
+                    if re.search(r"\bSTUB\b", h2_text):
+                        status = "Stub"
+                    p_m = re.search(r"([\d.]+k?|\d[\d,]*)\s+pages", h2_text, re.I)
+                    if p_m:
+                        pages = _parse_abbreviated_count(p_m.group(1))
+                        if pages:
+                            words = f"~{pages * RR_WORDS_PER_PAGE:,}"
+                if not work_title:
+                    work_title = a.get_text(strip=True) or f"Fiction {fid}"
 
-            # A favourite is someone else's story: its own "by" line
-            # names its author.
-            work_author = author_name
-            if section != "own" and h2 is not None:
-                for small in h2.find_all("small"):
-                    by = re.match(r"\s*by\s+(.+)", small.get_text(" ", strip=True))
-                    if by:
-                        work_author = by.group(1).strip()
-                        break
+                # A favourite is someone else's story: its own "by" line
+                # names its author.
+                work_author = author_name
+                if section != "own" and h2 is not None:
+                    for small in h2.find_all("small"):
+                        by = re.match(r"\s*by\s+(.+)", small.get_text(" ", strip=True))
+                        if by:
+                            work_author = by.group(1).strip()
+                            break
 
-            summary = ""
-            desc = card.find("div", class_="fiction-description")
-            if desc is not None:
-                summary = desc.get_text(" ", strip=True)
+                summary = ""
+                desc = card.find("div", class_="fiction-description")
+                if desc is not None:
+                    summary = desc.get_text(" ", strip=True)
 
-            works.append({
-                "title": work_title,
-                "url": f"{RR_BASE}/fiction/{fid}",
-                "author": work_author,
-                "summary": summary,
-                "words": words,
-                "chapters": "",
-                "rating": "",
-                "fandom": "",
-                "status": status,
-                "updated": "",
-                "section": section,
-            })
+                works.append({
+                    "title": work_title,
+                    "url": f"{RR_BASE}/fiction/{fid}",
+                    "author": work_author,
+                    "summary": summary,
+                    "words": words,
+                    "chapters": "",
+                    "rating": "",
+                    "fandom": "",
+                    "status": status,
+                    "updated": "",
+                    "section": section,
+                })
         return author_name, works
+
+    def _profile_tab_pages(self, first, tab_url):
+        """``first``, the parsed first page of a profile tab, then each further page its pagination links to, fetched in turn."""
+        yield first
+        last = 1
+        for link in first.select("ul.pagination a[data-page]"):
+            try:
+                last = max(last, int(link["data-page"]))
+            except (KeyError, ValueError):
+                continue
+        for number in range(2, min(last, MOST_PROFILE_TAB_PAGES) + 1):
+            yield BeautifulSoup(self._fetch(f"{tab_url}?page={number}"), "lxml")
 
     def download(self, url_or_id, progress_callback=None, skip_chapters=0, chapters=None):
         fiction_id = self.parse_story_id(url_or_id)

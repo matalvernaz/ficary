@@ -658,7 +658,8 @@ class LibraryIndex:
 
 
 def _empty() -> dict:
-    return {"version": SCHEMA_VERSION, "libraries": {}}
+    # Nothing in a new index was stored before details were decoded.
+    return {"version": SCHEMA_VERSION, "libraries": {}, _DECODED_MARK: True}
 
 
 def _snapshot_unreadable_index(
@@ -755,18 +756,35 @@ def _tell_once(key: str, line: str) -> None:
 # were stored with their character references still in them.
 _DECODED_TEXT_FIELDS = ("title", "author")
 
+# Set in an index once its details have been decoded, so they are decoded
+# once only. Decoded on every load, a title whose own text holds a
+# reference ("Love&amp;nothing", read correctly from its file now) lost
+# a little more each time. Older versions keep the key when they save:
+# they write the whole index back.
+_DECODED_MARK = "character_references_decoded"
+
+# A well-formed reference only: a name, or a number, and its semicolon.
+# html.unescape also takes some names without one, as browsers do, which
+# would turn the plain text "Love&nothing", "Sirius&regulus" or
+# "Lost&paradise" into "Love¬hing", "Sirius®ulus" and "Lost¶dise". What
+# Ficary wrote into its HTML always has the semicolon.
+_WELL_FORMED_REFERENCE = re.compile(r"&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);")
+
 
 def _decode_text(value):
-    """``value`` with HTML character references decoded when it is text that has any; anything else as it is."""
+    """``value`` with its well-formed HTML character references decoded when it is text that has any; anything else as it is."""
     if isinstance(value, str) and "&" in value:
-        return html.unescape(value)
+        return _WELL_FORMED_REFERENCE.sub(lambda reference: html.unescape(reference.group(0)), value)
     return value
 
 
 def _decode_character_references(raw: dict) -> None:
     """Decode HTML character references in the stories' titles, authors and fandoms, in place.
 
-    Before 2.20.41 an HTML story's details were read from its file without decoding them, so "Firebird's Fury" was stored as "Firebird&#39;s Fury", and the story list and the update lines read it out that way (Matt, 2026-12-01). The reader decodes them now; this puts right what earlier versions stored, the next time the index is saved, with no rescan."""
+    Before 2.21.0 an HTML story's details were read from its file without decoding them, so "Firebird's Fury" was stored as "Firebird&#39;s Fury", and the story list and the update lines read it out that way (Matt, 2026-12-01). The reader decodes them now; this puts right what earlier versions stored, with no rescan, once: an index already put right is marked, and kept as it is."""
+    if raw.get(_DECODED_MARK):
+        return
+    raw[_DECODED_MARK] = True
     for library in raw.get("libraries", {}).values():
         stories = library.get("stories")
         if isinstance(stories, dict):

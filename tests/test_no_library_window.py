@@ -190,7 +190,17 @@ def test_stop_library_update_stops_the_update_and_nothing_else(main, monkeypatch
     choose(main, "Stop Library Update")
     assert cancel_event.is_set()
     assert stopped_everything == []
-    assert "Cancel requested — finishing current step..." in main.said
+    # Said too: it was a status pane line only.
+    assert main.said[-1] == library_jobs.UPDATE_STOPPING_MESSAGE
+    assert main.replied == [library_jobs.UPDATE_STOPPING_MESSAGE]
+
+
+def test_stop_library_update_pressed_again_while_it_stops_says_so(main):
+    """The update runs on to the end of its step after the first press; the second said no update was running (found in review, 2026-12-01)."""
+    an_update_running(main)
+    choose(main, "Stop Library Update")
+    choose(main, "Stop Library Update")
+    assert main.replied == [library_jobs.UPDATE_STOPPING_MESSAGE, library_jobs.UPDATE_ALREADY_STOPPING_MESSAGE]
 
 
 def test_stop_library_update_says_when_there_is_nothing_to_stop(main):
@@ -354,6 +364,20 @@ def test_staying_open_at_a_later_question_keeps_the_job_too(main, monkeypatch):
     assert main.library_jobs._alive
     main.library_jobs._say("still heard")
     assert main.said[-1] == "still heard"
+
+
+def test_quitting_during_a_job_with_downloads_beside_it_asks_about_both(main, monkeypatch):
+    """The job's question names only the job; Close anyway also stopped downloads, renders and searches running beside it without a word (found in review, 2026-12-01)."""
+    an_update_running(main)
+    asked = []
+    monkeypatch.setattr(main, "_confirm_close_during_library_job", lambda job: asked.append("job") or True)
+    monkeypatch.setattr(main, "_confirm_close_during_busy", lambda: asked.append("downloads") or False)
+    monkeypatch.setattr(type(main), "_downloading", property(lambda self: True))
+    event = CloseEvent()
+    main._on_close(event)
+    assert asked == ["job", "downloads"]
+    assert event.vetoed
+    assert main.library_jobs._alive
 
 
 def test_closing_anyway_stops_the_update(main, monkeypatch):
