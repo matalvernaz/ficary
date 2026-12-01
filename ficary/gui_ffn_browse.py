@@ -318,17 +318,19 @@ class FFNBrowseMixin:
         self.apply_busy(False)
 
     def _apply_ffn_busy(self, busy):
-        self.ffn_mode_ctrl.Enable(not busy)
-        self.ffn_back_btn.Enable(not busy and bool(self._ffn_history))
+        # Through _set_enabled, so the cursor is never on a control as it
+        # is switched off (see there).
+        self._set_enabled(self.ffn_mode_ctrl, not busy)
+        self._set_enabled(self.ffn_back_btn, not busy and bool(self._ffn_history))
         index = self.results_ctrl.GetFirstSelected()
         selected = self.results[index] if 0 <= index < len(self.results) else {}
         directory = selected.get("kind") in ("category", "general", "fandom", "community")
-        self.ffn_open_btn.Enable(not busy and directory)
+        self._set_enabled(self.ffn_open_btn, not busy and directory)
         has_fandom = bool(self.text_ctrls["fandom"].GetValue().strip())
-        self.ffn_communities_btn.Enable(not busy and (selected.get("kind") in ("category", "fandom") or has_fandom))
+        self._set_enabled(self.ffn_communities_btn, not busy and (selected.get("kind") in ("category", "fandom") or has_fandom))
         if directory or (self.results and self.results[0].get("kind")):
-            self.search_dl_btn.Disable()
-            self.show_parts_btn.Disable()
+            self._set_enabled(self.search_dl_btn, False)
+            self._set_enabled(self.show_parts_btn, False)
 
     def _ffn_result_columns(self):
         filters = self.last_filters or {}

@@ -68,4 +68,4 @@ jobs:
         if: success() || failure()
         env:
           DISPLAY: windows
-        run: python -m pytest tests/test_one_search_window.py tests/test_search_window_saved_state.py -v
+        run: python -m pytest tests/test_one_search_window.py tests/test_search_window_saved_state.py -v -rP

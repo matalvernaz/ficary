@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+**The cursor stays in the search form**
+
+* In 2.20.38's search window, pressing Load More could leave the cursor
+  in the Search in box, where an arrow key meant for the new results
+  changed the site instead. Windows moves the cursor on, as Tab would,
+  from a button that is switched off while it runs, and Load More is
+  the last button in a site's form. The same happened to Download
+  Selected during a batch download. The cursor now goes to the results
+  list first (or the query box when there are no results), and Load
+  More's new rows take it from there as they always did.
+
 ## 2.20.39 — 2026-12-01
 
 **Updates no longer wait minutes to install**

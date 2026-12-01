@@ -688,7 +688,7 @@ class SearchPanel(FFNBrowseMixin, wx.Panel):
         if self.search_btn.GetLabel() != label:
             self.search_btn.SetLabel(label)
             self.Layout()
-        self.search_btn.Enable(searching or not busy)
+        self._set_enabled(self.search_btn, searching or not busy)
         has_ticked = bool(self._checked_rows())
         focused_idx = self.results_ctrl.GetFirstSelected()
         has_focus = focused_idx != -1
@@ -699,27 +699,39 @@ class SearchPanel(FFNBrowseMixin, wx.Panel):
             )
         # Download button fires on ticked rows first, else on the
         # focused row — either way needs something to act on.
-        self.search_dl_btn.Enable(not busy and (has_ticked or has_focus))
+        self._set_enabled(self.search_dl_btn, not busy and (has_ticked or has_focus))
         # Show Parts is only meaningful for a single series row; it
         # ignores ticks and works off the focused row.
-        self.show_parts_btn.Enable(
-            not busy and has_focus and focused_is_series
+        self._set_enabled(
+            self.show_parts_btn, not busy and has_focus and focused_is_series,
         )
         # Load More needs (a) a prior search to anchor pagination, AND
         # (b) the upstream signalled it has more pages. Empty filtered
         # pages don't disable the button anymore — fetch_until_limit
         # walks through them and surfaces the upstream-exhausted bit.
-        self.load_more_btn.Enable(
+        self._set_enabled(
+            self.load_more_btn,
             not busy
             and self.last_query is not None
-            and not self._upstream_exhausted
+            and not self._upstream_exhausted,
         )
         # Pick-Multiple is enabled whenever we have at least one
         # result and aren't mid-download. The button is hidden on
         # per-site frames so we don't need a site-key check here.
-        self.pick_multi_btn.Enable(not busy and bool(self.results))
+        self._set_enabled(self.pick_multi_btn, not busy and bool(self.results))
         if self.site_key == "ffn":
             self._apply_ffn_busy(busy)
+
+    def _set_enabled(self, ctrl, on: bool) -> None:
+        """``ctrl.Enable(on)``, first moving the cursor off it if it has it and is being switched off.
+
+        Windows moves the cursor off a control switched off as if Tab were pressed (wxWidgets does it, src/msw/window.cpp). From the last button in a site's form, Load More, that left the form for the Search in box, where an arrow key meant to read the new results changes the site. The cursor goes to the results list instead, where Load More's rows arrive, or the query box when there are none."""
+        if not on and ctrl.IsEnabled() and wx.Window.FindFocus() is ctrl:
+            if self.results_ctrl.GetItemCount():
+                self.results_ctrl.SetFocus()
+            else:
+                self.query_ctrl.SetFocus()
+        ctrl.Enable(on)
 
     # ── Multi-picker ──────────────────────────────────────────
 
@@ -1103,7 +1115,11 @@ class SearchPanel(FFNBrowseMixin, wx.Panel):
         if window is None or not window.IsActive() or not self.IsShownOnScreen():
             return False
         focused = wx.Window.FindFocus()
-        return focused is not None and (focused is self or self.IsDescendant(focused))
+        # Nowhere at all, in a window that is active, is a cursor this
+        # window lost, and the results are the place to put it back.
+        if focused is None:
+            return True
+        return focused is self or self.IsDescendant(focused)
 
     def _announce(self, text: str) -> None:
         """Have the screen reader say ``text``, as the main window does when a job finishes (if that setting is on)."""
@@ -1252,12 +1268,14 @@ class SearchPanel(FFNBrowseMixin, wx.Panel):
         if page_exhausted or all_erotica_exhausted:
             self._upstream_exhausted = True
 
-        self.load_more_btn.Enable(
+        self._set_enabled(
+            self.load_more_btn,
             not self._upstream_exhausted
-            and not self.main_frame._downloading
+            and not self.main_frame._downloading,
         )
-        self.pick_multi_btn.Enable(
-            bool(self.results) and not self.main_frame._downloading
+        self._set_enabled(
+            self.pick_multi_btn,
+            bool(self.results) and not self.main_frame._downloading,
         )
         if self.site_key == "ffn":
             from .gui import _announce_label

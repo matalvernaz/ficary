@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
 
 import pytest
@@ -365,6 +366,9 @@ def test_a_site_is_in_use_only_when_showing_active_and_holding_the_cursor(main, 
     # The cursor outside the site's form, in the Search in box.
     focus["on"] = window.area.site_choice
     assert not ffn._in_use()
+    # A cursor this window lost, while it is active: put back in the results.
+    focus["on"] = None
+    assert ffn._in_use()
     # Another window in use.
     focus["on"] = ffn.query_ctrl
     active["yes"] = False
@@ -524,3 +528,152 @@ def test_load_more_finding_nothing_new_where_it_is_used_says_so(main, monkeypatc
     assert panel.results_ctrl.GetItemCount() == 1
     assert main.replied == ["FFN: no more results."]
     assert main.announced == []
+
+
+# Buttons switched off with the cursor on them
+
+def watch_the_cursor(monkeypatch, panel, starts_on):
+    """Pretend the cursor is on ``starts_on``, and keep in ``events`` where it is moved to and which buttons are switched off, in order."""
+    events = []
+    focus = {"on": starts_on}
+    monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: focus["on"]))
+    for name in ("results_ctrl", "query_ctrl"):
+        ctrl = getattr(panel, name)
+
+        def moved_here(ctrl=ctrl, name=name):
+            events.append(f"cursor to {name}")
+            focus["on"] = ctrl
+
+        monkeypatch.setattr(ctrl, "SetFocus", moved_here)
+    for name in ("load_more_btn", "search_dl_btn", "search_btn", "ffn_mode_ctrl"):
+        button = getattr(panel, name, None)
+        if button is None:
+            continue
+        real_enable = button.Enable
+
+        def enable(on=True, button=button, name=name, real_enable=real_enable):
+            if not on and button.IsEnabled():
+                events.append(f"{name} off")
+            return real_enable(on)
+
+        monkeypatch.setattr(button, "Enable", enable)
+    return events
+
+
+def assert_moved_before_off(events, moved_to, button):
+    """The cursor was moved once, to ``moved_to``, just before ``button`` (which had it) went off. (A search finishing may move it again afterwards, to its results.)"""
+    off = events.index(f"{button} off")
+    moves = [event for event in events[:off] if event.startswith("cursor to ")]
+    assert moves == [f"cursor to {moved_to}"], events
+    assert events[off - 1] == f"cursor to {moved_to}", events
+
+
+def test_load_more_puts_the_cursor_in_the_results_before_its_button_goes_off(main, monkeypatch):
+    """Windows moves the cursor off a button switched off as if Tab were pressed. From Load More, the last button in a site's form, that was the Search in box (2.20.38), where an arrow key meant to read the new rows changes the site."""
+    second = dict(STORY, title="Another Story", url="https://www.fanfiction.net/s/2/1/")
+    window, panel, hanging = search_returning(main, monkeypatch, [[dict(STORY)], [second]])
+    panel.query_ctrl.SetValue("dragons")
+    run_it(panel, hanging, panel._on_search_button)
+    assert panel.load_more_btn.IsEnabled()
+    events = watch_the_cursor(monkeypatch, panel, panel.load_more_btn)
+    run_it(panel, hanging, panel._on_load_more)
+    assert_moved_before_off(events, "results_ctrl", "load_more_btn")
+
+
+def test_a_batch_download_keeps_the_cursor_in_the_sites_form(main, monkeypatch):
+    window, panel, hanging = search_returning(main, monkeypatch, [[dict(STORY)]])
+    panel.query_ctrl.SetValue("dragons")
+    run_it(panel, hanging, panel._on_search_button)
+    panel.apply_busy(False)
+    assert panel.search_dl_btn.IsEnabled()
+    events = watch_the_cursor(monkeypatch, panel, panel.search_dl_btn)
+    main._set_busy(True, kind="download")
+    pump()
+    assert_moved_before_off(events, "results_ctrl", "search_dl_btn")
+    main._set_busy(False)
+    pump()
+
+
+def test_with_no_results_the_cursor_goes_to_the_query_box(main, monkeypatch):
+    window = main._open_search("ffn")
+    panel = window.area.panel_for("ffn")
+    panel.apply_busy(False)
+    assert panel.results_ctrl.GetItemCount() == 0
+    events = watch_the_cursor(monkeypatch, panel, panel.search_btn)
+    main._set_busy(True, kind="download")
+    pump()
+    assert_moved_before_off(events, "query_ctrl", "search_btn")
+    main._set_busy(False)
+    pump()
+
+
+def test_a_button_that_stays_on_keeps_the_cursor(main, monkeypatch):
+    """The Search button becomes Stop Search for its own search, and stays on: the cursor stays on it."""
+    window = main._open_search("ffn")
+    panel = window.area.panel_for("ffn")
+    events = watch_the_cursor(monkeypatch, panel, panel.search_btn)
+    hanging = HangingSearch()
+    monkeypatch.setattr("ficary.search.fetch_until_limit", hanging)
+    panel.query_ctrl.SetValue("dragons")
+    panel._on_search_button()
+    assert hanging.started.wait(2)
+    pump()
+    assert panel.search_btn.GetLabel() == STOP_SEARCH_BUTTON_LABEL
+    assert [event for event in events if event.startswith("cursor to ")] == []
+    panel.stop_search()
+    let_the_late_answer_come(panel, hanging)
+
+
+def test_ffns_look_for_box_hands_the_cursor_on_before_it_goes_off(main, monkeypatch):
+    window = main._open_search("ffn")
+    panel = window.area.panel_for("ffn")
+    panel.apply_busy(False)
+    assert panel.ffn_mode_ctrl.IsEnabled()
+    events = watch_the_cursor(monkeypatch, panel, panel.ffn_mode_ctrl)
+    main._set_busy(True, kind="download")
+    pump()
+    assert_moved_before_off(events, "query_ctrl", "ffn_mode_ctrl")
+    main._set_busy(False)
+    pump()
+
+
+# On Windows itself: the cursor really moves
+
+def a_search_window_holding_the_cursor_on_load_more(main, monkeypatch):
+    second = dict(STORY, title="Another Story", url="https://www.fanfiction.net/s/2/1/")
+    window, panel, hanging = search_returning(main, monkeypatch, [[dict(STORY)], [second]])
+    panel.query_ctrl.SetValue("dragons")
+    run_it(panel, hanging, panel._on_search_button)
+    window.Raise()
+    pump()
+    panel.load_more_btn.SetFocus()
+    pump()
+    if wx.Window.FindFocus() is not panel.load_more_btn:
+        pytest.skip("the test machine's window could not take the cursor")
+    return window, panel, hanging
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows moves the cursor off a control switched off; GTK leaves it there")
+def test_on_windows_a_focused_button_switched_off_sends_the_cursor_on(main, monkeypatch):
+    """What the fix is for: the plain switch-off, on Windows, moves the cursor on as Tab would, out of the site's form."""
+    window, panel, hanging = a_search_window_holding_the_cursor_on_load_more(main, monkeypatch)
+    panel.load_more_btn.Enable(False)
+    pump()
+    moved_to = wx.Window.FindFocus()
+    print(f"\nThe cursor went to: {type(moved_to).__name__} {moved_to.GetName() if moved_to else None!r}")
+    assert moved_to is not panel.load_more_btn
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows moves the cursor off a control switched off; GTK leaves it there")
+def test_on_windows_load_more_leaves_the_cursor_in_the_results(main, monkeypatch):
+    window, panel, hanging = a_search_window_holding_the_cursor_on_load_more(main, monkeypatch)
+    hanging.started.clear()
+    hanging.finished.clear()
+    hanging.release.clear()
+    panel._on_load_more()
+    assert hanging.started.wait(2)
+    pump()
+    assert wx.Window.FindFocus() is panel.results_ctrl
+    assert wx.Window.FindFocus() is not window.area.site_choice
+    let_the_late_answer_come(panel, hanging)
+    assert panel.results_ctrl.GetItemCount() == 2
