@@ -1170,12 +1170,24 @@ class TestBooksAnUpdateCannotCheck:
         assert queue == []
         assert any("an AO3 series saved as one book" in line for line in lines)
 
+    def test_a_literotica_series_saved_under_its_name_is_skipped_with_a_note(self, tmp_path):
+        """FicLab saves some series as /series/se/<name> (Matt's library, 2026-12-01), which updates can't read."""
+        queue, skipped, lines = self.queue_for(tmp_path, "https://www.literotica.com/series/se/going-down")
+        assert queue == []
+        assert len(skipped) == 1
+        assert any(
+            "a Literotica series whose saved address gives its name, not its number" in line
+            for line in lines
+        )
+
     @pytest.mark.parametrize(
         "url",
         [
             "https://subscribestar.adult/someone/story/A%20Story",
             "https://subscribestar.adult/posts/12345",
             "https://archiveofourown.org/works/12345",
+            # As the index keeps a numbered series: the address with no "www."
+            "https://literotica.com/series/se/12345",
         ],
     )
     def test_a_storys_own_address_is_checked_as_before(self, tmp_path, url):

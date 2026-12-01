@@ -543,7 +543,16 @@ _DATE_FORMATS = (
     "%d %B %Y",    # 5 January 2026
     "%B %d, %Y",   # January 5, 2026
     "%Y/%m/%d",
+    # 12/09/2021: FanFiction.net's own order, month first, which the
+    # FanFiction Downloader (FFDL) copies into its "Last updated" field.
+    # No program whose files have been seen writes slashes day first.
+    # One that did would have dates past the 12th left blank, since no
+    # month is over 12, but earlier ones read with day and month swapped.
+    "%m/%d/%Y",
 )
+
+_ORDINAL_DAY_RE = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)\b", re.IGNORECASE)
+"""The "th" of "August 5th, 2022", the way FicLab writes its dates."""
 
 _ISO_DATE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})")
 
@@ -563,6 +572,7 @@ def _normalize_date(raw: str | None) -> str | None:
     m = _ISO_DATE_RE.match(text)
     if m:
         return m.group(1)
+    text = _ORDINAL_DAY_RE.sub(r"\1", text)
     from datetime import datetime
     for fmt in _DATE_FORMATS:
         try:
@@ -624,7 +634,51 @@ _METADATA_SCAN_LIMIT = 65536
 title-page / metadata block always sits at the top of the file; 64 KB
 is far more than any real header needs and keeps a multi-MB fic's
 metadata parse cheap. Chapter-count body fallbacks scan the full text
-separately."""
+separately. Pictures written into the file are not counted: see
+:func:`_metadata_head`."""
+
+_EMBEDDED_DATA_RE = re.compile(r"data:[^,\"'\s<>]{0,100};base64,[A-Za-z0-9+/=\s]*")
+"""A picture written into the file as a ``data:`` address: its type, then
+its bytes as base64 text, which can run to hundreds of KB. The type is
+held to 100 characters so a long run of text with no ";base64," in it
+is not searched again from every "data:" in it."""
+
+_UPDATED_LABELS = ("updated", "last updated")
+"""Labels of the date a story was last updated on its site, first found
+first. "Last updated" is the FanFiction Downloader's (FFDL's)."""
+
+_AO3_STATS_DATE_RE = re.compile(r"\b(?:Updated|Completed):\s*(\S+)")
+"""AO3's own download keeps its dates in one Stats field, a line each:
+"Published: 2019-03-19", then "Updated: 2024-01-17", or, once the work
+is finished, "Completed: 2023-11-16", the day it last changed."""
+
+_FLAG_UPDATED_RE = re.compile(
+    r'<span\s+id="crDateUpdated"[^>]*>(.*?)</span>', re.IGNORECASE | re.DOTALL,
+)
+"""FLAG (flagfic.com, FicLab's forerunner) gives the date in a sentence:
+"and was last updated on <span id="crDateUpdated">March 26th, 2012</span>"."""
+
+_FFN_RATING_WORD_RE = re.compile(r"^Fiction\s+(?=(?:K\+?|T|M)$)")
+"""The "Fiction" of "Fiction T": FanFiction.net writes its ratings that
+way, and FicLab copies them as written. Ficary's own downloads drop it."""
+
+
+def _metadata_head(text: str) -> str:
+    """The top of an HTML story that the metadata parsers read: its first
+    64 KB, not counting pictures written into it.
+
+    FicLab writes the story's cover into the file, as 240 to 660 KB of
+    base64 text, ahead of its table of details. Counted, the cover pushed
+    the table past what the parsers read. The table was never seen, so
+    the story was listed under its first chapter's heading ("Chapter 1",
+    "1. The Ritual") with no author, date, status or rating, and a
+    Literotica series, whose address only the table gives, was not tied
+    to its story at all (Matt, 2026-12-01: 18 files, 10 of them not in
+    the story list)."""
+    head = text[:_METADATA_SCAN_LIMIT]
+    if ";base64," not in head:
+        return head
+    return _EMBEDDED_DATA_RE.sub("data:", text)[:_METADATA_SCAN_LIMIT]
 
 
 def _fill_from_html(path: Path, md: "FileMetadata") -> None:
@@ -650,7 +704,7 @@ def _fill_from_html(path: Path, md: "FileMetadata") -> None:
     # multi-MB single-file HTML export otherwise pays a full-body sweep
     # per file during a library update (audit #10). Chapter-count body
     # fallbacks below still use the full ``text``.
-    head = text[:_METADATA_SCAN_LIMIT]
+    head = _metadata_head(text)
     kv = _parse_kv_table(head)
     paragraphs = _parse_paragraph_labels(head)
     merged: dict[str, str] = dict(paragraphs)
@@ -660,7 +714,16 @@ def _fill_from_html(path: Path, md: "FileMetadata") -> None:
     _merge_metadata_field(md, "author", merged.get("author"))
     _merge_metadata_field(md, "status", merged.get("status"))
     _merge_metadata_field(md, "rating", merged.get("rating"))
-    _merge_metadata_field(md, "updated", _normalize_date(merged.get("updated")))
+    for label in _UPDATED_LABELS:
+        _merge_metadata_field(md, "updated", _normalize_date(merged.get(label)))
+    stats_date = _AO3_STATS_DATE_RE.search(merged.get("stats") or "")
+    if stats_date:
+        _merge_metadata_field(md, "updated", _normalize_date(stats_date.group(1)))
+    flag_date = _FLAG_UPDATED_RE.search(head)
+    if flag_date:
+        _merge_metadata_field(
+            md, "updated", _normalize_date(_clean_cell_value(flag_date.group(1))),
+        )
     _merge_metadata_field(md, "words", _word_count_from(merged.get("words")))
 
     # Fandoms can live under any of several label aliases; take the
@@ -1006,6 +1069,8 @@ def extract_metadata(filepath: Path | str) -> "FileMetadata":
     # overwrite the correct number we just parsed out of the metadata.
     if not md.chapter_count:
         md.chapter_count = count_chapters(path)
+    if md.rating:
+        md.rating = _FFN_RATING_WORD_RE.sub("", md.rating.strip())
     return md
 
 

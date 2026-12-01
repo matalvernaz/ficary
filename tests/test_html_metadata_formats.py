@@ -152,7 +152,8 @@ def test_ficlab_format_extracts_full_metadata(tmp_path):
     assert md.title == "A Bewitching Dance"
     assert md.author == "Haerrlekin"
     assert md.status == "In-Progress"
-    assert md.rating == "Fiction M"
+    # FFN's "Fiction M", as FicLab copies it, reads as Ficary's own downloads do.
+    assert md.rating == "M"
     assert md.chapter_count == 23
     assert md.source_url == "https://www.fanfiction.net/s/14261003/"
 

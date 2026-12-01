@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+**Stories saved by other programs keep their titles**
+
+* A story saved by FicLab was listed under its first chapter's heading,
+  such as "Chapter 1" or "1. The Ritual", with no author, updated date,
+  status or rating. FicLab puts the story's cover picture inside the
+  file, ahead of its details, and Ficary read only the start of the
+  file, which the picture filled. The picture is skipped now. A
+  Literotica series saved by FicLab, whose address is only in those
+  details, was not in the story list at all, only among the files
+  Review Ambiguous Files lists; it is now. FicLab gives some of those
+  series an address with the series' name in it rather than its number,
+  which updates can't read yet: they skip those with a note saying so,
+  rather than fail at every check.
+* FicLab's dates, written like "August 5th, 2022", are read, and its
+  FanFiction.net ratings, written like "Fiction T", read as T, as
+  Ficary's own downloads do.
+* The FanFiction Downloader's "Last updated" date, written like
+  03/26/2021, is read, so its stories show when they were updated. So
+  are the dates in AO3's own downloads ("Updated", or "Completed" for a
+  finished work) and in FLAG's, FicLab's forerunner.
+* Stories already in the library keep the old details until the files
+  are read again: use Library > Rescan Library Folders once after
+  updating.
+
 ## 2.21.0 — 2026-12-01
 
 **Search and Watchlist are tabs of the main window**

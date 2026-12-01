@@ -57,12 +57,21 @@ def _why_updates_cannot_check(url: str) -> str | None:
     These used to be asked anyway and "failed" at every check, launch included: the site's adapter could not read the address (Matt's log, 2026-11-24). He chose a note for them, counted as skipped.
     """
     from ..ao3 import AO3Scraper
+    from ..erotica.literotica import LiteroticaScraper
     from ..subscribestar import SubscribeStarScraper
 
     if AO3Scraper.is_series_url(url):
         return (
             "an AO3 series saved as one book, which updates can't check "
             "for new parts yet; download the series again to get them"
+        )
+    # FicLab saves some Literotica series under an address that ends in
+    # the series' name, /series/se/going-down; updates read only the
+    # numbered kind, /series/se/12345 (Matt's library, 2026-12-01).
+    if "literotica.com/series/se/" in url.lower() and not LiteroticaScraper.is_series_url(url):
+        return (
+            "a Literotica series whose saved address gives its name, not "
+            "its number, which updates can't read yet"
         )
     if SubscribeStarScraper.is_author_url(url):
         return (
