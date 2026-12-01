@@ -176,7 +176,7 @@ class TestShowParts:
                 pass
 
         monkeypatch.setattr(gui_search, "SeriesPartsDialog", PartsDialog)
-        window = gui_search.SearchFrame(frame, "ffn", gui_search._ffn_search_spec())
+        window = gui_search.SearchWindow(frame).show_site("ffn")
         try:
             window.results = [{
                 "title": "A Series", "is_series": True,
@@ -185,7 +185,7 @@ class TestShowParts:
             monkeypatch.setattr(window.results_ctrl, "GetFirstSelected", lambda: 0)
             window._on_show_parts()
         finally:
-            window.Destroy()
+            window.GetTopLevelParent().Destroy()
 
     def test_it_asks_where_to_save_first(self, frame, monkeypatch):
         FolderPicker.answer = "/tmp/chosen"

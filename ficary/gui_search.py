@@ -1,11 +1,11 @@
-"""Per-site search windows + their search specs.
+"""The search window and the five sites' search forms.
 
 Split out of ``gui.py`` to keep the search surface (the five site
-specs and ``SearchFrame``) together and independent of the main
-frame's download pipeline. ``SearchFrame`` calls back into
-``MainFrame`` by attribute — the ``main_frame`` handle it's
-constructed with — rather than importing the class, so this module
-sits below ``gui.py`` in the dependency graph.
+specs, ``SearchPanel``, ``SearchArea`` and ``SearchWindow``) together
+and independent of the main frame's download pipeline. The panels
+call back into ``MainFrame`` by attribute — the ``main_frame`` handle
+they're constructed with — rather than importing the class, so this
+module sits below ``gui.py`` in the dependency graph.
 
 The ``_<site>_search_spec`` factories defer their ``.search``
 imports to call time so opening the Search menu doesn't pay the
@@ -23,6 +23,8 @@ import wx
 
 from .gui_dialogs import MultiPickerDialog, SeriesPartsDialog
 from .gui_ffn_browse import FFNBrowseMixin, saved_section
+from .gui_help import set_help
+from .gui_layout import grow_to_fit
 
 
 @dataclass(frozen=True)
@@ -283,12 +285,21 @@ def _erotica_search_spec():
     }
 
 
-class SearchFrame(FFNBrowseMixin, wx.Frame):
-    """Non-modal per-site search window.
+# The Search button's two labels: it stops the search its own site is running.
+SEARCH_BUTTON_LABEL = "S&earch"
+STOP_SEARCH_BUTTON_LABEL = "Stop S&earch"
 
-    Opened via the Search menu (Ctrl+1..5). Stays open alongside the
-    main frame so the user can keep one window per site up at once and
-    leave filter state in place while downloads run in the background.
+# Said when a search is asked for while the app is busy, which used to do nothing at all.
+SEARCH_WAITS_MESSAGE = (
+    "Can't search yet: a download or another search is running. "
+    "Try again when it has finished."
+)
+
+
+class SearchPanel(FFNBrowseMixin, wx.Panel):
+    """One site's search form and its results.
+
+    The search window shows one site at a time (``SearchArea``): Ctrl+1 to Ctrl+5 or its Search in box choose which. Each site's panel is made the first time it is shown and kept after that, so its filters, its results and a search it is running are all still there when it is shown again. Its filters are saved for next time when the window closes.
 
     "Download Selected" / "Show Parts" push work back into the main
     frame's download pipeline, which owns the format, output folder,
@@ -311,13 +322,8 @@ class SearchFrame(FFNBrowseMixin, wx.Frame):
         "erotica": "search_state_erotica",
     }
 
-    def __init__(self, main_frame, site_key, spec):
-        super().__init__(
-            main_frame,
-            title=spec["label"],
-            size=(820, 640),
-            style=wx.DEFAULT_FRAME_STYLE,
-        )
+    def __init__(self, parent, main_frame, site_key, spec):
+        super().__init__(parent)
         self.main_frame = main_frame
         self.site_key = site_key
         self.spec = spec
@@ -360,27 +366,37 @@ class SearchFrame(FFNBrowseMixin, wx.Frame):
         # whose generation no longer matches, so a slow first request
         # can't overwrite the results of a faster second request.
         self._search_generation = 0
-        # Token identifying this window's claim on the main frame's
-        # global busy flag. Held by the frame, not by this window, so a
-        # search whose window is closed mid-flight still releases it.
+        # Token identifying this panel's claim on the main frame's
+        # global busy flag while its search runs. None when it has no
+        # search running; the Search button reads it to know whether it
+        # is a Stop Search button.
         self._busy_token = None
-        # Set False on close so worker-thread CallAfter callbacks
-        # (search results, error MessageBoxes) become no-ops on a
-        # destroyed frame. An erotica fan-out can take 30+ seconds; if
-        # the user closes mid-search the late callbacks would otherwise
-        # touch destroyed wx widgets.
+        # Whether the search running is a Load More, which keeps the
+        # results already shown if it is stopped.
+        self._running_load_more = False
+        # The SearchArea holding every site, set by it, so a search that
+        # has to wait can say which other site's search it waits for.
+        self.area = None
+        # Set False when the window closes so worker-thread CallAfter
+        # callbacks (search results, error MessageBoxes) become no-ops
+        # on a destroyed panel. An erotica fan-out can take 30+ seconds;
+        # if the user closes mid-search the late callbacks would
+        # otherwise touch destroyed wx widgets.
         self._alive = True
 
         if self.site_key == "ffn":
             self._init_ffn_browse()
         self._build_ui()
         self._load_state()
-        self.apply_busy(bool(self.main_frame._downloading))
-        self.Bind(wx.EVT_CLOSE, self._on_close)
-        self.Centre()
+        # Made while a batch or another search holds the app, it starts
+        # out busy, as the sites made before it are. Only that counts:
+        # an ordinary download running doesn't, and nothing would turn
+        # the buttons back on when it ended (searching then says why it
+        # has to wait).
+        self.apply_busy(bool(self.main_frame._global_busy))
 
     def _build_ui(self):
-        panel = wx.Panel(self)
+        panel = self
         sizer = wx.BoxSizer(wx.VERTICAL)
         pad = 6
 
@@ -398,8 +414,8 @@ class SearchFrame(FFNBrowseMixin, wx.Frame):
         self.query_ctrl.Bind(wx.EVT_TEXT_ENTER, lambda e: self._on_search())
         q_row.Add(self.query_ctrl, 1, wx.RIGHT, 4)
 
-        self.search_btn = wx.Button(panel, label="S&earch")
-        self.search_btn.Bind(wx.EVT_BUTTON, lambda e: self._on_search())
+        self.search_btn = wx.Button(panel, label=SEARCH_BUTTON_LABEL)
+        self.search_btn.Bind(wx.EVT_BUTTON, lambda e: self._on_search_button())
         q_row.Add(self.search_btn, 0)
         sizer.Add(q_row, 0, wx.EXPAND | wx.ALL, pad)
 
@@ -597,31 +613,6 @@ class SearchFrame(FFNBrowseMixin, wx.Frame):
         panel.SetSizer(sizer)
         if self.site_key == "ffn":
             self._bind_ffn_navigation()
-        self._fit_to_content(panel, sizer)
-
-    def _fit_to_content(self, panel, sizer) -> None:
-        """Open wide enough for the filter row, and never narrower.
-
-        The filter grid is a fixed number of columns, so on some sites
-        its natural width exceeds the window's shipped 820px and the
-        right-hand filters were drawn off the edge with no scrollbar to
-        reach them. Size to the content instead, clamped to the display
-        so a small screen still gets a usable window.
-        """
-        needed = sizer.GetMinSize()
-        try:
-            area = wx.Display(
-                max(0, wx.Display.GetFromWindow(self))
-            ).GetClientArea()
-            max_w, max_h = area.width, area.height
-        except Exception:
-            max_w, max_h = 1366, 768
-        width = min(max(needed.width, 820), max_w)
-        height = min(max(needed.height, 640), max_h)
-        # Below this, controls clip rather than reflow.
-        self.SetMinSize((min(needed.width, max_w), 420))
-        self.SetSize((width, height))
-        panel.Layout()
 
     # ── Delegates ─────────────────────────────────────────────
 
@@ -689,7 +680,15 @@ class SearchFrame(FFNBrowseMixin, wx.Frame):
     # ── Busy state, driven from MainFrame._set_busy ──────────
 
     def apply_busy(self, busy):
-        self.search_btn.Enable(not busy)
+        # While this site's own search runs, the Search button stops it:
+        # closing the window was the only way to give up on a search that
+        # hung, and the window is shared by every site now.
+        searching = self.searching
+        label = STOP_SEARCH_BUTTON_LABEL if searching else SEARCH_BUTTON_LABEL
+        if self.search_btn.GetLabel() != label:
+            self.search_btn.SetLabel(label)
+            self.Layout()
+        self.search_btn.Enable(searching or not busy)
         has_ticked = bool(self._checked_rows())
         focused_idx = self.results_ctrl.GetFirstSelected()
         has_focus = focused_idx != -1
@@ -806,9 +805,33 @@ class SearchFrame(FFNBrowseMixin, wx.Frame):
             return self._ffn_filters(filters)
         return filters
 
+    def _on_search_button(self):
+        """The Search button: stops this site's search when one is running, else searches."""
+        if self.stop_search():
+            return
+        self._on_search()
+
+    def _say_why_searching_waits(self) -> None:
+        """Say why a search can't start yet, naming another site's search when that is what holds it up, and how to stop it."""
+        others = self.area.panels() if self.area is not None else []
+        running = next((panel for panel in others if panel is not self and panel.searching), None)
+        if running is not None:
+            message = (
+                f"Can't search yet: the {running.site_label} search is still running. "
+                "Its Stop Search button stops it."
+            )
+        else:
+            message = SEARCH_WAITS_MESSAGE
+        # The main window's log is in another window; this answers what
+        # was just pressed, here: in the summary box, and spoken.
+        self._log(message)
+        self.summary_ctrl.SetValue(message)
+        self._reply(message)
+
     def _on_search(self):
         query = self.query_ctrl.GetValue().strip()
         if self.main_frame._downloading:
+            self._say_why_searching_waits()
             return
         filters = self._collect_filters()
         # Most searches need a free-text query, but several site/filter
@@ -933,7 +956,10 @@ class SearchFrame(FFNBrowseMixin, wx.Frame):
         self._spawn_search_worker(query, filters, page=1, append=False)
 
     def _on_load_more(self):
-        if self.main_frame._downloading or self.last_query is None:
+        if self.last_query is None:
+            return
+        if self.main_frame._downloading:
+            self._say_why_searching_waits()
             return
         self._busy_token = object()
         self.main_frame._set_busy(
@@ -954,6 +980,7 @@ class SearchFrame(FFNBrowseMixin, wx.Frame):
         ever sees an immutable frozenset.
         """
         self._search_generation += 1
+        self._running_load_more = append
         job = _SearchJob(
             generation=self._search_generation,
             query=query,
@@ -1055,11 +1082,47 @@ class SearchFrame(FFNBrowseMixin, wx.Frame):
         # error lands during an app-teardown that skipped _on_close.
         if not self or not self._alive:
             return
+        if not self._in_use():
+            # Someone who has gone on to another site, or another window,
+            # isn't stopped by a box: the summary keeps the reason for when
+            # they come back, and the screen reader says it now.
+            self.summary_ctrl.SetValue(f"Search failed: {message}")
+            self._announce(f"The {self.site_label} search failed: {message}")
+            return
         wx.MessageBox(
             f"Search failed:\n\n{message}",
             "Search Error",
             wx.OK | wx.ICON_ERROR, self,
         )
+
+    def _in_use(self) -> bool:
+        """Whether this site's form is the one being used: showing, in the active window, with the cursor somewhere in it.
+
+        A search that finishes moves the cursor to its results only then. The window holds every site, so moving it otherwise dropped the cursor into a site out of sight, where a screen reader says nothing and typing goes nowhere."""
+        window = self.GetTopLevelParent()
+        if window is None or not window.IsActive() or not self.IsShownOnScreen():
+            return False
+        focused = wx.Window.FindFocus()
+        return focused is not None and (focused is self or self.IsDescendant(focused))
+
+    def _announce(self, text: str) -> None:
+        """Have the screen reader say ``text``, as the main window does when a job finishes (if that setting is on)."""
+        announce = getattr(self.main_frame, "_announce", None)
+        if callable(announce):
+            announce(text)
+
+    @staticmethod
+    def _reply(text: str) -> None:
+        """Have the screen reader say ``text`` now, whatever the setting for finished jobs: it answers what was just pressed, and nothing else in this window would say it."""
+        from .announce import announce
+        announce(text)
+
+    def _tell_outcome(self, text: str) -> None:
+        """Say how a search ended when the cursor isn't moved to its results: at once for the site in use, as a finished job for one out of sight."""
+        if self._in_use():
+            self._reply(text)
+        else:
+            self._announce(text)
 
     def _populate_results(self, new_results, next_page, append):
         if not self._alive:
@@ -1201,21 +1264,28 @@ class SearchFrame(FFNBrowseMixin, wx.Frame):
             self._refresh_ffn_controls()
             _announce_label(self.ffn_scope_ctrl, f"{self.ffn_scope_ctrl.GetLabel()}. {len(self.results)} results.")
         if not self.results:
-            self._log(
-                "No results found." if not append else "No more results."
-            )
+            nothing = "No results found." if not append else "No more results."
+            self._log(nothing)
             if new_site_stats:
                 self._log_per_site_stats(new_site_stats)
+            # No list to move the cursor to, so the summary box says so,
+            # and the screen reader: a search finding nothing used to be
+            # a line in the main window's log, which is another window.
+            self.summary_ctrl.SetValue(nothing)
+            self._tell_outcome(f"{self.site_label}: {nothing[0].lower()}{nothing[1:]}")
             return
 
+        # What the screen reader hears when the cursor isn't moved to the results.
+        count = len(self.results)
         if append:
-            added = len(self.results) - previous_count
+            added = count - previous_count
             focus_row = previous_count if added > 0 else 0
             if added > 0:
                 self._log(
-                    f"Loaded more. Total {len(self.results)} rows "
+                    f"Loaded more. Total {count} rows "
                     f"(+{added})."
                 )
+                outcome = f"{self.site_label}: loaded {added} more, {count} in all."
             elif raw_added > 0:
                 # Series collapse absorbed every new raw row into an
                 # existing series row — visible count didn't change but
@@ -1225,18 +1295,31 @@ class SearchFrame(FFNBrowseMixin, wx.Frame):
                     f"Loaded more. +{raw_added} raw row(s) merged into "
                     "existing series; visible row count unchanged."
                 )
+                outcome = f"{self.site_label}: loaded more parts of the series already listed."
             else:
                 self._log("No more results.")
+                outcome = f"{self.site_label}: no more results."
         else:
             focus_row = 0
-            self._log(f"Found {len(self.results)} results.")
+            self._log(f"Found {count} results.")
+            outcome = f"{self.site_label}: found {count} result{'s' if count != 1 else ''}."
 
         if new_site_stats:
             self._log_per_site_stats(new_site_stats)
 
-        ctrl.SetFocus()
+        # In the order it always was where the cursor moves, so the
+        # screen reader hears the list as it did.
+        in_use = self._in_use()
+        if in_use:
+            ctrl.SetFocus()
         ctrl.Focus(focus_row)
         ctrl.Select(focus_row)
+        if not in_use:
+            self._announce(outcome)
+        elif append and focus_row == 0 and count == previous_count:
+            # The cursor goes back to the first row, which says nothing
+            # about a Load More that found nothing new.
+            self._reply(outcome)
 
     def _log_per_site_stats(self, stats: dict) -> None:
         """Log a one-line summary of the fan-out: counts per archive
@@ -1596,10 +1679,46 @@ class SearchFrame(FFNBrowseMixin, wx.Frame):
             # Main frame torn down; nothing left to unblock.
             pass
 
-    def _on_close(self, event):
-        # Flip _alive *before* event.Skip() so any worker-thread
-        # CallAfter that fires between here and Destroy() short-circuits
-        # at its first line.
+    @property
+    def searching(self) -> bool:
+        """Whether a search or Load More of this site's is running."""
+        return self._busy_token is not None
+
+    @property
+    def site_label(self) -> str:
+        """The site's short name, as the status pane says it."""
+        return self._SITE_LABELS.get(self.site_key, self.site_key)
+
+    def stop_search(self, *, say: bool = True) -> bool:
+        """Stop the search this site is running, as its Stop Search button and the main window's Stop do; returns whether there was one. ``say`` is False when the caller says so itself.
+
+        The request already sent to the site can't be called back, so its results are dropped when they come (the generation moves on), and the app's busy flag is given up now, so downloads and other searches can start straight away."""
+        if not self.searching:
+            return False
+        self._search_generation += 1
+        if not self._running_load_more:
+            # Nothing was found, so there is nothing to load more of.
+            self.last_query = None
+        self._release_busy()
+        if say:
+            # Answers the Stop Search button, here: the log is the main
+            # window's, and the button going back to Search may not be said.
+            message = f"Stopped the {self.site_label} search."
+            self._log(message)
+            self._reply(message)
+        return True
+
+    def focus_query(self) -> None:
+        """Put the cursor in the query box, where Ctrl+1 to Ctrl+5 land."""
+        self.query_ctrl.SetFocus()
+
+    def shutdown(self) -> None:
+        """The search window is closing: give up this site's search, if one is running, and save its filters for next time.
+
+        Not done when another site is shown instead: a site out of sight keeps its search going, its results and its filters."""
+        # Flip _alive first so any worker-thread CallAfter that fires
+        # between here and the window's Destroy() short-circuits at its
+        # first line.
         self._alive = False
         # A search still running owns the app's busy flag. Releasing it
         # here is what stops a closed search window from leaving every
@@ -1609,8 +1728,212 @@ class SearchFrame(FFNBrowseMixin, wx.Frame):
             self.save_state()
         except Exception:
             logger.debug("save_state on close failed", exc_info=True)
+
+
+# The sites the search window searches, in the order of the Search menu and
+# of Ctrl+1 to Ctrl+5: the key, the name in the Search in box, and the
+# function that makes the site's form.
+SEARCH_SITES = (
+    ("ffn", "FFN", _ffn_search_spec),
+    ("ao3", "AO3", _ao3_search_spec),
+    ("royalroad", "Royal Road", _royalroad_search_spec),
+    ("wattpad", "Wattpad", _wattpad_search_spec),
+    ("erotica", "Erotic Story Search", _erotica_search_spec),
+)
+
+
+class SearchArea(wx.Panel):
+    """What the search window shows: which site to search, and that site's form and results.
+
+    There was a window for each site, five of them at most; Matt asked whether it should open so many (2026-11-30). One ``SearchPanel`` per site lives in a book that shows one at a time, made the first time its site is shown, so switching sites loses nothing."""
+
+    def __init__(self, parent, main_frame, *, on_site_shown=None):
+        super().__init__(parent)
+        self.main_frame = main_frame
+        # Told the site's key and panel whenever a site is shown, so the
+        # window can retitle and grow to fit it.
+        self._on_site_shown = on_site_shown
+        self._panels: dict[str, SearchPanel] = {}
+        sizer = wx.BoxSizer(wx.VERTICAL)
+
+        # Which site. No Alt letter: every letter in "Search in" is taken
+        # on one site's form or another, and Ctrl+1 to Ctrl+5 choose a
+        # site from anywhere in the window.
+        site_row = wx.BoxSizer(wx.HORIZONTAL)
+        site_row.Add(
+            wx.StaticText(self, label="Search in:"),
+            0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4,
+        )
+        self.site_choice = wx.Choice(
+            self, choices=[label for _key, label, _spec in SEARCH_SITES],
+        )
+        self.site_choice.SetName("Search in")
+        set_help(
+            self.site_choice,
+            "Which site to search. Ctrl+1 to Ctrl+5 choose one from "
+            "anywhere in this window. Each site keeps its own filters "
+            "and results.",
+        )
+        self.site_choice.Bind(wx.EVT_CHOICE, self._on_site_choice)
+        site_row.Add(self.site_choice, 0)
+        sizer.Add(site_row, 0, wx.LEFT | wx.TOP | wx.RIGHT, 6)
+
+        # The sites' forms, one showing at a time.
+        self.book = wx.Simplebook(self)
+        sizer.Add(self.book, 1, wx.EXPAND)
+        self.SetSizer(sizer)
+
+    @staticmethod
+    def _site_number(site_key) -> int:
+        for number, (key, _label, _spec) in enumerate(SEARCH_SITES):
+            if key == site_key:
+                return number
+        raise KeyError(site_key)
+
+    def panel_for(self, site_key, *, make=True):
+        """The site's panel, made now if it hasn't been and ``make`` is True (else None)."""
+        panel = self._panels.get(site_key)
+        if panel is not None or not make:
+            return panel
+        _key, label, spec_function = SEARCH_SITES[self._site_number(site_key)]
+        panel = SearchPanel(self.book, self.main_frame, site_key, spec_function())
+        panel.area = self
+        self.book.AddPage(panel, label)
+        self._panels[site_key] = panel
+        return panel
+
+    def panels(self) -> list:
+        """Every site's panel made so far."""
+        return list(self._panels.values())
+
+    def current_site(self):
+        """The key of the site showing, or None before any is."""
+        panel = self.book.GetCurrentPage()
+        for site_key, made in self._panels.items():
+            if made is panel:
+                return site_key
+        return None
+
+    def show_site(self, site_key, *, focus_query=True):
+        """Show the site's form, made now the first time, with the cursor in its query box unless ``focus_query`` is False; returns its panel."""
+        panel = self.panel_for(site_key)
+        page = self.book.FindPage(panel)
+        if self.book.GetSelection() != page:
+            self.book.ChangeSelection(page)
+        self.site_choice.SetSelection(self._site_number(site_key))
+        self.Layout()
+        if self._on_site_shown is not None:
+            self._on_site_shown(site_key, panel)
+        if focus_query:
+            panel.focus_query()
+        return panel
+
+    def _on_site_choice(self, event):
+        """Arrowing through the Search in box shows each site in turn, and leaves the cursor in the box."""
+        number = self.site_choice.GetSelection()
+        if 0 <= number < len(SEARCH_SITES):
+            self.show_site(SEARCH_SITES[number][0], focus_query=False)
+
+    # What the main window asks of every site at once.
+
+    def apply_busy(self, busy) -> None:
+        for panel in self.panels():
+            try:
+                panel.apply_busy(busy)
+            except RuntimeError:
+                logger.debug("apply_busy on a search panel failed", exc_info=True)
+
+    def save_state(self) -> None:
+        for panel in self.panels():
+            try:
+                panel.save_state()
+            except (RuntimeError, AttributeError, OSError):
+                logger.debug("save_state on a search panel failed", exc_info=True)
+
+    def stop_searches(self) -> list:
+        """Stop every site's running search, for the main window's Stop, which says so; returns the sites' names."""
+        return [panel.site_label for panel in self.panels() if panel.stop_search(say=False)]
+
+    def shutdown(self) -> None:
+        """The window is closing: every site's panel gives up its search and saves its filters."""
+        for panel in self.panels():
+            panel.shutdown()
+
+
+# The search window's size at 100% scaling before it grows to fit a site.
+SEARCH_WINDOW_SIZE = (820, 640)
+# Below this height, the results and summary are squeezed to nothing.
+SEARCH_WINDOW_SHORTEST = 420
+
+
+class SearchWindow(wx.Frame):
+    """The one search window, for every site (``SearchArea``).
+
+    Opened from the main window's Search menu, Ctrl+1 to Ctrl+5, which choose the site. The same keys choose a site here, where the main window's menu can't hear them. Modeless, so downloads and the library carry on while it is open."""
+
+    def __init__(self, main_frame):
+        super().__init__(main_frame, title="Search", style=wx.DEFAULT_FRAME_STYLE)
+        self.main_frame = main_frame
+        self.area = SearchArea(self, main_frame, on_site_shown=self._on_site_shown)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(self.area, 1, wx.EXPAND)
+        self.SetSizer(sizer)
+        self.SetSize(self.FromDIP(wx.Size(*SEARCH_WINDOW_SIZE)))
+        self._install_site_keys()
+        self.Bind(wx.EVT_CLOSE, self._on_close)
+
+    def _install_site_keys(self) -> None:
+        # The ids are kept: one let go of can be handed out again.
+        self._site_key_ids = []
+        entries = []
+        for number, (site_key, _label, _spec) in enumerate(SEARCH_SITES, start=1):
+            command = wx.NewIdRef()
+            self._site_key_ids.append(command)
+            self.Bind(
+                wx.EVT_MENU,
+                lambda event, key=site_key: self.area.show_site(key),
+                id=int(command),
+            )
+            entries.append((wx.ACCEL_CTRL, ord(str(number)), int(command)))
+        self.SetAcceleratorTable(wx.AcceleratorTable(entries))
+
+    def show_site(self, site_key):
+        """Show the site, with the cursor in its query box; returns its panel."""
+        return self.area.show_site(site_key)
+
+    def _on_site_shown(self, site_key, panel) -> None:
+        # Titled as each site's own window was, which is what Alt+Tab says.
+        self.SetTitle(panel.spec["label"])
+        self._fit_site()
+        # Centred once it has the first site's size; never moved once it is showing.
+        if not self.IsShown():
+            self.Centre()
+
+    def _fit_site(self) -> None:
+        """Grow to fit the sites shown so far, and never shrink.
+
+        A site's filters are a fixed number of columns, so on some sites they are wider than the window's usual 820 pixels and the right-hand ones were drawn off the edge with nothing to scroll to them. The window grows to the widest site shown, clamped to the screen so a small one still gets a usable window, then by whatever text or button is still cut off."""
+        self.Layout()
+        needed = self.ClientToWindowSize(self.GetSizer().GetMinSize())
         try:
-            self.main_frame._notify_search_frame_closed(self.site_key)
+            screen = wx.Display(max(0, wx.Display.GetFromWindow(self))).GetClientArea()
+            widest, tallest = screen.width, screen.height
         except Exception:
-            logger.debug("frame-close notify failed", exc_info=True)
+            widest, tallest = 1366, 768
+        shortest = self.FromDIP(SEARCH_WINDOW_SHORTEST)
+        self.SetMinSize((min(needed.width, widest), min(shortest, tallest)))
+        size = self.GetSize()
+        width = min(max(needed.width, size.width), widest)
+        height = min(max(needed.height, size.height), tallest)
+        if (width, height) != (size.width, size.height):
+            self.SetSize(width, height)
+        self.Layout()
+        grow_to_fit(self)
+
+    def _on_close(self, event):
+        self.area.shutdown()
+        try:
+            self.main_frame._notify_search_window_closed()
+        except Exception:
+            logger.debug("search window close notify failed", exc_info=True)
         event.Skip()

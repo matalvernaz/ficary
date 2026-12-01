@@ -14,7 +14,7 @@ if not os.environ.get("DISPLAY"):
     pytest.skip("FFN browser tests need xvfb-run or a display.", allow_module_level=True)
 
 from ficary import search
-from ficary.gui_search import SearchFrame, _ffn_search_spec
+from ficary.gui_search import SearchPanel, _ffn_search_spec
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -30,8 +30,7 @@ def browser(wx_app, monkeypatch):
     settings = {}
     parent.prefs = SimpleNamespace(get=settings.get, set=lambda key, value: settings.__setitem__(key, value))
     parent._log = parent.messages.append
-    parent._notify_search_frame_closed = lambda key: None
-    frame = SearchFrame(parent, "ffn", _ffn_search_spec())
+    frame = SearchPanel(parent, parent, "ffn", _ffn_search_spec())
     errors = []
     monkeypatch.setattr(frame, "_show_search_error", errors.append)
     # Dispatch this worker's callbacks on the main thread without pumping unrelated callbacks left by other GUI tests.
@@ -224,7 +223,7 @@ def test_browse_state_persists_without_saving_search_query(browser):
     frame.save_state()
     state = json.loads(settings["search_state_ffn"])
     assert "query" not in state
-    replacement = SearchFrame(frame.main_frame, "ffn", _ffn_search_spec())
+    replacement = SearchPanel(frame.main_frame, frame.main_frame, "ffn", _ffn_search_spec())
     try:
         assert replacement.ffn_mode_ctrl.GetStringSelection() == "Communities"
         assert replacement.text_ctrls["fandom"].GetValue() == "Harry Potter"
@@ -279,7 +278,7 @@ def test_reopening_community_browse_restores_visible_scope_and_can_clear_it(brow
     frame._refresh_ffn_controls()
     frame.filter_ctrls["sort"].SetStringSelection("favorites")
     frame.save_state()
-    replacement = SearchFrame(frame.main_frame, "ffn", _ffn_search_spec())
+    replacement = SearchPanel(frame.main_frame, frame.main_frame, "ffn", _ffn_search_spec())
     try:
         assert replacement.text_ctrls["community"].GetValue().endswith("/Example/123/")
         assert "Example" in replacement.ffn_scope_ctrl.GetLabel()

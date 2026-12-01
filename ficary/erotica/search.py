@@ -1,6 +1,6 @@
 """Unified "Erotic Story Search" — fans out across every erotica site.
 
-The existing per-site SearchFrame pattern (see :mod:`ficary.gui_search`)
+The search window's per-site panel pattern (see :mod:`ficary.gui_search`)
 gives one window per site. Erotica is different: the user's primary
 axis is **the kink/tag**, not the site, so a single search window that
 queries every erotica archive at once and returns merged results gives
@@ -3332,7 +3332,7 @@ class ErotiCAResults(list):
     """``list`` subclass that carries per-site stats alongside the
     merged result rows.
 
-    Rationale: the GUI's SearchFrame treats search results as a plain
+    Rationale: the GUI's search panel treats search results as a plain
     ``list[dict]`` (so ``fetch_until_limit`` can iterate without
     knowing which site it's talking to), but the unified search also
     needs to surface *per-site* health — how many hits each archive
@@ -3340,7 +3340,7 @@ class ErotiCAResults(list):
     than break the contract or thread a second return value through
     ``fetch_until_limit``, we subclass ``list`` and hang the stats
     dict off an attribute. Callers that don't care keep seeing a list
-    of dicts; the erotica SearchFrame peeks at ``.site_stats`` for
+    of dicts; the erotica search panel peeks at ``.site_stats`` for
     the summary panel and ``.exhausted_sites`` for load-more gating.
 
     ``total_sites`` is the set of every site the initial search

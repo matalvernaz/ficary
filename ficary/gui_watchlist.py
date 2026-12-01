@@ -1,7 +1,7 @@
 """Watchlist management window.
 
 Opens from the main window's Watchlist menu as a non-modal frame —
-mirrors the ``SearchFrame`` pattern so users can leave the watchlist
+like the search window, so users can leave the watchlist
 open alongside downloads without blocking the main window. Everything
 the CLI's ``--watchlist-add`` / ``--watchlist-add-search`` /
 ``--watchlist-remove`` / ``--watchlist-run`` flags do is reachable

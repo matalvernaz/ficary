@@ -147,10 +147,19 @@ def _works():
     ]
 
 
+def _search_window_on(main, site_key):
+    """The search window showing ``site_key``."""
+    from ficary.gui_search import SearchWindow
+
+    window = SearchWindow(main)
+    window.show_site(site_key)
+    return window
+
+
 def _open(name, main):
     """The window called ``name``, made with made-up data."""
     from ficary import gui, gui_dialogs, gui_watchlist
-    from ficary.gui_search import SearchFrame
+    from ficary.gui_search import SearchWindow
     from ficary.library.browser import LibraryBrowserFrame
     from ficary.library.gui import AbandonedStoriesDialog, LibraryFrame, ReorganizePreviewDialog, ReviewDialog
     from ficary.library.index import LibraryIndex
@@ -186,8 +195,8 @@ def _open(name, main):
         "bookmarks": lambda: _BookmarksDialog(main, [SimpleNamespace(name="Where I stopped", chapter_number=3, excerpt="The wind came off the ridge")]),
         "soundscape editor": lambda: SoundscapeEditorDialog(main),
     }
-    for _accelerator, site_key, spec_function, _label in main._SEARCH_MENU_ITEMS:
-        makers[f"search {site_key}"] = lambda site_key=site_key, spec_function=spec_function: SearchFrame(main, site_key, spec_function())
+    for _accelerator, site_key, _label in main._SEARCH_MENU_ITEMS:
+        makers[f"search {site_key}"] = lambda site_key=site_key: _search_window_on(main, site_key)
     return makers[name]()
 
 

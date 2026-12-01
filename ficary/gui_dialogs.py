@@ -1,7 +1,7 @@
 """Stand-alone wxPython dialogs used by the main GUI.
 
 Split out of ``gui.py`` because the four dialogs here are leaf
-widgets — they're opened by ``MainFrame`` and ``SearchFrame`` but
+widgets — they're opened by ``MainFrame`` and the search window but
 don't reach back into either — and bundling them with the rest of
 the frame code was pushing ``gui.py`` past 3000 lines. Keeping them
 in their own module makes the boundary obvious: no imports from

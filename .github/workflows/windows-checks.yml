@@ -14,6 +14,9 @@ name: Windows checks
 # generic one on Linux. The two differ in how a row is selected and
 # focused, which a story's menu depends on. A rescan's tests run there
 # too; those that lock a folder skip themselves on Windows.
+#
+# The search window holds every site's form, one showing at a time, and
+# grows to fit the widest; Windows' controls size and show differently.
 # Run by hand once this file is on master:
 #   gh workflow run windows-checks.yml --ref reader
 # or from any commit, by pushing it to the windows-checks branch:
@@ -60,3 +63,9 @@ jobs:
         env:
           DISPLAY: windows
         run: python -m pytest tests/test_library_story_menu.py tests/test_library_browser.py tests/test_word_count_in_library.py tests/test_rescan_keeps_what_it_cannot_see.py -v
+
+      - name: Search window tests
+        if: success() || failure()
+        env:
+          DISPLAY: windows
+        run: python -m pytest tests/test_one_search_window.py tests/test_search_window_saved_state.py -v

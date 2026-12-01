@@ -745,11 +745,18 @@ walk("voice-preview", lambda: gui_dialogs.VoicePreviewDialog(main_window, [
 ], voice_map, "en-US-AriaNeural"))
 walk("update-progress", lambda: gui._UpdateProgressDialog(main_window, "v9.9.9", threading.Event()))
 
-# Each site's search window.
-from ficary.gui_search import SearchFrame  # noqa: E402
+# The search window, on each site in turn.
+from ficary.gui_search import SearchWindow  # noqa: E402
 
-for _accelerator, site_key, spec_function, _label in main_window._SEARCH_MENU_ITEMS:
-    walk(f"search-{site_key}", lambda site_key=site_key, spec_function=spec_function: SearchFrame(main_window, site_key, spec_function()))
+
+def search_window_on(site_key):
+    window = SearchWindow(main_window)
+    window.show_site(site_key)
+    return window
+
+
+for _accelerator, site_key, _label in main_window._SEARCH_MENU_ITEMS:
+    walk(f"search-{site_key}", lambda site_key=site_key: search_window_on(site_key))
 
 # The watchlist and its two Add dialogs.
 from ficary import gui_watchlist  # noqa: E402

@@ -127,10 +127,20 @@ STOP_BUTTON_LABEL = "St&op"
 STOP_MENU_LABEL = "&Stop downloads\tCtrl+."
 
 
+def _searches_phrase(names, *, starts_sentence: bool = False) -> str:
+    """Names the searches Stop stopped: "the FFN search", or "the FFN and AO3 searches"."""
+    article = "The" if starts_sentence else "the"
+    if len(names) == 1:
+        return f"{article} {names[0]} search"
+    return f"{article} {' and '.join(names)} searches"
+
+
 def _stop_summary(*, running: int, batch_running: bool, dropped: int,
-                  renders: int, library_update: bool) -> str:
-    """What the status pane says when Stop is pressed."""
+                  renders: int, library_update: bool, searches=()) -> str:
+    """What the status pane says when Stop is pressed. ``searches`` names the sites whose searches it stopped."""
     if not (running or batch_running or dropped or renders or library_update):
+        if searches:
+            return f"\nStopped {_searches_phrase(list(searches))}. Nothing is downloading right now."
         return "\nNothing is downloading right now."
     parts = ["\nStopping downloads."]
     if running or batch_running:
@@ -153,6 +163,10 @@ def _stop_summary(*, running: int, batch_running: bool, dropped: int,
         )
     if library_update:
         parts.append("The library update stops too.")
+    if searches:
+        names = list(searches)
+        verb = "stops" if len(names) == 1 else "stop"
+        parts.append(f"{_searches_phrase(names, starts_sentence=True)} {verb} too.")
     parts.append(
         "Chapters already fetched are kept, so trying again carries on "
         "from there."
@@ -360,7 +374,7 @@ from .gui_dialogs import (
     VoicePreviewDialog,
 )
 from .gui_search import (
-    SearchFrame,
+    SearchWindow,
     _ao3_search_spec,
     _erotica_search_spec,
     _ffn_search_spec,
@@ -615,8 +629,9 @@ class MainFrame(wx.Frame):
         self._watching = False
         self._watch_seen = set()
         self._last_clip = ""
-        # site_key → open SearchFrame (lazy-created on first menu invocation)
-        self._search_frames = {}
+        # The search window, made the first time the Search menu is used
+        # and forgotten when it closes.
+        self._search_window = None
         self._watchlist_frame = None
         self._library_frame = None
         self._reader_frame = None
@@ -1188,8 +1203,9 @@ class MainFrame(wx.Frame):
         downloaded stops at the end of its current chapter (each
         progress report checks), a batch stops with it, an audiobook
         stops after the piece it is speaking, and a running library
-        update stops as its Cancel button would stop it. Chapters
-        already fetched stay in the download cache.
+        update stops as its Cancel button would stop it. A search stops
+        as its Stop Search button would stop it. Chapters already
+        fetched stay in the download cache.
         """
         # The launch-time check for new chapters stops too, quietly.
         self._cancel_story_check()
@@ -1210,9 +1226,15 @@ class MainFrame(wx.Frame):
                 library_update = bool(library_frame.cancel_running_update())
             except Exception:  # noqa: BLE001 - a closing window must not stop Stop
                 logger.debug("Could not stop the library update", exc_info=True)
+        searches = []
+        if self._search_window is not None:
+            try:
+                searches = self._search_window.area.stop_searches()
+            except Exception:  # noqa: BLE001 - a closing window must not stop Stop
+                logger.debug("Could not stop the search", exc_info=True)
         self._log(_stop_summary(
             running=running, batch_running=batch_running, dropped=dropped,
-            renders=renders, library_update=library_update,
+            renders=renders, library_update=library_update, searches=searches,
         ))
 
     # ── Helpers ───────────────────────────────────────────────
@@ -1524,9 +1546,9 @@ class MainFrame(wx.Frame):
             self.voices_btn.Enable(not busy)
         except RuntimeError:
             return
-        for frame in list(self._search_frames.values()):
+        if self._search_window is not None:
             try:
-                frame.apply_busy(busy)
+                self._search_window.area.apply_busy(busy)
             except Exception:
                 pass
 
@@ -2033,8 +2055,8 @@ class MainFrame(wx.Frame):
                 self.prefs.get_bool(_p.KEY_CONFIRM_CANCEL_ON_CLOSE)
             )
 
-        # Search-state prefs are loaded lazily by each SearchFrame on
-        # the first Ctrl+N / menu open — not here.
+        # Each site's search-state prefs are loaded when the search
+        # window first shows that site — not here.
 
     def _save_prefs(self):
         from . import prefs as _p
@@ -2061,12 +2083,12 @@ class MainFrame(wx.Frame):
         self.prefs.set(_p.KEY_LOG_LEVEL, _LOG_LEVELS[self._log_level_idx])
         self.prefs.set_bool(_p.KEY_LOG_TO_FILE, self._log_to_file_enabled)
 
-        # Let any open search frames snapshot their own state to prefs.
-        for frame in list(self._search_frames.values()):
+        # Let the search window's sites snapshot their own state to prefs.
+        if self._search_window is not None:
             try:
-                frame.save_state()
+                self._search_window.area.save_state()
             except (RuntimeError, AttributeError, OSError):
-                logger.debug("save_state on search frame failed", exc_info=True)
+                logger.debug("save_state on the search window failed", exc_info=True)
 
     def _on_close(self, event):
         # If a background job is still running, closing the window
@@ -2099,19 +2121,20 @@ class MainFrame(wx.Frame):
                 event.Veto()
                 return
 
-        # Snapshot each open search frame's state to prefs, then destroy
-        # the frames. Destroy() doesn't fire EVT_CLOSE, so the explicit
-        # save_state call is the only thing persisting their filters.
-        for frame in list(self._search_frames.values()):
+        # Snapshot the search window's sites to prefs, then destroy it.
+        # Destroy() doesn't fire EVT_CLOSE, so the explicit shutdown is
+        # the only thing persisting their filters.
+        search_window = self._search_window
+        self._search_window = None
+        if search_window is not None:
             try:
-                frame.save_state()
+                search_window.area.shutdown()
             except (RuntimeError, AttributeError, OSError):
-                logger.debug("save_state on close failed", exc_info=True)
+                logger.debug("search window shutdown on close failed", exc_info=True)
             try:
-                frame.Destroy()
+                search_window.Destroy()
             except (RuntimeError, AttributeError):
-                logger.debug("frame.Destroy on close failed", exc_info=True)
-        self._search_frames.clear()
+                logger.debug("search window Destroy on close failed", exc_info=True)
         # The reader is a child frame: parent Destroy skips its EVT_CLOSE,
         # which is the only place the session reading position, state-DB
         # close, and sleep-timer cancel happen. Close() (not Destroy) runs
@@ -3188,29 +3211,34 @@ class MainFrame(wx.Frame):
         """
         self._on_update(event, refetch_all=True)
 
-    # ── Search frames (opened via Search menu or Ctrl+1..5) ──
+    # ── The search window (opened via Search menu or Ctrl+1..5) ──
 
-    def _open_search_frame(self, site_key, spec):
-        """Pop up a non-modal search window for one site. Reuses the
-        existing frame if already open so Ctrl+N doesn't spawn duplicates.
-        """
-        frame = self._search_frames.get(site_key)
-        if frame is not None:
+    def _open_search(self, site_key):
+        """Show the search window on one site, with the cursor in its query box. One window serves every site; it is made the first time and reused after that."""
+        window = self._search_window
+        if window is not None:
             try:
-                frame.Raise()
-                frame.SetFocus()
-                return
+                if window.IsIconized():
+                    window.Iconize(False)
+                window.Show()
+                window.Raise()
+                window.show_site(site_key)
+                return window
             except RuntimeError:
-                # Frame was destroyed without unregistering (shouldn't
-                # happen, but don't crash if it did).
-                self._search_frames.pop(site_key, None)
-        frame = SearchFrame(self, site_key, spec)
-        self._search_frames[site_key] = frame
-        frame.Show()
-        frame.Raise()
+                # Destroyed without telling us (shouldn't happen, but
+                # don't crash if it did): make a new one.
+                self._search_window = None
+        window = SearchWindow(self)
+        self._search_window = window
+        window.show_site(site_key)
+        window.Show()
+        window.Raise()
+        # Shown, the window takes the focus; put it back in the query box.
+        window.area.panel_for(site_key).focus_query()
+        return window
 
-    def _notify_search_frame_closed(self, site_key):
-        self._search_frames.pop(site_key, None)
+    def _notify_search_window_closed(self):
+        self._search_window = None
 
     def _run_series_merge_download(
         self, series_url, *, series_name=None, part_urls=None,
@@ -4807,7 +4835,9 @@ class MainFrame(wx.Frame):
     # ── Menu bar ──────────────────────────────────────────────
 
     _SEARCH_MENU_ITEMS = (
-        # (accel, site_key, spec_fn, menu_label)
+        # (accel, site_key, menu_label). Each opens the one search
+        # window on that site; the same keys choose a site inside it
+        # (gui_search.SEARCH_SITES, which is in the same order).
         #
         # Literotica used to have its own entry on Ctrl+4 but is now
         # part of the unified Erotic Story Search — the standalone
@@ -4816,14 +4846,11 @@ class MainFrame(wx.Frame):
         # looking for a Literotica tag. The accelerators shift up by
         # one so the menu stays contiguous; Wattpad moves to Ctrl+4,
         # Erotic Story Search takes Ctrl+5.
-        ("Ctrl+1", "ffn", _ffn_search_spec, "Search &FFN..."),
-        ("Ctrl+2", "ao3", _ao3_search_spec, "Search &AO3..."),
-        ("Ctrl+3", "royalroad", _royalroad_search_spec, "Search &Royal Road..."),
-        ("Ctrl+4", "wattpad", _wattpad_search_spec, "Search &Wattpad..."),
-        (
-            "Ctrl+5", "erotica", _erotica_search_spec,
-            "&Erotic Story Search (all sites, incl. Literotica)...",
-        ),
+        ("Ctrl+1", "ffn", "Search &FFN..."),
+        ("Ctrl+2", "ao3", "Search &AO3..."),
+        ("Ctrl+3", "royalroad", "Search &Royal Road..."),
+        ("Ctrl+4", "wattpad", "Search &Wattpad..."),
+        ("Ctrl+5", "erotica", "&Erotic Story Search (all sites, incl. Literotica)..."),
     )
 
     def _build_menu_bar(self):
@@ -4891,13 +4918,12 @@ class MainFrame(wx.Frame):
         bar.Append(edit_menu, "&Edit")
 
         search_menu = wx.Menu()
-        for accel, site_key, spec_fn, label in self._SEARCH_MENU_ITEMS:
+        for accel, site_key, label in self._SEARCH_MENU_ITEMS:
             item = search_menu.Append(wx.ID_ANY, f"{label}\t{accel}")
-            # Closure captures site_key / spec_fn, not the loop variables.
+            # Closure captures site_key, not the loop variable.
             self.Bind(
                 wx.EVT_MENU,
-                lambda evt, k=site_key, s=spec_fn:
-                    self._open_search_frame(k, s()),
+                lambda evt, k=site_key: self._open_search(k),
                 item,
             )
         bar.Append(search_menu, "&Search")

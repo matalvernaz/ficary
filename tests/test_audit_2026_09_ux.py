@@ -72,7 +72,7 @@ def test_closing_a_running_search_releases_the_app(wx_app):
     from unittest.mock import patch
 
     from ficary.gui import MainFrame
-    from ficary.gui_search import SearchFrame, _ffn_search_spec
+    from ficary.gui_search import SearchWindow
 
     started, release, finished = (threading.Event() for _ in range(3))
 
@@ -85,13 +85,14 @@ def test_closing_a_running_search_releases_the_app(wx_app):
     main = MainFrame()
     try:
         with patch("ficary.search.fetch_until_limit", fake_search):
-            sf = SearchFrame(main, "ffn", _ffn_search_spec())
-            sf.Show()
+            window = SearchWindow(main)
+            sf = window.show_site("ffn")
+            window.Show()
             sf.query_ctrl.SetValue("audit-only-query")
             sf._on_search()
             assert started.wait(2)
             assert main._global_busy is True
-            sf.Close()
+            window.Close()
             for _ in range(10):
                 wx.Yield()
             release.set()
@@ -173,14 +174,16 @@ def test_search_windows_open_wide_enough_for_their_filters(wx_app, site):
     }[site]()
     main = MainFrame()
     try:
-        sf = gui_search.SearchFrame(main, site, spec)
+        window = gui_search.SearchWindow(main)
         try:
-            needed = sf.GetChildren()[0].GetSizer().GetMinSize()
-            assert sf.GetSize().width >= needed.width, (
+            panel = window.show_site(site)
+            assert panel.spec["label"] == spec["label"]
+            needed = panel.GetSizer().GetMinSize()
+            assert window.GetClientSize().width >= needed.width, (
                 "filters would be drawn outside the window"
             )
         finally:
-            sf.Destroy()
+            window.Destroy()
     finally:
         main.Destroy()
 

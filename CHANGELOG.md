@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+**One search window**
+
+* The Search menu opens one search window, showing one site at a time,
+  instead of a window for each of its five sites. The new **Search in**
+  box chooses the site, and so do Ctrl+1 to Ctrl+5, which now work
+  inside the window as well. Each site keeps its filters and results
+  while another one is showing, and its filters are still remembered
+  for next time.
+* While a search runs, its **Search** button says **Stop Search** and
+  stops it, and the main window's Stop downloads (Ctrl+.) stops it too.
+  Closing the site's window was the only way to give up on a site that
+  had stopped answering.
+* A search that finishes while another site or another window is in use
+  leaves the cursor where it is and has the screen reader say what it
+  found; a search that fails then says why, and its summary box keeps
+  the reason, instead of a box popping up.
+* A search asked for while a download or another search is running
+  says why it has to wait, naming the search it waits for. It used to
+  do nothing at all.
+* A search that finds nothing says so, and so does a Load More that
+  finds nothing new. Both were a line in the main window's status pane
+  only.
+* Known limit: on a 1024 by 768 screen with text at 150%, FFN's results
+  list is squeezed out of sight (it was a sliver), as the Search in box
+  takes a line.
+
 ## 2.20.37 — 2026-11-30
 
 **Stop during the AI author's-note check**

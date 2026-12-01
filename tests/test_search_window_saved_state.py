@@ -21,7 +21,7 @@ from ficary import prefs as prefs_module  # noqa: E402
 
 
 def open_search_window(monkeypatch, site_key: str, saved_state: str):
-    """Open the search window for ``site_key`` as if ``saved_state`` were what the preferences held for it. Returns (main frame, search window)."""
+    """Open the search window on ``site_key`` as if ``saved_state`` were what the preferences held for it. Returns (main frame, the site's search panel)."""
     from ficary.gui import MainFrame
     from ficary import gui_search
 
@@ -29,7 +29,7 @@ def open_search_window(monkeypatch, site_key: str, saved_state: str):
         "ffn": gui_search._ffn_search_spec,
         "royalroad": gui_search._royalroad_search_spec,
     }
-    preference_key = gui_search.SearchFrame._PREF_KEY_BY_SITE[site_key]
+    preference_key = gui_search.SearchPanel._PREF_KEY_BY_SITE[site_key]
     frame = MainFrame()
     real_get = frame.prefs.get
 
@@ -40,7 +40,8 @@ def open_search_window(monkeypatch, site_key: str, saved_state: str):
 
     monkeypatch.setattr(frame.prefs, "get", get)
     try:
-        window = gui_search.SearchFrame(frame, site_key, spec_for_site[site_key]())
+        window = gui_search.SearchWindow(frame).show_site(site_key)
+        assert window.spec["label"] == spec_for_site[site_key]()["label"]
     except Exception:
         frame.Destroy()
         raise
@@ -70,7 +71,7 @@ def test_the_window_opens_whatever_was_saved(wx_app, monkeypatch, site_key, save
     try:
         assert window.filter_ctrls
     finally:
-        window.Destroy()
+        window.GetTopLevelParent().Destroy()
         frame.Destroy()
 
 
@@ -83,7 +84,7 @@ def test_good_sections_are_still_restored_beside_a_bad_one(wx_app, monkeypatch):
     try:
         assert window.filter_ctrls["status"].GetStringSelection() == "ongoing"
     finally:
-        window.Destroy()
+        window.GetTopLevelParent().Destroy()
         frame.Destroy()
 
 
@@ -91,5 +92,5 @@ def test_the_preference_keys_under_test_are_the_real_ones():
     """Guards the parametrised tests above against testing a key no window reads."""
     from ficary import gui_search
 
-    assert gui_search.SearchFrame._PREF_KEY_BY_SITE["royalroad"] == prefs_module.KEY_SEARCH_STATE_ROYALROAD
-    assert gui_search.SearchFrame._PREF_KEY_BY_SITE["ffn"] == prefs_module.KEY_SEARCH_STATE_FFN
+    assert gui_search.SearchPanel._PREF_KEY_BY_SITE["royalroad"] == prefs_module.KEY_SEARCH_STATE_ROYALROAD
+    assert gui_search.SearchPanel._PREF_KEY_BY_SITE["ffn"] == prefs_module.KEY_SEARCH_STATE_FFN

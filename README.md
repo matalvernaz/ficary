@@ -183,10 +183,11 @@ A quick tour of the menus:
   stops everything in progress: the story being downloaded stops at
   the end of its current chapter, or of the chapter the AI is checking
   for author's notes, downloads still waiting their turn are dropped,
-  and an audiobook stops after the piece it is speaking. A story
-  stopped part-way is not saved. Chapters already fetched, and the
-  AI's answers so far, are kept, so trying again carries on from
-  there. The Add Story window's **Stop** button does the same.
+  and an audiobook stops after the piece it is speaking. A search
+  that is running stops too. A story stopped part-way is not saved.
+  Chapters already fetched, and the AI's answers so far, are kept, so
+  trying again carries on from there. The Add Story window's **Stop**
+  button does the same.
 - **Edit** — Preferences (Ctrl+,) and Optional Features.
 - **Search** — find stories without leaving the app; see the next
   section.
@@ -208,7 +209,9 @@ A quick tour of the menus:
 
 ## Searching for stories
 
-Each search window opens from the **Search** menu:
+The **Search** menu opens the search window on a site. The window
+searches one site at a time; its **Search in** box, or the same keys
+pressed in the window, choose which:
 
 - **FFN** (Ctrl+1) — the full FanFiction.net filter set: genre,
   rating, language, word count, status, world, up to four characters,
@@ -225,15 +228,22 @@ Each search window opens from the **Search** menu:
 Results appear in a list you can arrow through; press Enter or the
 Download button on a row to fetch it.
 
+Each site keeps its own filters and results while another one is
+showing, so you can go back and forth between sites without losing
+anything, and its filters are remembered for next time. While a
+search is running, its **Search** button says **Stop Search**: press
+it to give up on a site that isn't answering. In the main window, Stop
+downloads (Ctrl+.) stops a search too, along with everything else.
+
 ### Browsing FanFiction.net
 
-In the FFN search window, **Look for** selects Stories, Communities,
-or Categories. Categories lists sections such as Books and Anime / Manga.
-Open a section to see its complete fandom directory, including smaller
-fandoms outside the site's mobile top 200. Filter fandom names with the
-Query box and sort by name or story count. Enter or **Open Selected**
-opens a fandom's stories. **Communities for Fandom** opens its communities
-instead.
+With FFN chosen in the search window, **Look for** selects Stories,
+Communities, or Categories. Categories lists sections such as Books and
+Anime / Manga. Open a section to see its complete fandom directory,
+including smaller fandoms outside the site's mobile top 200. Filter
+fandom names with the Query box and sort by name or story count. Enter
+or **Open Selected** opens a fandom's stories. **Communities for
+Fandom** opens its communities instead.
 
 Choose Communities to search community names and descriptions, or leave
 Query empty to browse categories and fandoms leading to their communities.

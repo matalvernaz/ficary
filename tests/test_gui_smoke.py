@@ -114,16 +114,18 @@ def test_show_update_dialog_helper_callable(wx_app):
     assert callable(gui._show_update_dialog)
 
 
-def test_search_frame_roundtrip(wx_app):
-    """SearchFrame's constructor signature drifted away from its
+def test_search_window_roundtrip(wx_app):
+    """The search panels' constructor signature drifted away from its
     caller in past refactors — round-trip catches the next time."""
     from ficary.gui import MainFrame
-    from ficary.gui_search import SearchFrame, _ffn_search_spec
+    from ficary.gui_search import SearchWindow
 
     frame = MainFrame()
     try:
-        sf = SearchFrame(frame, "ffn", _ffn_search_spec())
-        sf.Destroy()
+        window = SearchWindow(frame)
+        for site_key in ("ffn", "ao3", "royalroad", "wattpad", "erotica"):
+            assert window.show_site(site_key).site_key == site_key
+        window.Destroy()
     finally:
         frame.Destroy()
 
@@ -132,7 +134,7 @@ def test_royalroad_search_does_not_restore_stale_sort(wx_app, monkeypatch):
     """A prior sort must not bury the next query's exact title match."""
     from ficary import prefs as _p
     from ficary.gui import MainFrame
-    from ficary.gui_search import SearchFrame, _royalroad_search_spec
+    from ficary.gui_search import SearchWindow
 
     frame = MainFrame()
     try:
@@ -147,7 +149,7 @@ def test_royalroad_search_does_not_restore_stale_sort(wx_app, monkeypatch):
             return real_get(key, default)
 
         monkeypatch.setattr(frame.prefs, "get", fake_get)
-        sf = SearchFrame(frame, "royalroad", _royalroad_search_spec())
+        sf = SearchWindow(frame).show_site("royalroad")
         try:
             assert sf.filter_ctrls["status"].GetStringSelection() == "ongoing"
             assert (
@@ -155,7 +157,7 @@ def test_royalroad_search_does_not_restore_stale_sort(wx_app, monkeypatch):
                 == "relevance"
             )
         finally:
-            sf.Destroy()
+            sf.GetTopLevelParent().Destroy()
     finally:
         frame.Destroy()
 
@@ -164,12 +166,12 @@ def test_erotica_site_change_scopes_tag_picker(wx_app):
     """Selecting a specific site re-scopes the tag picker to that site's
     searchable tags and drops picked tags it can't search."""
     from ficary.gui import MainFrame
-    from ficary.gui_search import SearchFrame, _erotica_search_spec
+    from ficary.gui_search import SearchWindow
     from ficary.erotica.search import tags_for_site
 
     frame = MainFrame()
     try:
-        sf = SearchFrame(frame, "erotica", _erotica_search_spec())
+        sf = SearchWindow(frame).show_site("erotica")
         master = sf._erotica_tags_master
         femdom = next(lbl for lbl in master if lbl.startswith("femdom "))
         feet = next(lbl for lbl in master if lbl.startswith("feet "))
@@ -189,7 +191,7 @@ def test_erotica_site_change_scopes_tag_picker(wx_app):
         box = sf.text_ctrls["tags"].GetValue()
         assert "femdom" in box and "feet" not in box
         assert "MCStories" in sf.erotica_tag_status.GetLabel()
-        sf.Destroy()
+        sf.GetTopLevelParent().Destroy()
     finally:
         frame.Destroy()
 
@@ -880,21 +882,19 @@ def test_mousepad_sections_are_reachable_from_erotic_story_search(wx_app):
 
     frame = gui.MainFrame()
     try:
-        search = gui_search.SearchFrame(
-            frame, "erotica", gui._erotica_search_spec(),
-        )
+        search = gui_search.SearchWindow(frame).show_site("erotica")
         try:
             assert search.browse_forum_btn.IsShown()
             assert "Mousepad" in search.browse_forum_btn.GetLabel()
         finally:
-            search.Destroy()
+            search.GetTopLevelParent().Destroy()
 
-        # Per-site frames have no forum sections to browse.
-        ffn = gui_search.SearchFrame(frame, "ffn", gui._ffn_search_spec())
+        # The other sites have no forum sections to browse.
+        ffn = gui_search.SearchWindow(frame).show_site("ffn")
         try:
             assert not ffn.browse_forum_btn.IsShown()
         finally:
-            ffn.Destroy()
+            ffn.GetTopLevelParent().Destroy()
     finally:
         frame.Destroy()
 
