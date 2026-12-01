@@ -1,8 +1,8 @@
-"""Watchlist management window.
+"""The watchlist: a tab of the main window.
 
-Opens from the main window's Watchlist menu as a non-modal frame —
-like the search window, so users can leave the watchlist
-open alongside downloads without blocking the main window. Everything
+It was a window of its own, opened from the Watchlist menu, until the
+main window took the search and the watchlist in as tabs (2026-12-01),
+so it sits beside the story list instead of on top of it. Everything
 the CLI's ``--watchlist-add`` / ``--watchlist-add-search`` /
 ``--watchlist-remove`` / ``--watchlist-run`` flags do is reachable
 here, with the notification dispatch and store persistence shared
@@ -14,9 +14,11 @@ Accessibility notes per project conventions:
 * Every interactive control carries a descriptive ``SetName`` so
   NVDA announces a useful label, even when the visible text is just
   an ampersand mnemonic (e.g. ``&Run Now``).
-* Keyboard shortcuts (``Delete`` to remove, ``F5`` to refresh,
-  ``Ctrl+R`` to run all enabled) are bound via an ``AcceleratorTable``
-  so keyboard-only users don't have to tab to a button.
+* Keyboard shortcuts: ``Delete`` on the list removes the selected
+  watch, ``F5`` anywhere on the tab refreshes, and the Watchlist menu's
+  Run All Watches Now (Ctrl+Shift+W) works from anywhere in the main
+  window. It was ``Ctrl+R`` in the watchlist's own window; in the main
+  window Ctrl+R is Open reader, and a menu's keys come first.
 * The ListCtrl reports each column's text verbatim, so screen readers
   read the full row without extra formatting tricks — this list is
   display-only, so the ``[x] `` prefix trick used in the checkable
@@ -76,15 +78,9 @@ _COLUMNS = [
 ]
 
 
-# IDs used for accelerator-driven menu commands. wxPython's
-# AcceleratorTable binds an event id to a key combo; these are scoped
-# to the Watchlist frame so they don't collide with anything else.
-_ID_REMOVE = wx.NewIdRef()
-_ID_RUN_ALL = wx.NewIdRef()
-_ID_REFRESH = wx.NewIdRef()
 
 
-# Shown in the watchlist window's status line when a poll asked for by
+# Shown in the Watchlist tab's status line when a poll asked for by
 # hand finds another poll already running. That one can be downloading,
 # which takes minutes, and "Polling..." alone looked stuck.
 POLL_WAITING_MESSAGE = (
@@ -93,16 +89,11 @@ POLL_WAITING_MESSAGE = (
 )
 
 
-class WatchlistFrame(wx.Frame):
-    """Non-modal watchlist manager."""
+class WatchlistPanel(wx.Panel):
+    """The watchlist manager, as the main window's Watchlist tab."""
 
-    def __init__(self, main_frame):
-        super().__init__(
-            main_frame,
-            title="Watchlist",
-            size=(900, 560),
-            style=wx.DEFAULT_FRAME_STYLE,
-        )
+    def __init__(self, parent, main_frame):
+        super().__init__(parent)
         self.main_frame = main_frame
         self.prefs = main_frame.prefs
         self._store = None
@@ -117,16 +108,13 @@ class WatchlistFrame(wx.Frame):
         self._polling = False
 
         self._build_ui()
-        self._install_accelerators()
-        self.Bind(wx.EVT_CLOSE, self._on_close)
+        self.Bind(wx.EVT_CHAR_HOOK, self._on_key)
         self._reload()
-        fit_to_contents(self, (900, 560))
-        self.Centre()
 
     # ── UI ──────────────────────────────────────────────────
 
     def _build_ui(self):
-        panel = wx.Panel(self)
+        panel = self
         sizer = wx.BoxSizer(wx.VERTICAL)
         pad = 6
 
@@ -216,12 +204,6 @@ class WatchlistFrame(wx.Frame):
         self.refresh_btn.Bind(wx.EVT_BUTTON, lambda e: self._reload())
         action_row.Add(self.refresh_btn, 0, wx.RIGHT, 8)
 
-        close_btn = wx.Button(panel, id=wx.ID_CLOSE, label="&Close")
-        close_btn.SetName("Close watchlist")
-        close_btn.Bind(wx.EVT_BUTTON, lambda e: self.Close())
-        action_row.AddStretchSpacer(1)
-        action_row.Add(close_btn, 0)
-
         sizer.Add(action_row, 0, wx.EXPAND | wx.ALL, pad)
 
         self.status_ctrl = wx.StaticText(panel, label="")
@@ -230,15 +212,17 @@ class WatchlistFrame(wx.Frame):
 
         panel.SetSizer(sizer)
 
-    def _install_accelerators(self):
-        self.Bind(wx.EVT_MENU, lambda e: self._on_remove(), id=_ID_REMOVE)
-        self.Bind(wx.EVT_MENU, lambda e: self._on_run_all(), id=_ID_RUN_ALL)
-        self.Bind(wx.EVT_MENU, lambda e: self._reload(), id=_ID_REFRESH)
-        self.SetAcceleratorTable(wx.AcceleratorTable([
-            (wx.ACCEL_NORMAL, wx.WXK_DELETE, _ID_REMOVE),
-            (wx.ACCEL_CTRL, ord("R"), _ID_RUN_ALL),
-            (wx.ACCEL_NORMAL, wx.WXK_F5, _ID_REFRESH),
-        ]))
+    def _on_key(self, event):
+        """F5 refreshes from anywhere on the tab; Delete removes the selected watch only from the list, where it can't be meant for a text box."""
+        key = event.GetKeyCode()
+        plain = not (event.ControlDown() or event.AltDown() or event.ShiftDown())
+        if plain and key == wx.WXK_F5:
+            self._reload()
+            return
+        if plain and key in (wx.WXK_DELETE, wx.WXK_NUMPAD_DELETE) and wx.Window.FindFocus() is self.list_ctrl:
+            self._on_remove()
+            return
+        event.Skip()
 
     # ── State ──────────────────────────────────────────────
 
@@ -603,7 +587,7 @@ class WatchlistFrame(wx.Frame):
         self._reload()
         self._set_poll_busy(False)
         if fatal_error:
-            self.status_ctrl.SetLabel(f"Poll failed: {fatal_error}")
+            self._say_poll_outcome(f"Poll failed: {fatal_error}")
             return
         total_new = sum(len(r.new_items) for r in results if r.ok)
         errors = sum(1 for r in results if not r.ok)
@@ -619,30 +603,42 @@ class WatchlistFrame(wx.Frame):
             )
         else:
             summary = f"Poll complete ({label}): no changes."
-        self.status_ctrl.SetLabel(summary)
+        self._say_poll_outcome(summary)
+
+    def _say_poll_outcome(self, line: str) -> None:
+        """How a poll ended: in the tab's status line, and, since the poll may have been started with Ctrl+Shift+W from another tab, in the main window's status pane and to the screen reader as a finished job."""
+        self.status_ctrl.SetLabel(line)
+        log = getattr(self.main_frame, "_log", None)
+        if callable(log):
+            log(line)
+        announce = getattr(self.main_frame, "_announce", None)
+        if callable(announce):
+            announce(line)
 
     def _set_poll_busy(self, busy):
         # Freeze add/remove/run buttons while the worker thread is live.
         # The list itself stays responsive so users can still read what
         # they've got.
-        for btn in (
+        buttons = (
             self.add_story_btn, self.add_author_btn, self.add_search_btn,
             self.remove_btn, self.toggle_btn, self.run_all_btn,
             self.run_selected_btn, self.refresh_btn,
-        ):
+        )
+        # Windows moves the cursor off a control switched off as if Tab
+        # were pressed, which from the last buttons leaves the tab: the
+        # list, where the results show, takes it first.
+        if busy and wx.Window.FindFocus() in buttons:
+            self.list_ctrl.SetFocus()
+        for btn in buttons:
             btn.Enable(not busy)
         if not busy:
             self._on_selection_change()
 
     # ── Close ──────────────────────────────────────────────
 
-    def _on_close(self, event):
+    def shutdown(self):
+        """The main window is closing: a poll finishing after this touches nothing on the screen."""
         self._alive = False
-        try:
-            self.main_frame._notify_watchlist_frame_closed()
-        except Exception:
-            logger.debug("watchlist frame-close notify failed", exc_info=True)
-        event.Skip()
 
 
 # ──────────────────────────────────────────────────────────────────
@@ -683,7 +679,7 @@ class AddURLWatchDialog(wx.Dialog):
     One dialog handles story and author adds; the caller tells the
     dialog which type it expects so the title and hint text can be
     accurate. The URL is classified (and re-checked against the
-    expected type) back in :class:`WatchlistFrame`, not here.
+    expected type) back in :class:`WatchlistPanel`, not here.
     """
 
     def __init__(self, parent, expected_type, *, channels):

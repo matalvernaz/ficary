@@ -127,6 +127,11 @@ STOP_BUTTON_LABEL = "St&op"
 STOP_MENU_LABEL = "&Stop downloads\tCtrl+."
 
 
+def _widened(current: int, wanted: int, screen: int) -> int:
+    """The width to make a window that should fit ``wanted``: never narrower than it is now (``current``, perhaps widened by hand), never wider than the ``screen``."""
+    return min(max(wanted, current), screen)
+
+
 def _searches_phrase(names, *, starts_sentence: bool = False) -> str:
     """Names the searches Stop stopped: "the FFN search", or "the FFN and AO3 searches"."""
     article = "The" if starts_sentence else "the"
@@ -373,7 +378,7 @@ from .gui_dialogs import (
     StoryPickerDialog,
     VoicePreviewDialog,
 )
-from .gui_search import SearchWindow
+from .gui_search import SEARCH_SITES, SearchArea
 
 
 def _show_update_dialog(
@@ -626,10 +631,14 @@ class MainFrame(wx.Frame):
         self._watching = False
         self._watch_seen = set()
         self._last_clip = ""
-        # The search window, made the first time the Search menu is used
-        # and forgotten when it closes.
-        self._search_window = None
-        self._watchlist_frame = None
+        # The Watchlist tab's panel, made the first time the tab shows
+        # (its first reading of the watchlist can end in a message box,
+        # which at launch would stand in front of the window).
+        self.watchlist_panel = None
+        # Where the cursor last was on each tab, to put it back there.
+        self._tab_focus: dict = {}
+        # Where the cursor was when Add Story opened, to go back to.
+        self._add_story_return_focus = None
         self._reader_frame = None
         self._update_dialog = None  # live only while a self-update downloads
         # Per-session record of fandom-subfolder create decisions:
@@ -665,6 +674,13 @@ class MainFrame(wx.Frame):
         self.Centre()
         self._start_update_check()
         self._start_story_check_at_launch()
+        # Open with the cursor where it opened before the tabs: in the
+        # story list's search box, not on the tab strip, which comes
+        # first in the window now. Queued before the library questions,
+        # so the cursor goes back there when a question closes: queued
+        # after, it would run while the question was still open and
+        # pull the cursor out from under it.
+        wx.CallAfter(self._focus_story_list_search)
         # Deferred so the main window paints first — a modal dialog
         # popping up during the paint cycle looks like a crash.
         wx.CallAfter(self._library_questions_at_start)
@@ -999,18 +1015,31 @@ class MainFrame(wx.Frame):
             (wx.ACCEL_NORMAL, wx.WXK_ESCAPE, int(_hide_id)),
         ]))
 
-        # ── Library (the main view) ──────────────────────────
-        # With the download form moved to its own window, the main
-        # window is just the library list plus the status strip. The
-        # list owns all the vertical stretch. A download refreshes it
-        # via _refresh_library_panel once the file is auto-indexed.
+        # ── Three tabs: Library, Search, Watchlist ───────────
+        # The search (a window per site until 2.20.38, one window after)
+        # and the watchlist were windows of their own until Matt asked
+        # whether Ficary should open so many (2026-11-30). As tabs they
+        # sit beside the story list; Ctrl+Tab, Ctrl+Page Down and Page
+        # Up, and the menus' Ctrl+L, Ctrl+1 to 5 and Ctrl+W move between
+        # them. The tabs own all the vertical stretch; the status pane and
+        # status bar below are shared. A download refreshes the story
+        # list via _refresh_library_panel once the file is auto-indexed.
         from .library.browser import LibraryPanel
-        root_sizer.Add(
-            wx.StaticText(root, label="&Library:"),
-            0, wx.LEFT | wx.TOP | wx.RIGHT, pad,
-        )
-        self.library_panel = LibraryPanel(root, self, self.prefs)
-        root_sizer.Add(self.library_panel, 1, wx.EXPAND | wx.ALL, pad)
+        self.notebook = wx.Notebook(root)
+        self.notebook.SetName("Ficary's tabs")
+        self.library_panel = LibraryPanel(self.notebook, self, self.prefs)
+        self.notebook.AddPage(self.library_panel, "Library")
+        self.search_area = SearchArea(self.notebook, self, on_site_shown=self._on_search_site_shown)
+        self.notebook.AddPage(self.search_area, "Search")
+        # The Watchlist tab's panel is made into this the first time the
+        # tab shows (see _show_watchlist_tab).
+        self._watchlist_holder = wx.Panel(self.notebook)
+        self._watchlist_holder.SetSizer(wx.BoxSizer(wx.VERTICAL))
+        self.notebook.AddPage(self._watchlist_holder, "Watchlist")
+        for page in (self.library_panel, self.search_area, self._watchlist_holder):
+            page.Bind(wx.EVT_CHILD_FOCUS, lambda event, page=page: self._remember_tab_focus(event, page))
+        self.notebook.Bind(wx.EVT_NOTEBOOK_PAGE_CHANGED, self._on_tab_changed)
+        root_sizer.Add(self.notebook, 1, wx.EXPAND | wx.ALL, pad)
 
         # ── Status log ───────────────────────────────────────
         # Log level, "Save log to file", and "Open log folder" live in
@@ -1221,11 +1250,10 @@ class MainFrame(wx.Frame):
         except Exception:  # noqa: BLE001 - nothing may stop Stop
             logger.debug("Could not stop the library update", exc_info=True)
         searches = []
-        if self._search_window is not None:
-            try:
-                searches = self._search_window.area.stop_searches()
-            except Exception:  # noqa: BLE001 - a closing window must not stop Stop
-                logger.debug("Could not stop the search", exc_info=True)
+        try:
+            searches = self.search_area.stop_searches()
+        except Exception:  # noqa: BLE001 - nothing may stop Stop
+            logger.debug("Could not stop the search", exc_info=True)
         self._log(_stop_summary(
             running=running, batch_running=batch_running, dropped=dropped,
             renders=renders, library_update=library_update, searches=searches,
@@ -1551,11 +1579,10 @@ class MainFrame(wx.Frame):
             self.voices_btn.Enable(not busy)
         except RuntimeError:
             return
-        if self._search_window is not None:
-            try:
-                self._search_window.area.apply_busy(busy)
-            except Exception:
-                pass
+        try:
+            self.search_area.apply_busy(busy)
+        except Exception:
+            pass
 
     def _on_site_queue_change(self, site_name, active, pending):
         """``DownloadQueues`` listener — fires on the worker thread
@@ -2088,12 +2115,11 @@ class MainFrame(wx.Frame):
         self.prefs.set(_p.KEY_LOG_LEVEL, _LOG_LEVELS[self._log_level_idx])
         self.prefs.set_bool(_p.KEY_LOG_TO_FILE, self._log_to_file_enabled)
 
-        # Let the search window's sites snapshot their own state to prefs.
-        if self._search_window is not None:
-            try:
-                self._search_window.area.save_state()
-            except (RuntimeError, AttributeError, OSError):
-                logger.debug("save_state on the search window failed", exc_info=True)
+        # Let the search tab's sites snapshot their own state to prefs.
+        try:
+            self.search_area.save_state()
+        except (RuntimeError, AttributeError, OSError):
+            logger.debug("save_state on the search tab failed", exc_info=True)
 
     def _on_close(self, event):
         # If a background job is still running, closing the window
@@ -2141,20 +2167,15 @@ class MainFrame(wx.Frame):
         # stay open.)
         self.library_jobs.shutdown()
 
-        # Snapshot the search window's sites to prefs, then destroy it.
-        # Destroy() doesn't fire EVT_CLOSE, so the explicit shutdown is
-        # the only thing persisting their filters.
-        search_window = self._search_window
-        self._search_window = None
-        if search_window is not None:
-            try:
-                search_window.area.shutdown()
-            except (RuntimeError, AttributeError, OSError):
-                logger.debug("search window shutdown on close failed", exc_info=True)
-            try:
-                search_window.Destroy()
-            except (RuntimeError, AttributeError):
-                logger.debug("search window Destroy on close failed", exc_info=True)
+        # The search tab's sites save their filters and give up any
+        # search; the watchlist lets a poll still running finish
+        # quietly. Destroying the window runs no close handler of theirs.
+        try:
+            self.search_area.shutdown()
+        except (RuntimeError, AttributeError, OSError):
+            logger.debug("search tab shutdown on close failed", exc_info=True)
+        if self.watchlist_panel is not None:
+            self.watchlist_panel.shutdown()
         # The reader is a child frame: parent Destroy skips its EVT_CLOSE,
         # which is the only place the session reading position, state-DB
         # close, and sleep-timer cancel happen. Close() (not Destroy) runs
@@ -2958,6 +2979,9 @@ class MainFrame(wx.Frame):
         valid across open/close cycles."""
         frame = self.add_story_frame
         if not frame.IsShown():
+            # Where the cursor was, to go back to when it closes: with
+            # tabs, the story list may not be showing.
+            self._add_story_return_focus = wx.Window.FindFocus()
             # Re-anchor near the main window each time it's summoned.
             frame.CentreOnParent()
         frame.Show()
@@ -3016,14 +3040,11 @@ class MainFrame(wx.Frame):
         self._dismiss_add_story()
 
     def _dismiss_add_story(self):
-        """Hide the Add Story window and put focus back on the library
-        list — that's where the status strip reports progress and where
-        a new story appears. No-op on the hide if already hidden (e.g. a
-        clipboard-watch auto-download); still refocuses so a
-        screen-reader user always lands somewhere real."""
-        if self.add_story_frame.IsShown():
-            self.add_story_frame.Hide()
-        self.library_panel.list_ctrl.SetFocus()
+        """Hide the Add Story window and put the cursor back where it was when the window opened, or on the tab showing when that's gone (it was always the story list, which with tabs may not be showing). When the window wasn't open (a clipboard-watch download, a batch from a story's list), the cursor stays where it is: moving it would take someone away from whatever they were doing."""
+        if not self.add_story_frame.IsShown():
+            return
+        self.add_story_frame.Hide()
+        self._restore_focus(self._add_story_return_focus)
 
     def _hide_add_story(self, event=None):
         """Dismiss the Add Story window from Escape or its close box,
@@ -3297,34 +3318,155 @@ class MainFrame(wx.Frame):
         """
         self._on_update(event, refetch_all=True)
 
-    # ── The search window (opened via Search menu or Ctrl+1..5) ──
+    # ── The tabs ──────────────────────────────────────────
 
     def _open_search(self, site_key):
-        """Show the search window on one site, with the cursor in its query box. One window serves every site; it is made the first time and reused after that."""
-        window = self._search_window
-        if window is not None:
-            try:
-                if window.IsIconized():
-                    window.Iconize(False)
-                window.Show()
-                window.Raise()
-                window.show_site(site_key)
-                return window
-            except RuntimeError:
-                # Destroyed without telling us (shouldn't happen, but
-                # don't crash if it did): make a new one.
-                self._search_window = None
-        window = SearchWindow(self)
-        self._search_window = window
-        window.show_site(site_key)
-        window.Show()
-        window.Raise()
-        # Shown, the window takes the focus; put it back in the query box.
-        window.area.panel_for(site_key).focus_query()
-        return window
+        """Ctrl+1 to Ctrl+5: the Search tab on one site, with the cursor in its query box. Returns the tab."""
+        self._select_tab(self.search_area, focus=False)
+        self.search_area.show_site(site_key)
+        return self.search_area
 
-    def _notify_search_window_closed(self):
-        self._search_window = None
+    def _on_search_site_shown(self, site_key, panel) -> None:
+        """A site shown on the Search tab for the first time can need more room than the window has: its filters are a fixed number of columns."""
+        if getattr(panel, "_fitted", False):
+            return
+        panel._fitted = True
+        wx.CallAfter(self._fit_search_sites)
+
+    def _fit_search_sites(self) -> None:
+        """Widen the window, never narrow it, to the widest site the Search tab has shown, as the search window did for itself: on Windows the right-hand filters were drawn off the edge with nothing to scroll to them (GTK squeezes them instead, which the general fit doesn't see). Only the width: a site's form scrolls up and down when the window is too short for it. Clamped to the screen."""
+        if not self:
+            return
+        from .gui_layout import grow_to_fit
+
+        wanted = self._search_sites_width()
+        try:
+            screen = wx.Display(max(0, wx.Display.GetFromWindow(self))).GetClientArea().width
+        except Exception:  # noqa: BLE001 - no display information: assume a small screen
+            screen = 1366
+        size = self.GetSize()
+        width = _widened(size.width, wanted, screen)
+        if width != size.width:
+            self.SetSize(width, size.height)
+            self.SetMinSize((min(wanted, screen), self.GetMinSize().height))
+        self.Layout()
+        grow_to_fit(self)
+
+    def _search_sites_width(self) -> int:
+        """How wide the window must be to show the widest site the Search tab has shown whole."""
+        self.Layout()
+        needed = self.search_area.GetSizer().GetMinSize().width
+        # A site's form scrolls up and down when the window is too short
+        # for it, and the scroll bar takes its width from the form.
+        needed += wx.SystemSettings.GetMetric(wx.SYS_VSCROLL_X, self)
+        # What the tab strip and the padding take around the tab.
+        around = self.GetClientSize().width - self.search_area.GetSize().width
+        return self.ClientToWindowSize(wx.Size(needed + around, 1)).width
+
+    def _select_tab(self, page, *, focus=True) -> None:
+        """Show ``page``'s tab and, unless ``focus`` is False (the caller places the cursor itself), put the cursor where it last was on it, or on its usual place."""
+        number = self.notebook.FindPage(page)
+        if number == wx.NOT_FOUND:
+            return
+        # ChangeSelection sends no page-changed event: the cursor is
+        # placed here, after the tab is ready, not by _on_tab_changed.
+        if self.notebook.GetSelection() != number:
+            self.notebook.ChangeSelection(number)
+        self._tab_shown(page)
+        if focus:
+            self._focus_tab(page)
+
+    def _tab_shown(self, page) -> None:
+        """What a tab needs the first time, or every time, it shows."""
+        if page is self._watchlist_holder:
+            self._show_watchlist_tab()
+        elif page is self.search_area and self.search_area.current_site() is None:
+            # Reached by Ctrl+Tab rather than Ctrl+1 to 5: the first site.
+            self.search_area.show_site(SEARCH_SITES[0][0], focus_query=False)
+
+    def _on_tab_changed(self, event) -> None:
+        """The tab changed from the keyboard or the mouse (Ctrl+Tab, the tab strip's arrows). Arrowing along the tab strip keeps the cursor on the strip; Ctrl+Tab from inside a tab puts it where it last was on the new one."""
+        event.Skip()
+        number = event.GetSelection()
+        if number == wx.NOT_FOUND:
+            return
+        page = self.notebook.GetPage(number)
+        self._tab_shown(page)
+        if wx.Window.FindFocus() is self.notebook:
+            return
+        wx.CallAfter(self._focus_tab, page)
+
+    def _remember_tab_focus(self, event, page) -> None:
+        event.Skip()
+        focused = wx.Window.FindFocus()
+        if focused is not None and focused is not page:
+            self._tab_focus[page] = focused
+
+    def _usable(self, window) -> bool:
+        """Whether the cursor can be put on ``window``: it still exists, is on the screen in this window, and is switched on."""
+        try:
+            return bool(window) and window.IsShownOnScreen() and window.IsEnabled() and window.GetTopLevelParent() is self
+        except RuntimeError:
+            return False
+
+    def _focus_tab(self, page) -> None:
+        """Put the cursor where it last was on ``page``, or where it usually goes there: the story list, the search query, the watchlist."""
+        if not self or self.notebook.GetCurrentPage() is not page:
+            return
+        remembered = self._tab_focus.get(page)
+        if remembered is not None and self._usable(remembered):
+            remembered.SetFocus()
+            return
+        if page is self.library_panel:
+            self.library_panel.list_ctrl.SetFocus()
+        elif page is self.search_area:
+            site = self.search_area.current_site()
+            if site is not None:
+                self.search_area.panel_for(site).focus_query()
+            else:
+                self.search_area.site_choice.SetFocus()
+        elif page is self._watchlist_holder and self.watchlist_panel is not None:
+            self.watchlist_panel.list_ctrl.SetFocus()
+
+    def _focus_story_list_search(self) -> None:
+        if self and self.notebook.GetCurrentPage() is self.library_panel:
+            self.library_panel.search_ctrl.SetFocus()
+
+    def _focus_current_tab(self) -> None:
+        self._focus_tab(self.notebook.GetCurrentPage())
+
+    def _restore_focus(self, window) -> None:
+        """Put the cursor back on ``window`` if it can still take it, else on the tab showing."""
+        if window is not None and self._usable(window):
+            window.SetFocus()
+        else:
+            self._focus_current_tab()
+
+    def _on_next_tab(self, event=None) -> None:
+        """View > Next Tab (Ctrl+Page Down): it works from anywhere in the window, the status pane included, where Ctrl+Tab does nothing."""
+        self._step_tab(+1)
+
+    def _on_previous_tab(self, event=None) -> None:
+        """View > Previous Tab (Ctrl+Page Up)."""
+        self._step_tab(-1)
+
+    def _step_tab(self, step: int) -> None:
+        count = self.notebook.GetPageCount()
+        number = (self.notebook.GetSelection() + step) % count
+        self._select_tab(self.notebook.GetPage(number))
+
+    def _show_watchlist_tab(self):
+        """The Watchlist tab's panel, made the first time and read again from disk each time after, since the background poll changes it."""
+        if self.watchlist_panel is None:
+            from .gui_watchlist import WatchlistPanel
+
+            panel = WatchlistPanel(self._watchlist_holder, self)
+            self._watchlist_holder.GetSizer().Add(panel, 1, wx.EXPAND)
+            self._watchlist_holder.Layout()
+            self.watchlist_panel = panel
+        else:
+            self.watchlist_panel._reload()
+        return self.watchlist_panel
 
     def _run_series_merge_download(
         self, series_url, *, series_name=None, part_urls=None,
@@ -4845,7 +4987,7 @@ class MainFrame(wx.Frame):
                     if self.add_story_frame.IsShown():
                         self.url_ctrl.SetFocus()
                     else:
-                        self.library_panel.list_ctrl.SetFocus()
+                        self._focus_current_tab()
                     return
                 self._log(f"Downloading {len(selected_urls)} selected...")
                 # Stay global-busy through the batch — the worker
@@ -5067,11 +5209,11 @@ class MainFrame(wx.Frame):
         # looking for a Literotica tag. The accelerators shift up by
         # one so the menu stays contiguous; Wattpad moves to Ctrl+4,
         # Erotic Story Search takes Ctrl+5.
-        ("Ctrl+1", "ffn", "Search &FFN..."),
-        ("Ctrl+2", "ao3", "Search &AO3..."),
-        ("Ctrl+3", "royalroad", "Search &Royal Road..."),
-        ("Ctrl+4", "wattpad", "Search &Wattpad..."),
-        ("Ctrl+5", "erotica", "&Erotic Story Search (all sites, incl. Literotica)..."),
+        ("Ctrl+1", "ffn", "Search &FFN"),
+        ("Ctrl+2", "ao3", "Search &AO3"),
+        ("Ctrl+3", "royalroad", "Search &Royal Road"),
+        ("Ctrl+4", "wattpad", "Search &Wattpad"),
+        ("Ctrl+5", "erotica", "&Erotic Story Search (all sites, incl. Literotica)"),
     )
 
     def _build_menu_bar(self):
@@ -5267,12 +5409,25 @@ class MainFrame(wx.Frame):
 
         watchlist_menu = wx.Menu()
         watchlist_item = watchlist_menu.Append(
-            wx.ID_ANY, "&Manage watchlist...\tCtrl+W",
+            wx.ID_ANY, "&Manage Watchlist\tCtrl+W",
+            "The Watchlist tab.",
         )
         self.Bind(wx.EVT_MENU, self._on_watchlist_menu, watchlist_item)
+        run_watches_item = watchlist_menu.Append(
+            wx.ID_ANY, "&Run All Watches Now\tCtrl+Shift+W",
+            "Poll every enabled watch now, from any tab.",
+        )
+        self.Bind(wx.EVT_MENU, self._on_run_all_watches, run_watches_item)
         bar.Append(watchlist_menu, "&Watchlist")
 
         view_menu = wx.Menu()
+        # The tabs, from anywhere in the window: Ctrl+Tab works only
+        # from inside one.
+        next_tab_item = view_menu.Append(wx.ID_ANY, "&Next Tab\tCtrl+PgDn")
+        self.Bind(wx.EVT_MENU, self._on_next_tab, next_tab_item)
+        previous_tab_item = view_menu.Append(wx.ID_ANY, "&Previous Tab\tCtrl+PgUp")
+        self.Bind(wx.EVT_MENU, self._on_previous_tab, previous_tab_item)
+        view_menu.AppendSeparator()
         log_submenu = wx.Menu()
         self._log_level_items = {}
         for lvl in _LOG_LEVELS:
@@ -5450,7 +5605,8 @@ class MainFrame(wx.Frame):
     # status pane and status bar.
 
     def _on_go_to_story_list(self, event=None):
-        """Ctrl+L: put the cursor on the story list, wherever it was in this window."""
+        """Ctrl+L: the Library tab, with the cursor on the story list, wherever it was in this window."""
+        self._select_tab(self.library_panel, focus=False)
         self.library_panel.list_ctrl.SetFocus()
 
     def _on_import_existing_folder(self, event):
@@ -5578,28 +5734,28 @@ class MainFrame(wx.Frame):
             dlg.ShowModal()
 
     def _on_watchlist_menu(self, event):
-        """Open the watchlist manager (non-modal). Reuses the same
-        frame on re-invocation so Ctrl+W doesn't spawn duplicates.
-        """
-        if self._watchlist_frame is not None:
-            try:
-                self._watchlist_frame.Raise()
-                self._watchlist_frame.SetFocus()
-                return
-            except RuntimeError:
-                # The frame was destroyed without going through our
-                # closed-notify callback — reset and open a new one.
-                self._watchlist_frame = None
+        """Ctrl+W: the Watchlist tab, with the cursor on its list (or where it last was there)."""
+        self._select_tab(self._watchlist_holder)
 
-        from .gui_watchlist import WatchlistFrame
+    def _on_run_all_watches(self, event=None):
+        """Watchlist > Run All Watches Now (Ctrl+Shift+W), from any tab: it was Ctrl+R in the watchlist's own window, and Ctrl+R is Open reader in the main window. The tab showing stays; what the poll finds is said in the status pane and to the screen reader."""
+        panel = self.watchlist_panel
+        if panel is None:
+            # Made, not shown: the poll needs the panel, the cursor
+            # doesn't need to move.
+            from .gui_watchlist import WatchlistPanel
 
-        frame = WatchlistFrame(self)
-        self._watchlist_frame = frame
-        frame.Show()
-
-    def _notify_watchlist_frame_closed(self):
-        """Called by WatchlistFrame._on_close so Ctrl+W reopens cleanly."""
-        self._watchlist_frame = None
+            panel = WatchlistPanel(self._watchlist_holder, self)
+            self._watchlist_holder.GetSizer().Add(panel, 1, wx.EXPAND)
+            self._watchlist_holder.Layout()
+            self.watchlist_panel = panel
+        if panel._polling:
+            message = "The watchlist is already being polled."
+            self._log(message)
+            self._announce_now(message)
+            return
+        self._log("Polling all enabled watches...")
+        panel._on_run_all()
 
     def _on_check_updates_menu(self, event):
         """Manual trigger: unlike the silent launch check, this surfaces

@@ -114,18 +114,16 @@ def test_show_update_dialog_helper_callable(wx_app):
     assert callable(gui._show_update_dialog)
 
 
-def test_search_window_roundtrip(wx_app):
+def test_search_tab_roundtrip(wx_app):
     """The search panels' constructor signature drifted away from its
     caller in past refactors — round-trip catches the next time."""
     from ficary.gui import MainFrame
-    from ficary.gui_search import SearchWindow
 
     frame = MainFrame()
     try:
-        window = SearchWindow(frame)
+        area = frame._open_search("ffn")
         for site_key in ("ffn", "ao3", "royalroad", "wattpad", "erotica"):
-            assert window.show_site(site_key).site_key == site_key
-        window.Destroy()
+            assert area.show_site(site_key).site_key == site_key
     finally:
         frame.Destroy()
 
@@ -134,7 +132,6 @@ def test_royalroad_search_does_not_restore_stale_sort(wx_app, monkeypatch):
     """A prior sort must not bury the next query's exact title match."""
     from ficary import prefs as _p
     from ficary.gui import MainFrame
-    from ficary.gui_search import SearchWindow
 
     frame = MainFrame()
     try:
@@ -149,7 +146,7 @@ def test_royalroad_search_does_not_restore_stale_sort(wx_app, monkeypatch):
             return real_get(key, default)
 
         monkeypatch.setattr(frame.prefs, "get", fake_get)
-        sf = SearchWindow(frame).show_site("royalroad")
+        sf = frame._open_search("royalroad").panel_for("royalroad")
         try:
             assert sf.filter_ctrls["status"].GetStringSelection() == "ongoing"
             assert (
@@ -157,7 +154,7 @@ def test_royalroad_search_does_not_restore_stale_sort(wx_app, monkeypatch):
                 == "relevance"
             )
         finally:
-            sf.GetTopLevelParent().Destroy()
+            pass
     finally:
         frame.Destroy()
 
@@ -166,12 +163,11 @@ def test_erotica_site_change_scopes_tag_picker(wx_app):
     """Selecting a specific site re-scopes the tag picker to that site's
     searchable tags and drops picked tags it can't search."""
     from ficary.gui import MainFrame
-    from ficary.gui_search import SearchWindow
     from ficary.erotica.search import tags_for_site
 
     frame = MainFrame()
     try:
-        sf = SearchWindow(frame).show_site("erotica")
+        sf = frame._open_search("erotica").panel_for("erotica")
         master = sf._erotica_tags_master
         femdom = next(lbl for lbl in master if lbl.startswith("femdom "))
         feet = next(lbl for lbl in master if lbl.startswith("feet "))
@@ -191,20 +187,25 @@ def test_erotica_site_change_scopes_tag_picker(wx_app):
         box = sf.text_ctrls["tags"].GetValue()
         assert "femdom" in box and "feet" not in box
         assert "MCStories" in sf.erotica_tag_status.GetLabel()
-        sf.GetTopLevelParent().Destroy()
+        pass
     finally:
         frame.Destroy()
 
 
-def test_watchlist_frame_roundtrip(wx_app):
-    """WatchlistFrame opens and closes without firing the poller."""
+def test_watchlist_tab_roundtrip(wx_app):
+    """The Watchlist tab (a window of its own until 2026-12-01) is made
+    the first time it shows, and read from disk again after, without
+    firing the poller."""
     from ficary.gui import MainFrame
-    from ficary.gui_watchlist import WatchlistFrame
+    from ficary.gui_watchlist import WatchlistPanel
 
     frame = MainFrame()
     try:
-        wf = WatchlistFrame(frame)
-        wf.Destroy()
+        assert frame.watchlist_panel is None
+        panel = frame._show_watchlist_tab()
+        assert isinstance(panel, WatchlistPanel)
+        assert frame._show_watchlist_tab() is panel
+        assert not panel._polling
     finally:
         frame.Destroy()
 
@@ -881,19 +882,19 @@ def test_mousepad_sections_are_reachable_from_erotic_story_search(wx_app):
 
     frame = gui.MainFrame()
     try:
-        search = gui_search.SearchWindow(frame).show_site("erotica")
+        search = frame._open_search("erotica").panel_for("erotica")
         try:
             assert search.browse_forum_btn.IsShown()
             assert "Mousepad" in search.browse_forum_btn.GetLabel()
         finally:
-            search.GetTopLevelParent().Destroy()
+            pass
 
         # The other sites have no forum sections to browse.
-        ffn = gui_search.SearchWindow(frame).show_site("ffn")
+        ffn = frame._open_search("ffn").panel_for("ffn")
         try:
             assert not ffn.browse_forum_btn.IsShown()
         finally:
-            ffn.GetTopLevelParent().Destroy()
+            pass
     finally:
         frame.Destroy()
 

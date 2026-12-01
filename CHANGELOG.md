@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+**Search and Watchlist are tabs of the main window**
+
+* The main window has three tabs: Library, the story list, where it
+  opens; Search; and Watchlist. The search window and the watchlist
+  window are gone. Ctrl+1 to Ctrl+5 show the Search tab on their site,
+  Ctrl+W the Watchlist tab and Ctrl+L the story list, from anywhere in
+  the window. Ctrl+Tab, or View > Next Tab and Previous Tab (Ctrl+Page
+  Down and Ctrl+Page Up, which also work from the status pane), go
+  round the tabs, and each tab puts the cursor back where it last was.
+* Watchlist > Run All Watches Now (Ctrl+Shift+W) checks every watch
+  from any tab, and what it finds is said in the status pane and by
+  the screen reader. In the watchlist's own window it was Ctrl+R,
+  which is Open reader in the main window. On the Watchlist tab, F5
+  reads the watchlist again and Delete removes the watch chosen in its
+  list.
+* A search that finishes while another tab is showing leaves the cursor
+  where it is, and the screen reader says what it found.
+* A site's search form too tall for the window scrolls up and down, so
+  its results list is never squeezed out of sight, as FFN's was on a
+  1024 by 768 screen with text at 150% (the known limit in 2.20.38).
+* Closing the Add Story window puts the cursor back where it was when
+  the window opened, on whichever tab.
+* Known limit: on a 1024 by 768 screen with text at 150%, FFN's search
+  form is wider than the screen, and its right-hand end is cut off; a
+  screen reader still reaches all of it.
+
 **A story's author's favourites, and its file in your own program**
 
 * A story's menu has Author's Favourites: the stories its author liked,

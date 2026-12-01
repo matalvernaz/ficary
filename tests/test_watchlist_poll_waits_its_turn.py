@@ -131,30 +131,30 @@ class _Window:
         self.finished.append((results, fatal_error, label))
 
 
-class TestTheWatchlistWindow:
+class TestTheWatchlistTab:
     @pytest.fixture
     def gui_watchlist(self):
         return pytest.importorskip("ficary.gui_watchlist")
 
     def test_the_status_line_says_the_poll_is_waiting(self, gui_watchlist):
         window = _Window()
-        gui_watchlist.WatchlistFrame._show_poll_waiting(window)
+        gui_watchlist.WatchlistPanel._show_poll_waiting(window)
         assert window.status_ctrl.text == gui_watchlist.POLL_WAITING_MESSAGE
         assert "already running" in window.status_ctrl.text
 
     def test_a_late_message_does_not_overwrite_the_result_of_a_finished_poll(self, gui_watchlist):
         window = _Window(polling=False)
         window.status_ctrl.text = "Poll complete (all enabled watches): no changes."
-        gui_watchlist.WatchlistFrame._show_poll_waiting(window)
+        gui_watchlist.WatchlistPanel._show_poll_waiting(window)
         assert window.status_ctrl.text == "Poll complete (all enabled watches): no changes."
 
     def test_a_closed_window_is_left_alone(self, gui_watchlist, monkeypatch):
         window = _Window(alive=False)
         posted = []
         monkeypatch.setattr(gui_watchlist.wx, "CallAfter", lambda *call: posted.append(call))
-        gui_watchlist.WatchlistFrame._on_poll_waiting(window)
+        gui_watchlist.WatchlistPanel._on_poll_waiting(window)
         assert posted == []
-        gui_watchlist.WatchlistFrame._show_poll_waiting(window)
+        gui_watchlist.WatchlistPanel._show_poll_waiting(window)
         assert window.status_ctrl.text == "Polling all enabled watches..."
 
     def test_the_wait_is_handed_to_the_window_thread(self, gui_watchlist, monkeypatch):
@@ -162,7 +162,7 @@ class TestTheWatchlistWindow:
         window = _Window()
         posted = []
         monkeypatch.setattr(gui_watchlist.wx, "CallAfter", lambda *call: posted.append(call))
-        gui_watchlist.WatchlistFrame._on_poll_waiting(window)
+        gui_watchlist.WatchlistPanel._on_poll_waiting(window)
         assert posted == [(window._show_poll_waiting,)]
         assert window.status_ctrl.text == "Polling all enabled watches..."
 
@@ -179,5 +179,5 @@ class TestTheWatchlistWindow:
             gui_watchlist.WatchlistStore, "load_default",
             classmethod(lambda cls: WatchlistStore(tmp_path / "watchlist.json")),
         )
-        gui_watchlist.WatchlistFrame._run_poll_worker(window, None, "all enabled watches")
+        gui_watchlist.WatchlistPanel._run_poll_worker(window, None, "all enabled watches")
         assert seen["on_wait"] == window._on_poll_waiting

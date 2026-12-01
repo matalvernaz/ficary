@@ -160,7 +160,10 @@ everything.
 ## Getting started
 
 Start Ficary — double-click the app, or run `ficary` with no
-arguments. The main window is your library. To download a story:
+arguments. The main window has three tabs: **Library**, the list of
+everything you've downloaded, where it opens; **Search**; and
+**Watchlist**. Ctrl+Tab goes from one to the next, and each tab puts
+the cursor back where it last was. To download a story:
 
 1. Open **File → Add Story...** (Ctrl+D).
 2. Paste a story link into the URL box.
@@ -189,10 +192,11 @@ A quick tour of the menus:
   trying again carries on from there. The Add Story window's **Stop**
   button does the same.
 - **Edit** — Preferences (Ctrl+,) and Optional Features.
-- **Search** — find stories without leaving the app; see the next
-  section.
+- **Search** — find stories without leaving the app, on the Search
+  tab; see the next section.
 - **Library** — the list of everything you've downloaded is the main
-  window itself, and Go to Story List (Ctrl+L) puts the cursor on it.
+  window's Library tab, and Go to Story List (Ctrl+L) puts the cursor
+  on it.
   Import Existing Folder reads stories already in your library folder
   into the list, including ones Ficary didn't download; Rescan Library
   Folders reads the folders again and takes off the list any story
@@ -209,16 +213,20 @@ A quick tour of the menus:
 - **Reader** — read a downloaded story inside the app (Ctrl+R), and
   build ambient soundscapes for it.
 - **Watchlist** — follow stories, authors, or searches and get told
-  when something new appears (Ctrl+W).
+  when something new appears, on the Watchlist tab (Ctrl+W). Run All
+  Watches Now (Ctrl+Shift+W) checks them all from any tab.
+- **View** — Next Tab and Previous Tab (Ctrl+Page Down and Ctrl+Page
+  Up, which work anywhere in the window, the status pane included),
+  and the status pane's log level and log file.
 - **Help** — this manual (F1) and Check for App Updates
   (Ctrl+Shift+U), which shows everything that changed since your
   version.
 
 ## Searching for stories
 
-The **Search** menu opens the search window on a site. The window
-searches one site at a time; its **Search in** box, or the same keys
-pressed in the window, choose which:
+The **Search** menu shows the main window's Search tab on a site. The
+tab searches one site at a time; its **Search in** box, or the same
+keys pressed anywhere in the window, choose which:
 
 - **FFN** (Ctrl+1) — the full FanFiction.net filter set: genre,
   rating, language, word count, status, world, up to four characters,
@@ -239,12 +247,15 @@ Each site keeps its own filters and results while another one is
 showing, so you can go back and forth between sites without losing
 anything, and its filters are remembered for next time. While a
 search is running, its **Search** button says **Stop Search**: press
-it to give up on a site that isn't answering. In the main window, Stop
-downloads (Ctrl+.) stops a search too, along with everything else.
+it to give up on a site that isn't answering. Stop downloads (Ctrl+.)
+stops a search too, along with everything else. A search that
+finishes while you're on another tab leaves the cursor where it is,
+and the screen reader says what it found. A site's form that is too
+tall for the window scrolls up and down.
 
 ### Browsing FanFiction.net
 
-With FFN chosen in the search window, **Look for** selects Stories,
+With FFN chosen on the Search tab, **Look for** selects Stories,
 Communities, or Categories. Categories lists sections such as Books and
 Anime / Manga. Open a section to see its complete fandom directory,
 including smaller fandoms outside the site's mobile top 200. Filter
@@ -595,8 +606,8 @@ email, set up in Preferences — or Ficary can just download the update
 straight into your library (`--watchlist-auto-download`, or the
 matching checkbox in the app).
 
-Manage watches in the app with **Watchlist → Manage watchlist...**
-(Ctrl+W), or from the command line:
+Manage watches in the app on the main window's Watchlist tab
+(**Watchlist → Manage Watchlist**, Ctrl+W), or from the command line:
 
 ```bash
 ficary --watchlist-add https://www.fanfiction.net/u/1234/Name

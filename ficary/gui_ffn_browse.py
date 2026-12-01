@@ -1,4 +1,4 @@
-"""Keep FFN directory navigation in the search window, with keyboard access and restorable history."""
+"""Keep FFN directory navigation on the Search tab, with keyboard access and restorable history."""
 
 import wx
 
@@ -6,7 +6,7 @@ from . import ffn_browse
 
 
 def saved_section(state: dict, name: str) -> dict:
-    """One named part of a search window's saved settings, or an empty
+    """One named part of a search site's saved settings, or an empty
     dict when it is missing or is not the object it should be.
 
     The settings are a small JSON object kept in the preferences. Only
@@ -14,11 +14,11 @@ def saved_section(state: dict, name: str) -> dict:
     (a list or a string, from an older or newer version's settings, or
     from an edit) raised while the window was being built, and that
     site's search window could not be opened again. A section that
-    cannot be read is treated as not saved: the window opens with its
+    cannot be read is treated as not saved: the site opens with its
     defaults for that part, and the next save writes it properly.
 
     It lives in this module because the FFN mixin needs it and the
-    search window imports the mixin, not the other way round.
+    search form imports the mixin, not the other way round.
     """
     section = state.get(name)
     return section if isinstance(section, dict) else {}

@@ -145,19 +145,21 @@ def _works():
     ]
 
 
-def _search_window_on(main, site_key):
-    """The search window showing ``site_key``."""
-    from ficary.gui_search import SearchWindow
+def _search_tab_on(main, site_key):
+    """The main window with its Search tab showing ``site_key`` (the search was a window of its own until 2026-12-01)."""
+    main._open_search(site_key)
+    return main
 
-    window = SearchWindow(main)
-    window.show_site(site_key)
-    return window
+
+def _watchlist_tab(main):
+    """The main window with its Watchlist tab showing."""
+    main._on_watchlist_menu(None)
+    return main
 
 
 def _open(name, main):
     """The window called ``name``, made with made-up data."""
     from ficary import gui, gui_dialogs, gui_watchlist
-    from ficary.gui_search import SearchWindow
     from ficary.library.browser import LibraryBrowserFrame
     from ficary.library.gui import AbandonedStoriesDialog, ReorganizePreviewDialog, ReviewDialog, UpdateOptionsDialog
     from ficary.library.index import LibraryIndex
@@ -187,7 +189,7 @@ def _open(name, main):
         "add from url list": lambda: gui_dialogs.AddFromUrlListDialog(main),
         "voice preview": lambda: gui_dialogs.VoicePreviewDialog(main, [{"name": "Harry", "gender": "male", "voice": "en-GB-RyanNeural", "count": 42}], voice_map, "en-US-AriaNeural"),
         "update progress": lambda: gui._UpdateProgressDialog(main, "v9.9.9", threading.Event()),
-        "watchlist": lambda: gui_watchlist.WatchlistFrame(main),
+        "watchlist": lambda: _watchlist_tab(main),
         "add url watch": lambda: gui_watchlist.AddURLWatchDialog(main, gui_watchlist.WATCH_TYPE_STORY, channels=["Status pane", "Email"]),
         "add search watch": lambda: gui_watchlist.AddSearchWatchDialog(main, channels=["Status pane", "Email"]),
         "reader": lambda: ReaderFrame(main, main.prefs, StorySource.from_file(books[0], url="https://www.fanfiction.net/s/1/1/", title="The Long Road Home", author="Someone Writes")),
@@ -195,7 +197,7 @@ def _open(name, main):
         "soundscape editor": lambda: SoundscapeEditorDialog(main),
     }
     for _accelerator, site_key, _label in main._SEARCH_MENU_ITEMS:
-        makers[f"search {site_key}"] = lambda site_key=site_key: _search_window_on(main, site_key)
+        makers[f"search {site_key}"] = lambda site_key=site_key: _search_tab_on(main, site_key)
     return makers[name]()
 
 
@@ -222,6 +224,9 @@ def test_everything_in_the_window_shows_whole(main_window, name):
     finally:
         if window is main_window.add_story_frame:
             window.Hide()
+        elif window is main_window:
+            # A tab of the main window: back to the story list.
+            main_window._select_tab(main_window.library_panel)
         else:
             window.Destroy()
         _settle(wx)
@@ -247,7 +252,9 @@ def test_fitting_a_window_again_leaves_it_as_it_was(main_window, name):
     finally:
         if window is main_window.add_story_frame:
             window.Hide()
-        elif window is not main_window:
+        elif window is main_window:
+            main_window._select_tab(main_window.library_panel)
+        else:
             window.Destroy()
         _settle(wx)
 

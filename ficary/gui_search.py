@@ -1,8 +1,10 @@
-"""The search window and the five sites' search forms.
+"""The Search tab and the five sites' search forms.
 
 Split out of ``gui.py`` to keep the search surface (the five site
-specs, ``SearchPanel``, ``SearchArea`` and ``SearchWindow``) together
-and independent of the main frame's download pipeline. The panels
+specs, ``SearchPanel`` and ``SearchArea``) together and independent
+of the main frame's download pipeline. The search was a window per
+site until 2.20.38, one window after, and a tab of the main window
+since 2026-12-01. The panels
 call back into ``MainFrame`` by attribute — the ``main_frame`` handle
 they're constructed with — rather than importing the class, so this
 module sits below ``gui.py`` in the dependency graph.
@@ -20,11 +22,11 @@ import threading
 from dataclasses import dataclass
 
 import wx
+from wx.lib import scrolledpanel
 
 from .gui_dialogs import MultiPickerDialog, SeriesPartsDialog
 from .gui_ffn_browse import FFNBrowseMixin, saved_section
 from .gui_help import set_help
-from .gui_layout import grow_to_fit
 
 
 @dataclass(frozen=True)
@@ -296,10 +298,10 @@ SEARCH_WAITS_MESSAGE = (
 )
 
 
-class SearchPanel(FFNBrowseMixin, wx.Panel):
+class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
     """One site's search form and its results.
 
-    The search window shows one site at a time (``SearchArea``): Ctrl+1 to Ctrl+5 or its Search in box choose which. Each site's panel is made the first time it is shown and kept after that, so its filters, its results and a search it is running are all still there when it is shown again. Its filters are saved for next time when the window closes.
+    The Search tab shows one site at a time (``SearchArea``): Ctrl+1 to Ctrl+5 or its Search in box choose which. Each site's panel is made the first time it is shown and kept after that, so its filters, its results and a search it is running are all still there when it is shown again. Its filters are saved for next time when the window closes.
 
     "Download Selected" / "Show Parts" push work back into the main
     frame's download pipeline, which owns the format, output folder,
@@ -323,7 +325,13 @@ class SearchPanel(FFNBrowseMixin, wx.Panel):
     }
 
     def __init__(self, parent, main_frame, site_key, spec):
-        super().__init__(parent)
+        # It scrolls when the window is shorter than the site's form: in
+        # the main window the tab shares the height with the status pane,
+        # and on a 768-pixel screen FFN's results list was squeezed to
+        # nothing (seen on the Windows runner, 2026-12-01). Laid out at
+        # its full height instead, the list gets the ten lines it asks
+        # for, and the control with the cursor is scrolled into view.
+        super().__init__(parent, style=wx.TAB_TRAVERSAL | wx.VSCROLL)
         self.main_frame = main_frame
         self.site_key = site_key
         self.spec = spec
@@ -387,6 +395,7 @@ class SearchPanel(FFNBrowseMixin, wx.Panel):
         if self.site_key == "ffn":
             self._init_ffn_browse()
         self._build_ui()
+        self.SetupScrolling(scroll_x=False, scroll_y=True, scrollToTop=False)
         self._load_state()
         # Made while a batch or another search holds the app, it starts
         # out busy, as the sites made before it are. Only that counts:
@@ -1761,7 +1770,7 @@ SEARCH_SITES = (
 
 
 class SearchArea(wx.Panel):
-    """What the search window shows: which site to search, and that site's form and results.
+    """The Search tab: which site to search, and that site's form and results.
 
     There was a window for each site, five of them at most; Matt asked whether it should open so many (2026-11-30). One ``SearchPanel`` per site lives in a book that shows one at a time, made the first time its site is shown, so switching sites loses nothing."""
 
@@ -1877,81 +1886,3 @@ class SearchArea(wx.Panel):
         for panel in self.panels():
             panel.shutdown()
 
-
-# The search window's size at 100% scaling before it grows to fit a site.
-SEARCH_WINDOW_SIZE = (820, 640)
-# Below this height, the results and summary are squeezed to nothing.
-SEARCH_WINDOW_SHORTEST = 420
-
-
-class SearchWindow(wx.Frame):
-    """The one search window, for every site (``SearchArea``).
-
-    Opened from the main window's Search menu, Ctrl+1 to Ctrl+5, which choose the site. The same keys choose a site here, where the main window's menu can't hear them. Modeless, so downloads and the library carry on while it is open."""
-
-    def __init__(self, main_frame):
-        super().__init__(main_frame, title="Search", style=wx.DEFAULT_FRAME_STYLE)
-        self.main_frame = main_frame
-        self.area = SearchArea(self, main_frame, on_site_shown=self._on_site_shown)
-        sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(self.area, 1, wx.EXPAND)
-        self.SetSizer(sizer)
-        self.SetSize(self.FromDIP(wx.Size(*SEARCH_WINDOW_SIZE)))
-        self._install_site_keys()
-        self.Bind(wx.EVT_CLOSE, self._on_close)
-
-    def _install_site_keys(self) -> None:
-        # The ids are kept: one let go of can be handed out again.
-        self._site_key_ids = []
-        entries = []
-        for number, (site_key, _label, _spec) in enumerate(SEARCH_SITES, start=1):
-            command = wx.NewIdRef()
-            self._site_key_ids.append(command)
-            self.Bind(
-                wx.EVT_MENU,
-                lambda event, key=site_key: self.area.show_site(key),
-                id=int(command),
-            )
-            entries.append((wx.ACCEL_CTRL, ord(str(number)), int(command)))
-        self.SetAcceleratorTable(wx.AcceleratorTable(entries))
-
-    def show_site(self, site_key):
-        """Show the site, with the cursor in its query box; returns its panel."""
-        return self.area.show_site(site_key)
-
-    def _on_site_shown(self, site_key, panel) -> None:
-        # Titled as each site's own window was, which is what Alt+Tab says.
-        self.SetTitle(panel.spec["label"])
-        self._fit_site()
-        # Centred once it has the first site's size; never moved once it is showing.
-        if not self.IsShown():
-            self.Centre()
-
-    def _fit_site(self) -> None:
-        """Grow to fit the sites shown so far, and never shrink.
-
-        A site's filters are a fixed number of columns, so on some sites they are wider than the window's usual 820 pixels and the right-hand ones were drawn off the edge with nothing to scroll to them. The window grows to the widest site shown, clamped to the screen so a small one still gets a usable window, then by whatever text or button is still cut off."""
-        self.Layout()
-        needed = self.ClientToWindowSize(self.GetSizer().GetMinSize())
-        try:
-            screen = wx.Display(max(0, wx.Display.GetFromWindow(self))).GetClientArea()
-            widest, tallest = screen.width, screen.height
-        except Exception:
-            widest, tallest = 1366, 768
-        shortest = self.FromDIP(SEARCH_WINDOW_SHORTEST)
-        self.SetMinSize((min(needed.width, widest), min(shortest, tallest)))
-        size = self.GetSize()
-        width = min(max(needed.width, size.width), widest)
-        height = min(max(needed.height, size.height), tallest)
-        if (width, height) != (size.width, size.height):
-            self.SetSize(width, height)
-        self.Layout()
-        grow_to_fit(self)
-
-    def _on_close(self, event):
-        self.area.shutdown()
-        try:
-            self.main_frame._notify_search_window_closed()
-        except Exception:
-            logger.debug("search window close notify failed", exc_info=True)
-        event.Skip()

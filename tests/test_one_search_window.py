@@ -1,6 +1,6 @@
-"""One search window for every site, instead of a window for each.
+"""One Search tab for every site, instead of a window for each.
 
-Matt asked whether Ficary should really open so many windows (2026-11-30). The Search menu opened a window for each of its five sites. One window now shows one site at a time, chosen by its Search in box or by Ctrl+1 to Ctrl+5, which choose a site inside the window as well as from the main window. Each site keeps its filters and results while another is showing, and its filters are saved when the window closes. A search that hangs can be stopped with its Search button, which says Stop Search while it runs, or with the main window's Stop: closing its window used to be the only way to give up on one.
+Matt asked whether Ficary should really open so many windows (2026-11-30). The Search menu opened a window for each of its five sites; 2.20.38 made that one window, and since 2026-12-01 it is a tab of the main window. It shows one site at a time, chosen by its Search in box or by Ctrl+1 to Ctrl+5 from anywhere in the main window. Each site keeps its filters and results while another is showing, and its filters are saved when the main window closes. A search that hangs can be stopped with its Search button, which says Stop Search while it runs, or with the main window's Stop: closing the site's window used to be the only way to give up on one.
 """
 
 from __future__ import annotations
@@ -27,7 +27,6 @@ from ficary.gui_search import (  # noqa: E402
     SEARCH_WAITS_MESSAGE,
     STOP_SEARCH_BUTTON_LABEL,
     SearchPanel,
-    SearchWindow,
 )
 
 SITE_KEYS = [site_key for site_key, _label, _spec in SEARCH_SITES]
@@ -75,7 +74,7 @@ def start_a_hanging_search(main, monkeypatch, site_key="ffn"):
     hanging = HangingSearch()
     monkeypatch.setattr("ficary.search.fetch_until_limit", hanging)
     window = main._open_search(site_key)
-    panel = window.area.panel_for(site_key)
+    panel = window.panel_for(site_key)
     panel.query_ctrl.SetValue("dragons")
     panel._on_search_button()
     assert hanging.started.wait(2)
@@ -93,7 +92,7 @@ def let_the_late_answer_come(panel, hanging):
 
 # One window
 
-def test_every_search_menu_item_shows_its_site_in_the_one_window(main):
+def test_every_search_menu_item_shows_its_site_on_the_search_tab(main):
     bar = main.GetMenuBar()
     search_menu = bar.GetMenu(bar.FindMenu("Search"))
     items = [item for item in search_menu.GetMenuItems() if not item.IsSeparator()]
@@ -102,20 +101,20 @@ def test_every_search_menu_item_shows_its_site_in_the_one_window(main):
     for item, site_key in zip(items, SITE_KEYS):
         main.GetEventHandler().ProcessEvent(wx.CommandEvent(wx.wxEVT_MENU, item.GetId()))
         pump(3)
-        window = main._search_window
+        window = main.search_area
         windows.append(window)
-        assert window.area.current_site() == site_key
-        assert window.area.site_choice.GetStringSelection() == SITE_NAMES[site_key]
-        # Alt+Tab says what each site's own window used to say.
-        assert window.GetTitle() == window.area.panel_for(site_key).spec["label"]
+        assert main.notebook.GetCurrentPage() is window
+        assert window.current_site() == site_key
+        assert window.site_choice.GetStringSelection() == SITE_NAMES[site_key]
     assert all(window is windows[0] for window in windows)
-    assert [child for child in main.GetChildren() if isinstance(child, SearchWindow)] == [windows[0]]
+    # No window of its own opened for any of them.
+    assert [window for window in wx.GetTopLevelWindows() if window.IsShown() and window is not main] == []
 
 
 def test_a_site_keeps_its_filters_and_results_while_another_shows(main, monkeypatch):
     monkeypatch.setattr("ficary.search.fetch_until_limit", lambda search_function, query, **filters: ([dict(STORY)], 2))
     window = main._open_search("royalroad")
-    royal_road = window.area.panel_for("royalroad")
+    royal_road = window.panel_for("royalroad")
     royal_road.filter_ctrls["status"].SetStringSelection("ongoing")
     royal_road.query_ctrl.SetValue("dragons")
     royal_road._on_search()
@@ -126,38 +125,26 @@ def test_a_site_keeps_its_filters_and_results_while_another_shows(main, monkeypa
         threading.Event().wait(0.02)
     assert royal_road.results_ctrl.GetItemCount() == 1
     window.show_site("ao3")
-    assert window.area.current_site() == "ao3"
+    assert window.current_site() == "ao3"
     assert window.show_site("royalroad") is royal_road
     assert royal_road.query_ctrl.GetValue() == "dragons"
     assert royal_road.filter_ctrls["status"].GetStringSelection() == "ongoing"
     assert royal_road.results_ctrl.GetItemCount() == 1
 
 
-def test_ctrl_1_to_5_choose_the_site_inside_the_window(main, monkeypatch):
-    """The main window's menu can't hear keys pressed in another window, so the search window has the same keys of its own."""
-    tables = []
-    real_table = wx.AcceleratorTable
-
-    def record(entries):
-        tables.append(list(entries))
-        return real_table(entries)
-
-    monkeypatch.setattr(wx, "AcceleratorTable", record)
+def test_ctrl_1_to_5_reach_the_search_tab_from_any_tab(main, monkeypatch):
+    """They are the Search menu's keys, so they work from every tab of the main window: the search window needed keys of its own, which the menu couldn't hear."""
     focused = []
     monkeypatch.setattr(SearchPanel, "focus_query", lambda panel: focused.append(panel.site_key))
-    window = SearchWindow(main)
-    try:
-        assert len(tables) == 1
-        entries = tables[0]
-        assert [(flags, key) for flags, key, _command in entries] == [
-            (wx.ACCEL_CTRL, ord(str(number))) for number in range(1, len(SITE_KEYS) + 1)
-        ]
-        for (_flags, _key, command), site_key in zip(reversed(entries), reversed(SITE_KEYS)):
-            window.GetEventHandler().ProcessEvent(wx.CommandEvent(wx.wxEVT_MENU, command))
-            assert window.area.current_site() == site_key
-            assert focused[-1] == site_key
-    finally:
-        window.Destroy()
+    bar = main.GetMenuBar()
+    items = [item for item in bar.GetMenu(bar.FindMenu("Search")).GetMenuItems() if not item.IsSeparator()]
+    assert [item.GetItemLabel().split("\t")[1] for item in items] == [f"Ctrl+{number}" for number in range(1, len(SITE_KEYS) + 1)]
+    for item, site_key in zip(items, SITE_KEYS):
+        main._on_watchlist_menu(None)
+        main.GetEventHandler().ProcessEvent(wx.CommandEvent(wx.wxEVT_MENU, item.GetId()))
+        assert main.notebook.GetCurrentPage() is main.search_area
+        assert main.search_area.current_site() == site_key
+        assert focused[-1] == site_key
 
 
 def test_choosing_a_site_in_the_box_leaves_the_cursor_there(main, monkeypatch):
@@ -165,37 +152,36 @@ def test_choosing_a_site_in_the_box_leaves_the_cursor_there(main, monkeypatch):
     monkeypatch.setattr(SearchPanel, "focus_query", lambda panel: focused.append(panel.site_key))
     window = main._open_search("ffn")
     focused.clear()
-    choice = window.area.site_choice
+    choice = window.site_choice
     choice.SetSelection(SITE_KEYS.index("wattpad"))
     event = wx.CommandEvent(wx.wxEVT_CHOICE, choice.GetId())
     event.SetEventObject(choice)
     event.SetInt(SITE_KEYS.index("wattpad"))
     choice.GetEventHandler().ProcessEvent(event)
-    assert window.area.current_site() == "wattpad"
-    assert window.GetTitle() == "Search Wattpad"
+    assert window.current_site() == "wattpad"
     assert focused == []
 
 
-def test_the_window_grows_to_the_widest_site_and_never_shrinks(main):
-    window = SearchWindow(main)
-    try:
-        screen = wx.Display(max(0, wx.Display.GetFromWindow(window))).GetClientArea()
-        widths = []
-        for site_key in SITE_KEYS:
-            panel = window.show_site(site_key)
-            needed = panel.GetSizer().GetMinSize().width
-            assert window.GetClientSize().width >= min(needed, screen.width - 50), site_key
-            widths.append(window.GetSize().width)
-        assert widths == sorted(widths)
+def test_the_window_widens_to_the_widest_site_and_never_narrows(main):
+    """A site's filters are a fixed number of columns: the main window widens to the widest site the Search tab has shown, as the search window did for itself."""
+    main.Show()
+    screen = wx.Display(max(0, wx.Display.GetFromWindow(main))).GetClientArea()
+    widths = []
+    for site_key in SITE_KEYS:
+        panel = main._open_search(site_key).panel_for(site_key)
+        pump(10)
+        needed = panel.GetSizer().GetMinSize().width
+        assert panel.GetSize().width >= min(needed, screen.width - 50), site_key
+        widths.append(main.GetSize().width)
+    assert widths == sorted(widths)
 
-        # A window made wider by hand stays that wide when another site is shown.
-        wider = min(window.GetSize().width + 120, screen.width)
-        window.SetSize(wider, window.GetSize().height)
-        window.show_site("wattpad")
-        window.show_site("ffn")
-        assert window.GetSize().width == wider
-    finally:
-        window.Destroy()
+    # A window made wider by hand stays that wide when another site is shown.
+    wider = min(main.GetSize().width + 60, screen.width)
+    main.SetSize(wider, main.GetSize().height)
+    main.search_area.show_site("wattpad")
+    main.search_area.show_site("ffn")
+    pump(10)
+    assert main.GetSize().width == wider
 
 
 def test_a_site_first_shown_while_the_app_is_busy_starts_busy(main):
@@ -211,7 +197,7 @@ def test_a_site_first_shown_while_the_app_is_busy_starts_busy(main):
 
 def test_a_search_asked_for_while_busy_says_why_it_waits(main):
     window = main._open_search("ffn")
-    panel = window.area.panel_for("ffn")
+    panel = window.panel_for("ffn")
     main._set_busy(True, kind="download")
     panel.query_ctrl.SetValue("dragons")
     panel._on_search()
@@ -272,31 +258,11 @@ def test_stop_names_a_search_beside_the_downloads_it_stops():
 
 # Closing
 
-def test_closing_the_window_frees_the_app_and_saves_every_site(main, monkeypatch):
-    window, panel, hanging = start_a_hanging_search(main, monkeypatch, "ffn")
-    royal_road = window.show_site("royalroad")
-    royal_road.filter_ctrls["status"].SetStringSelection("ongoing")
-    panel.filter_ctrls["sort"].SetStringSelection(panel.filter_ctrls["sort"].GetString(1))
-    chosen_sort = panel.filter_ctrls["sort"].GetStringSelection()
-    window.Close()
-    pump()
-    assert main._search_window is None
-    assert not main._global_busy
-    assert json.loads(main.prefs.get("search_state_royalroad"))["filters"]["status"] == "ongoing"
-    assert json.loads(main.prefs.get("search_state_ffn"))["filters"]["sort"] == chosen_sort
-    let_the_late_answer_come(panel, hanging)
-
-    # The next Search menu use makes a new window, which has them back.
-    again = main._open_search("royalroad")
-    assert again is not window
-    assert again.area.panel_for("royalroad").filter_ctrls["status"].GetStringSelection() == "ongoing"
-
-
 def test_closing_the_main_window_saves_the_search_windows_sites(wx_app):
     main = gui.MainFrame()
     prefs = main.prefs
     window = main._open_search("royalroad")
-    window.area.panel_for("royalroad").filter_ctrls["status"].SetStringSelection("ongoing")
+    window.panel_for("royalroad").filter_ctrls["status"].SetStringSelection("ongoing")
     main.Close()
     pump()
     assert json.loads(prefs.get("search_state_royalroad"))["filters"]["status"] == "ongoing"
@@ -306,7 +272,7 @@ def test_closing_the_main_window_saves_the_search_windows_sites(wx_app):
 def test_the_save_before_an_app_update_keeps_the_search_windows_filters(main):
     """Installing an app update saves the settings and starts the new version without closing any window, so the search window's sites are saved with the main window's own settings."""
     window = main._open_search("royalroad")
-    window.area.panel_for("royalroad").filter_ctrls["status"].SetStringSelection("ongoing")
+    window.panel_for("royalroad").filter_ctrls["status"].SetStringSelection("ongoing")
     main._save_prefs()
     assert json.loads(main.prefs.get("search_state_royalroad"))["filters"]["status"] == "ongoing"
 
@@ -350,21 +316,22 @@ def test_results_where_the_search_is_in_use_get_the_cursor(main, monkeypatch):
 
 
 def test_a_site_is_in_use_only_when_showing_active_and_holding_the_cursor(main, monkeypatch):
+    main.Show()
     window = main._open_search("ffn")
-    ffn = window.area.panel_for("ffn")
+    ffn = window.panel_for("ffn")
     focus = {"on": ffn.query_ctrl}
     monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: focus["on"]))
     active = {"yes": True}
-    monkeypatch.setattr(window, "IsActive", lambda: active["yes"])
-    assert ffn.GetTopLevelParent() is window
+    monkeypatch.setattr(main, "IsActive", lambda: active["yes"])
+    assert ffn.GetTopLevelParent() is main
     assert ffn._in_use()
     # Out of sight.
-    window.area.show_site("ao3", focus_query=False)
+    window.show_site("ao3", focus_query=False)
     assert not ffn._in_use()
-    window.area.show_site("ffn", focus_query=False)
+    window.show_site("ffn", focus_query=False)
     assert ffn._in_use()
     # The cursor outside the site's form, in the Search in box.
-    focus["on"] = window.area.site_choice
+    focus["on"] = window.site_choice
     assert not ffn._in_use()
     # A cursor this window lost, while it is active: put back in the results.
     focus["on"] = None
@@ -383,7 +350,7 @@ def test_a_search_failing_out_of_sight_says_why_without_a_box(main, monkeypatch)
     failing = FailingSearch()
     monkeypatch.setattr("ficary.search.fetch_until_limit", failing)
     window = main._open_search("ffn")
-    panel = window.area.panel_for("ffn")
+    panel = window.panel_for("ffn")
     panel.query_ctrl.SetValue("dragons")
     panel._on_search_button()
     assert failing.started.wait(2)
@@ -402,7 +369,7 @@ def test_a_search_failing_where_it_is_used_still_says_so_in_a_box(main, monkeypa
     failing = FailingSearch()
     monkeypatch.setattr("ficary.search.fetch_until_limit", failing)
     window = main._open_search("ffn")
-    panel = window.area.panel_for("ffn")
+    panel = window.panel_for("ffn")
     panel.query_ctrl.SetValue("dragons")
     panel._on_search_button()
     assert failing.started.wait(2)
@@ -441,16 +408,6 @@ def test_a_search_waiting_for_another_sites_search_names_it(main, monkeypatch):
     let_the_late_answer_come(panel, hanging)
 
 
-def test_the_search_menu_brings_back_a_minimised_search_window(main, monkeypatch):
-    window = main._open_search("ffn")
-    restored = []
-    monkeypatch.setattr(window, "IsIconized", lambda: True)
-    monkeypatch.setattr(window, "Iconize", lambda iconize=True: restored.append(iconize))
-    assert main._open_search("ao3") is window
-    assert restored == [False]
-    assert window.area.current_site() == "ao3"
-
-
 # Finding nothing, and Load More
 
 def search_returning(main, monkeypatch, pages, site_key="ffn"):
@@ -466,7 +423,7 @@ def search_returning(main, monkeypatch, pages, site_key="ffn"):
 
     monkeypatch.setattr("ficary.search.fetch_until_limit", answer)
     window = main._open_search(site_key)
-    return window, window.area.panel_for(site_key), hanging
+    return window, window.panel_for(site_key), hanging
 
 
 def run_it(panel, hanging, start):
@@ -596,7 +553,7 @@ def test_a_batch_download_keeps_the_cursor_in_the_sites_form(main, monkeypatch):
 
 def test_with_no_results_the_cursor_goes_to_the_query_box(main, monkeypatch):
     window = main._open_search("ffn")
-    panel = window.area.panel_for("ffn")
+    panel = window.panel_for("ffn")
     panel.apply_busy(False)
     assert panel.results_ctrl.GetItemCount() == 0
     events = watch_the_cursor(monkeypatch, panel, panel.search_btn)
@@ -610,7 +567,7 @@ def test_with_no_results_the_cursor_goes_to_the_query_box(main, monkeypatch):
 def test_a_button_that_stays_on_keeps_the_cursor(main, monkeypatch):
     """The Search button becomes Stop Search for its own search, and stays on: the cursor stays on it."""
     window = main._open_search("ffn")
-    panel = window.area.panel_for("ffn")
+    panel = window.panel_for("ffn")
     events = watch_the_cursor(monkeypatch, panel, panel.search_btn)
     hanging = HangingSearch()
     monkeypatch.setattr("ficary.search.fetch_until_limit", hanging)
@@ -626,7 +583,7 @@ def test_a_button_that_stays_on_keeps_the_cursor(main, monkeypatch):
 
 def test_ffns_look_for_box_hands_the_cursor_on_before_it_goes_off(main, monkeypatch):
     window = main._open_search("ffn")
-    panel = window.area.panel_for("ffn")
+    panel = window.panel_for("ffn")
     panel.apply_busy(False)
     assert panel.ffn_mode_ctrl.IsEnabled()
     events = watch_the_cursor(monkeypatch, panel, panel.ffn_mode_ctrl)
@@ -644,7 +601,7 @@ def a_search_window_holding_the_cursor_on_load_more(main, monkeypatch):
     window, panel, hanging = search_returning(main, monkeypatch, [[dict(STORY)], [second]])
     panel.query_ctrl.SetValue("dragons")
     run_it(panel, hanging, panel._on_search_button)
-    window.Raise()
+    main.Raise()
     pump()
     panel.load_more_btn.SetFocus()
     pump()
@@ -674,6 +631,19 @@ def test_on_windows_load_more_leaves_the_cursor_in_the_results(main, monkeypatch
     assert hanging.started.wait(2)
     pump()
     assert wx.Window.FindFocus() is panel.results_ctrl
-    assert wx.Window.FindFocus() is not window.area.site_choice
+    assert wx.Window.FindFocus() is not window.site_choice
     let_the_late_answer_come(panel, hanging)
     assert panel.results_ctrl.GetItemCount() == 2
+
+
+def test_a_site_on_a_tab_out_of_sight_is_not_in_use(main, monkeypatch):
+    """With the Library tab showing, the Search tab's sites are out of sight: a search finishing there leaves the cursor alone."""
+    main.Show()
+    ffn = main._open_search("ffn").panel_for("ffn")
+    monkeypatch.setattr(wx.Window, "FindFocus", staticmethod(lambda: ffn.query_ctrl))
+    monkeypatch.setattr(main, "IsActive", lambda: True)
+    pump(5)
+    assert ffn._in_use()
+    main._on_go_to_story_list(None)
+    pump(5)
+    assert not ffn._in_use()

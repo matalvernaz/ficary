@@ -40,7 +40,7 @@ def open_search_window(monkeypatch, site_key: str, saved_state: str):
 
     monkeypatch.setattr(frame.prefs, "get", get)
     try:
-        window = gui_search.SearchWindow(frame).show_site(site_key)
+        window = frame._open_search(site_key).panel_for(site_key)
         assert window.spec["label"] == spec_for_site[site_key]()["label"]
     except Exception:
         frame.Destroy()
@@ -71,7 +71,6 @@ def test_the_window_opens_whatever_was_saved(wx_app, monkeypatch, site_key, save
     try:
         assert window.filter_ctrls
     finally:
-        window.GetTopLevelParent().Destroy()
         frame.Destroy()
 
 
@@ -84,7 +83,6 @@ def test_good_sections_are_still_restored_beside_a_bad_one(wx_app, monkeypatch):
     try:
         assert window.filter_ctrls["status"].GetStringSelection() == "ongoing"
     finally:
-        window.GetTopLevelParent().Destroy()
         frame.Destroy()
 
 

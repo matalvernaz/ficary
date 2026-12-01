@@ -92,8 +92,11 @@ def test_the_library_menu_has_the_windows_commands_each_with_its_own_letter(main
 def test_ctrl_l_puts_the_cursor_on_the_story_list(main, monkeypatch):
     focused = []
     monkeypatch.setattr(main.library_panel.list_ctrl, "SetFocus", lambda: focused.append(True))
+    # From another tab: the list must be showing, not only asked to take the cursor.
+    main._open_search("ffn")
     choose(main, "Go to Story List")
-    assert focused == [True]
+    assert focused[-1:] == [True]
+    assert main.notebook.GetCurrentPage() is main.library_panel
 
 
 @pytest.mark.parametrize("label, job", [

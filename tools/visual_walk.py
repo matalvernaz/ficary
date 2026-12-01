@@ -168,6 +168,21 @@ app = wx.App(False)
 main_window = gui.MainFrame()
 main_window.prefs.set(prefs_module.KEY_LIBRARY_PATH, str(library_root))
 main_window.Show()
+# The moments the app's own event loop runs once the window shows, when
+# what the window queued for then happens: the cursor going to the story
+# list's search box. The windows are switched on meanwhile, as they are in
+# the app; settle's SafeYield switches them off, and the cursor can't be
+# put in a switched-off window (Windows says SetFocus failed).
+opening_loop = wx.GUIEventLoop()
+opening_loop_running = wx.EventLoopActivator(opening_loop)
+opening_ends = time.monotonic() + 0.5
+while time.monotonic() < opening_ends:
+    while opening_loop.Pending():
+        opening_loop.Dispatch()
+    opening_loop.ProcessIdle()
+    app.ProcessPendingEvents()
+    time.sleep(0.03)
+del opening_loop_running
 report = [f"display: {wx.GetDisplaySize().width}x{wx.GetDisplaySize().height}, platform: {wx.PlatformInfo[1]}"]
 if text_scale_note:
     report.append(text_scale_note)
@@ -745,23 +760,27 @@ walk("voice-preview", lambda: gui_dialogs.VoicePreviewDialog(main_window, [
 ], voice_map, "en-US-AriaNeural"))
 walk("update-progress", lambda: gui._UpdateProgressDialog(main_window, "v9.9.9", threading.Event()))
 
-# The search window, on each site in turn.
-from ficary.gui_search import SearchWindow  # noqa: E402
-
-
-def search_window_on(site_key):
-    window = SearchWindow(main_window)
-    window.show_site(site_key)
-    return window
+# The main window's Search tab, on each site in turn (the search was a
+# window of its own until 2026-12-01).
+def search_tab_on(site_key):
+    main_window._open_search(site_key)
+    return main_window
 
 
 for _accelerator, site_key, _label in main_window._SEARCH_MENU_ITEMS:
-    walk(f"search-{site_key}", lambda site_key=site_key: search_window_on(site_key))
+    walk(f"search-{site_key}", lambda site_key=site_key: search_tab_on(site_key), keep=True)
 
-# The watchlist and its two Add dialogs.
+# The watchlist: the main window's Watchlist tab, and its two Add dialogs.
 from ficary import gui_watchlist  # noqa: E402
 
-walk("watchlist", lambda: gui_watchlist.WatchlistFrame(main_window))
+
+def watchlist_tab():
+    main_window._on_watchlist_menu(None)
+    return main_window
+
+
+walk("watchlist", watchlist_tab, keep=True)
+main_window._select_tab(main_window.library_panel)
 walk("add-url-watch", lambda: gui_watchlist.AddURLWatchDialog(main_window, gui_watchlist.WATCH_TYPE_STORY, channels=["Status pane", "Email"]))
 walk("add-search-watch", lambda: gui_watchlist.AddSearchWatchDialog(main_window, channels=["Status pane", "Email"]))
 

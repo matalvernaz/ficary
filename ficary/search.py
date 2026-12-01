@@ -57,7 +57,7 @@ def _page_exhausted(page_results) -> bool:
 
 # ── Last-updated dates on result rows ─────────────────────────────
 # A result row may carry ``updated``: the day the story last changed,
-# as ``YYYY-MM-DD``. The search window shows it in its Updated column,
+# as ``YYYY-MM-DD``. The Search tab shows it in its Updated column,
 # the command line prints it, and "Newest first" sorts on it. An empty
 # string means the site's listing gave no date for that row.
 #

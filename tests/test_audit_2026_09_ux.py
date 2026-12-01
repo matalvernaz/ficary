@@ -72,7 +72,6 @@ def test_closing_a_running_search_releases_the_app(wx_app):
     from unittest.mock import patch
 
     from ficary.gui import MainFrame
-    from ficary.gui_search import SearchWindow
 
     started, release, finished = (threading.Event() for _ in range(3))
 
@@ -85,14 +84,15 @@ def test_closing_a_running_search_releases_the_app(wx_app):
     main = MainFrame()
     try:
         with patch("ficary.search.fetch_until_limit", fake_search):
-            window = SearchWindow(main)
-            sf = window.show_site("ffn")
-            window.Show()
+            # The search was a window, whose closing gave its search up;
+            # it is a tab of the main window now (2026-12-01), and the
+            # main window's closing gives it up.
+            sf = main._open_search("ffn").panel_for("ffn")
             sf.query_ctrl.SetValue("audit-only-query")
             sf._on_search()
             assert started.wait(2)
             assert main._global_busy is True
-            window.Close()
+            main.search_area.shutdown()
             for _ in range(10):
                 wx.Yield()
             release.set()
@@ -174,16 +174,15 @@ def test_search_windows_open_wide_enough_for_their_filters(wx_app, site):
     }[site]()
     main = MainFrame()
     try:
-        window = gui_search.SearchWindow(main)
-        try:
-            panel = window.show_site(site)
-            assert panel.spec["label"] == spec["label"]
-            needed = panel.GetSizer().GetMinSize()
-            assert window.GetClientSize().width >= needed.width, (
-                "filters would be drawn outside the window"
-            )
-        finally:
-            window.Destroy()
+        main.Show()
+        panel = main._open_search(site).panel_for(site)
+        for _ in range(10):
+            wx.Yield()
+        assert panel.spec["label"] == spec["label"]
+        needed = panel.GetSizer().GetMinSize()
+        assert panel.GetSize().width >= needed.width, (
+            "filters would be drawn outside the window"
+        )
     finally:
         main.Destroy()
 
