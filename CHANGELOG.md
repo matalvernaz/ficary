@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.21.0 — 2026-12-01
 
 **Search and Watchlist are tabs of the main window**
 
