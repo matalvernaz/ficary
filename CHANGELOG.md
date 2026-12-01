@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+**Apostrophes in titles**
+
+* An HTML story whose title, author or fandom had an apostrophe,
+  ampersand or quotation mark in it was listed with the HTML code for
+  it, so a screen reader read "Firebird&#39;s Fury". The details are
+  decoded as they are read from the file now, and stories already in
+  the library are put right when Ficary opens, with no rescan.
+
 ## 2.20.40 — 2026-12-01
 
 **The cursor stays in the search form**

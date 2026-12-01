@@ -290,9 +290,12 @@ def _normalise_label(label: str) -> str:
 
 
 def _clean_cell_value(raw: str) -> str:
-    """Strip anchor wrappers and any other tags from a captured cell."""
+    """Strip anchor wrappers and any other tags from a captured cell, then decode its character references.
+
+    The cell is HTML, so an apostrophe in a title is ``&#39;`` or ``&#x27;`` in the file: kept as it was, a screen reader read "Firebird&#39;s Fury" in the story list (Matt, 2026-12-01). Tags go first, so text that only looks like a tag once decoded (``&lt;b&gt;``) stays text."""
     unwrapped = _ANCHOR_RE.sub(r"\1", raw)
-    return _TAG_STRIPPER_RE.sub("", unwrapped).strip()
+    stripped = _TAG_STRIPPER_RE.sub("", unwrapped)
+    return _html_module.unescape(stripped).strip()
 
 
 def _parse_kv_table(html: str) -> dict[str, str]:

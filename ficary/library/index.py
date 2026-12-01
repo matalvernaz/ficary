@@ -49,6 +49,7 @@ Schema is versioned. v1:
 
 from __future__ import annotations
 
+import html
 import json
 import logging
 import re
@@ -266,6 +267,7 @@ class LibraryIndex:
             return inst
         raw.setdefault("libraries", {})
         _migrate_non_canonical_keys(raw)
+        _decode_character_references(raw)
         inst = cls(p, raw)
         inst._loaded_sig = _stat_signature(p)
         return inst
@@ -747,6 +749,42 @@ def _tell_once(key: str, line: str) -> None:
             return
         _told.add(key)
     logger.warning("%s", line)
+
+
+# The text fields an entry holds as read from its file: an HTML story's
+# were stored with their character references still in them.
+_DECODED_TEXT_FIELDS = ("title", "author")
+
+
+def _decode_text(value):
+    """``value`` with HTML character references decoded when it is text that has any; anything else as it is."""
+    if isinstance(value, str) and "&" in value:
+        return html.unescape(value)
+    return value
+
+
+def _decode_character_references(raw: dict) -> None:
+    """Decode HTML character references in the stories' titles, authors and fandoms, in place.
+
+    Before 2.20.41 an HTML story's details were read from its file without decoding them, so "Firebird's Fury" was stored as "Firebird&#39;s Fury", and the story list and the update lines read it out that way (Matt, 2026-12-01). The reader decodes them now; this puts right what earlier versions stored, the next time the index is saved, with no rescan."""
+    for library in raw.get("libraries", {}).values():
+        stories = library.get("stories")
+        if isinstance(stories, dict):
+            entries = list(stories.values())
+        else:
+            entries = []
+        untrackable = library.get("untrackable")
+        if isinstance(untrackable, list):
+            entries.extend(untrackable)
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            for field in _DECODED_TEXT_FIELDS:
+                if field in entry:
+                    entry[field] = _decode_text(entry[field])
+            fandoms = entry.get("fandoms")
+            if isinstance(fandoms, list):
+                entry["fandoms"] = [_decode_text(fandom) for fandom in fandoms]
 
 
 def _migrate_non_canonical_keys(raw: dict) -> None:
