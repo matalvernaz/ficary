@@ -407,10 +407,22 @@ class RoyalRoadScraper(BaseScraper):
         STUB/status ribbon, "N pages" (k-abbreviated), and the full
         description.
         """
-        fictions_url = url.rstrip("/")
-        if not fictions_url.endswith("/fictions"):
-            fictions_url += "/fictions"
-        html = self._fetch(fictions_url)
+        return self._scrape_profile_tab(url, "fictions", section="own")
+
+    def scrape_favorite_works(self, url):
+        """Return (owner_name, [work_dict]) from a RR profile's Favorites tab: the stories the user has favourited, public on every profile. The cards are laid out as the Fictions tab's are, with each card's author in its "by" line, since they are other people's stories. For the library's Author's Favourites."""
+        return self._scrape_profile_tab(url, "favorites", section="favorites")
+
+    @staticmethod
+    def profile_url(url):
+        """The bare ``/profile/<id>`` address of any address on a profile, or "" when ``url`` isn't one."""
+        match = re.search(r"royalroad\.com/profile/(\d+)", str(url))
+        return f"{RR_BASE}/profile/{match.group(1)}" if match else ""
+
+    def _scrape_profile_tab(self, url, tab, *, section):
+        """The cards on one tab of a profile (``fictions`` or ``favorites``), with the profile owner's name."""
+        tab_url = f"{self.profile_url(url) or url.rstrip('/')}/{tab}"
+        html = self._fetch(tab_url)
         soup = BeautifulSoup(html, "lxml")
 
         author_name = "Unknown Author"
@@ -419,9 +431,10 @@ class RoyalRoadScraper(BaseScraper):
             t = title.get_text(strip=True)
             if " |" in t:
                 author_name = t.split(" |")[0].strip()
-            # The /fictions tab titles itself "<Name>'s Fictions".
+            # The tabs title themselves "<Name>'s Fictions" and
+            # "<Name>'s Favorites".
             author_name = re.sub(
-                r"['’]s Fictions$", "", author_name,
+                r"['’]s (?:Fictions|Favou?rites)$", "", author_name,
             ).strip() or author_name
 
         seen = set()
@@ -464,6 +477,16 @@ class RoyalRoadScraper(BaseScraper):
             if not work_title:
                 work_title = a.get_text(strip=True) or f"Fiction {fid}"
 
+            # A favourite is someone else's story: its own "by" line
+            # names its author.
+            work_author = author_name
+            if section != "own" and h2 is not None:
+                for small in h2.find_all("small"):
+                    by = re.match(r"\s*by\s+(.+)", small.get_text(" ", strip=True))
+                    if by:
+                        work_author = by.group(1).strip()
+                        break
+
             summary = ""
             desc = card.find("div", class_="fiction-description")
             if desc is not None:
@@ -472,7 +495,7 @@ class RoyalRoadScraper(BaseScraper):
             works.append({
                 "title": work_title,
                 "url": f"{RR_BASE}/fiction/{fid}",
-                "author": author_name,
+                "author": work_author,
                 "summary": summary,
                 "words": words,
                 "chapters": "",
@@ -480,7 +503,7 @@ class RoyalRoadScraper(BaseScraper):
                 "fandom": "",
                 "status": status,
                 "updated": "",
-                "section": "own",
+                "section": section,
             })
         return author_name, works
 

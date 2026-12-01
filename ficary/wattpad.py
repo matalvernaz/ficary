@@ -632,6 +632,34 @@ class WattpadScraper(BaseScraper):
             raise ValueError(f"Not a Wattpad user URL: {url}")
         return m.group(1)
 
+    def scrape_user_reading_lists(self, url):
+        """Return ``(user_name, [list_dict, ...])``: the public reading lists of the Wattpad user ``url`` names, each ``{"id", "name", "count", "url"}``.
+
+        Wattpad has no favourites; a user's reading lists are what it keeps instead, public on the profile (``/api/v3/users/<name>/lists``, walked by its ``nextUrl``; checked on Wattpad's own account 2026-12-01). For the library's Author's Favourites, which asks which list to show."""
+        user = self._author_from_url(url)
+        lists: list[dict] = []
+        seen: set[int] = set()
+        next_url = f"{WP_BASE}/api/v3/users/{user}/lists?limit=50"
+        # A safety bound, as elsewhere: a user with thousands of lists is
+        # not someone whose lists anyone reads through.
+        for _page in range(20):
+            data = self._api_get_json(next_url)
+            for item in data.get("lists") or []:
+                list_id = item.get("id")
+                if not list_id or list_id in seen:
+                    continue
+                seen.add(list_id)
+                lists.append({
+                    "id": list_id,
+                    "name": item.get("name") or f"List {list_id}",
+                    "count": item.get("numStories"),
+                    "url": f"{WP_BASE}/list/{list_id}",
+                })
+            next_url = data.get("nextUrl")
+            if not next_url:
+                break
+        return user, lists
+
     def scrape_reading_list_works(self, url):
         """Return ``(list_name, [work_dict, ...])`` for a Wattpad
         reading list URL.
@@ -647,18 +675,18 @@ class WattpadScraper(BaseScraper):
             raise ValueError(f"Not a Wattpad reading-list URL: {url}")
         list_id = m.group(1) or m.group(2)
 
-        # The /v4/lists/<id> endpoint returns the list metadata
-        # (name, owner) plus the first page of stories. We follow the
-        # ``nextUrl`` cursor in the ``stories`` envelope to walk
-        # pagination — Wattpad's offset/limit interface is consistent
-        # across list, user, and search endpoints.
-        endpoint = (
-            f"{WP_API}/v4/lists/{list_id}"
-            "?fields=name,user(name),stories(id,title,url,numParts,"
-            "completed,mature,length,description,user(name)),nextUrl"
+        # The list's name, then its stories a page at a time, following
+        # the ``nextUrl`` cursor. Both on www.wattpad.com's /api/v3: the
+        # /v4/lists endpoint on api.wattpad.com this used answered "Not
+        # found" for every list by 2026-12-01, so no reading list could
+        # be listed (found trying an author's reading lists live).
+        about = self._api_get_json(f"{WP_BASE}/api/v3/lists/{list_id}?fields=id,name,user(name)")
+        list_name = about.get("name") or f"List {list_id}"
+        data = self._api_get_json(
+            f"{WP_BASE}/api/v3/lists/{list_id}/stories?limit=100"
+            "&fields=stories(id,title,url,numParts,completed,mature,length,"
+            "description,user(name)),nextUrl,total"
         )
-        data = self._api_get_json(endpoint)
-        list_name = data.get("name") or f"List {list_id}"
         works: list[dict] = []
         seen: set[str] = set()
         story_envelope = data.get("stories")
@@ -667,6 +695,8 @@ class WattpadScraper(BaseScraper):
             next_url = story_envelope.get("nextUrl")
             stories_iter = story_envelope.get("stories") or []
         else:
+            # /api/v3/lists/<id>/stories: the cursor is beside the stories.
+            next_url = data.get("nextUrl")
             stories_iter = story_envelope or []
 
         def _push(stories):

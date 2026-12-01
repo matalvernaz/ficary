@@ -38,6 +38,7 @@ window now, and it is kept for the tests.
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 import sys
 import threading
@@ -52,6 +53,7 @@ from ..gui_layout import fit_to_contents
 
 from .. import prefs as _prefs
 from ..gui_help import is_own_destroy, set_help
+from ..author_favourites import site_of
 from .scanner import IMPORT_EXISTING_FOLDER, LIBRARY_FOLDER_MENU_PATH
 
 logger = logging.getLogger(__name__)
@@ -236,6 +238,27 @@ def is_web_address(address: str) -> bool:
         return parts.scheme.lower() in ("http", "https") and bool(parts.hostname)
     except ValueError:
         return False
+
+
+# What Windows answers ShellExecute with when no program is set for a
+# kind of file (ERROR_NO_ASSOCIATION).
+_NO_PROGRAM_FOR_THIS_KIND = 1155
+
+
+def open_in_default_program(path: Path) -> None:
+    """Hand ``path`` to the system, which opens it in the program set for its kind of file: a web browser for HTML, an EPUB reader for an EPUB when there is one (Matt, 2026-12-01: "Can it just not hand the thing to windows? What if I had an epub reader."). On Windows, a kind with no program set gets Windows' own Open with question. Raises ``OSError`` when nothing could be started."""
+    if sys.platform.startswith("win"):
+        try:
+            os.startfile(str(path))  # noqa: S606
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != _NO_PROGRAM_FOR_THIS_KIND:
+                raise
+            os.startfile(str(path), "openas")  # noqa: S606
+        return
+    if sys.platform == "darwin":
+        subprocess.Popen(["open", str(path)])
+        return
+    subprocess.Popen(["xdg-open", str(path)])
 
 
 def show_in_file_manager(path: Path) -> "Optional[subprocess.Popen]":
@@ -963,8 +986,11 @@ class LibraryPanel(wx.Panel):
             ))
         actions.append(None)
         actions.append(StoryAction("open_folder", "Open Containing &Folder", self._open_story_folder))
+        actions.append(StoryAction("open_default", "Open in Default Progra&m", self._open_story_in_default_program))
         if has_web_address:
             actions.append(StoryAction("open_page", "Open Story Page in Bro&wser", self._open_story_page))
+            if site_of(row.url) is not None:
+                actions.append(StoryAction("favourites", "Author's Fa&vourites...", self._show_authors_favourites))
         actions.append(None)
         actions.append(StoryAction("copy_path", "Copy &Path", self._copy_story_path))
         if has_web_address:
@@ -1328,6 +1354,28 @@ class LibraryPanel(wx.Panel):
             f"status {status}):\n\n{folder}",
             BOX_TITLE, wx.OK | wx.ICON_WARNING, self,
         )
+
+    def _open_story_in_default_program(self, row: _Row) -> None:
+        """Hand the story's file to the system, to open in the program set for its kind of file."""
+        path = self._require_file(row)
+        if path is None:
+            return
+        try:
+            open_in_default_program(path)
+        except OSError as exc:
+            wx.MessageBox(
+                f"Could not open the story:\n\n{path}\n\n{exc}",
+                BOX_TITLE, wx.OK | wx.ICON_WARNING, self,
+            )
+            return
+        # Not said aloud: the program's own window is about to be read out.
+        self._report(f"Asked the system to open “{row.title}” in its program for {path.suffix} files.", speak=False)
+
+    def _show_authors_favourites(self, row: _Row) -> None:
+        """The stories this story's author favourited, as the site keeps them: the main window looks them up and shows the usual list to tick and download."""
+        show = getattr(self._main, "_show_authors_favourites", None)
+        if callable(show):
+            show(row.url, row.abs_path, row.title)
 
     def _open_story_page(self, row: _Row) -> None:
         """Open the story's page on its site in the web browser."""

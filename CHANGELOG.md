@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+**A story's author's favourites, and its file in your own program**
+
+* A story's menu has Author's Favourites: the stories its author liked,
+  as the site keeps them (Favorite Stories on FanFiction.net, public
+  bookmarks on AO3, Favorites on Royal Road, and reading lists on
+  Wattpad, which has no favourites), in the usual list to tick and
+  download. The author's page comes from the story's file, or from its
+  page on the site when the file doesn't link it.
+* A story's menu has Open in Default Program, which hands the file to
+  the computer to open in the program set for that kind of file: a web
+  browser for HTML, an EPUB reader for an EPUB. On Windows, a kind of
+  file with no program set gets Windows' own Open with question.
+* Wattpad reading lists could not be listed at all: Wattpad stopped
+  answering the address Ficary asked for a list's stories. Ficary asks
+  the one it answers now, so Add from URL list works with a reading
+  list again.
+
 **No Library window**
 
 * The Library window (Ctrl+L) is gone, and nothing it did. Its settings

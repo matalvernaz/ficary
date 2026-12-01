@@ -350,9 +350,18 @@ menu: right-click the story, press Shift+F10 or the Applications key
 on it, or use the **Story Actions** button under the list. From the
 menu you can check the story for updates or download a fresh copy of
 it, re-export it to another format, open its folder or its page on the
-site, copy its path or its link, mark it adult or abandoned, or delete
-it. The Delete key on a story asks the same question as Delete in the
-menu.
+site, open its file in the program your computer uses for that kind of
+file (Open in Default Program: a web browser for HTML, your EPUB
+reader for an EPUB), copy its path or its link, mark it adult or
+abandoned, or delete it. The Delete key on a story asks the same
+question as Delete in the menu.
+
+**Author's Favourites** in a story's menu lists the stories its author
+liked, as the site keeps them: their Favorite Stories on
+FanFiction.net, their public bookmarks on AO3, their Favorites on Royal
+Road, and on Wattpad, which has no favourites, their reading lists (you
+choose which list when there's more than one). Tick the ones you want
+and download them as from an author's page.
 
 **Library → Rescan Library Folders** reads the folders again and takes
 off the list any story whose file is no longer there.

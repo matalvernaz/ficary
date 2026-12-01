@@ -196,10 +196,47 @@ def test_rr_scrape_search_works_parses_fiction_list_items():
 # ── Wattpad reading list (JSON API) ──────────────────────────────
 
 
+def test_wattpad_reading_list_as_wattpad_answers_now():
+    """The list's name from /api/v3/lists/<id>, its stories a page at a
+    time from /api/v3/lists/<id>/stories, the cursor beside them: the
+    shape www.wattpad.com answered with on 2026-12-01, when the /v4/lists
+    endpoint on api.wattpad.com this used answered "Not found" for every
+    list."""
+    from ficary.wattpad import WattpadScraper
+
+    def story(number, title):
+        return {
+            "id": str(number), "title": title, "url": f"https://www.wattpad.com/story/{number}-x",
+            "numParts": 3, "completed": False, "mature": False, "length": 500,
+            "description": "", "user": {"name": "carol"},
+        }
+
+    fields = (
+        "&fields=stories(id,title,url,numParts,completed,mature,length,"
+        "description,user(name)),nextUrl,total"
+    )
+    second_page = "https://www.wattpad.com/api/v3/lists/555/stories?limit=100&offset=100"
+    answers = {
+        "https://www.wattpad.com/api/v3/lists/555?fields=id,name,user(name)": {"id": 555, "name": "Faves", "user": {"name": "carol"}},
+        "https://www.wattpad.com/api/v3/lists/555/stories?limit=100" + fields: {"stories": [story(1, "One"), story(2, "Two")], "total": 3, "nextUrl": second_page},
+        second_page: {"stories": [story(3, "Three")], "total": 3},
+    }
+    asked = []
+    scraper = WattpadScraper()
+    scraper._api_get_json = lambda url: asked.append(url) or answers[url]  # type: ignore[assignment]
+    scraper._delay = lambda: None
+
+    label, works = scraper.scrape_reading_list_works("https://www.wattpad.com/list/555")
+    assert label == "Faves"
+    assert [w["title"] for w in works] == ["One", "Two", "Three"]
+    assert all("api.wattpad.com" not in url for url in asked)
+
+
 def test_wattpad_scrape_reading_list_works():
-    """Wattpad reading lists go through the v4/lists endpoint, not
-    the HTML page. Mock ``_api_get_json`` directly so we don't have
-    to construct fake HTTP responses."""
+    """An answer with the stories in an envelope of their own, as the
+    older endpoint gave and the reader still accepts. Mock
+    ``_api_get_json`` directly so we don't have to construct fake HTTP
+    responses."""
     from ficary.wattpad import WattpadScraper
 
     page_one = {

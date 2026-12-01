@@ -4564,6 +4564,107 @@ class MainFrame(wx.Frame):
             story_urls, scraper, summary_label="Author batch", params=params,
         )
 
+    def _ask_reading_list(self, owner, lists):
+        """Ask which of a Wattpad user's reading lists to show, from a worker thread, as ``_ask_forum_section`` asks for a section. Returns the chosen list's dict, or None if the user cancelled."""
+        result: list = []
+        done = threading.Event()
+        with self._pending_worker_dialogs_lock:
+            self._pending_worker_dialogs.add(done)
+
+        def show():
+            try:
+                choices = []
+                for reading_list in lists:
+                    count = reading_list.get("count")
+                    stories = f"{count} stories" if isinstance(count, int) else "story count unknown"
+                    choices.append(f"{reading_list['name']} ({stories})")
+                dlg = wx.SingleChoiceDialog(
+                    self, f"{owner}'s reading lists on Wattpad. Choose one to list its stories:",
+                    "Reading lists", choices,
+                )
+                try:
+                    if dlg.ShowModal() == wx.ID_OK:
+                        result.append(lists[dlg.GetSelection()])
+                finally:
+                    dlg.Destroy()
+            except Exception as exc:
+                logger.exception("Reading list picker failed: %s", exc)
+                self._log(f"Could not show the reading lists: {exc}")
+            finally:
+                done.set()
+
+        wx.CallAfter(show)
+        done.wait()
+        with self._pending_worker_dialogs_lock:
+            self._pending_worker_dialogs.discard(done)
+        return result[0] if result else None
+
+    def _show_authors_favourites(self, story_url, story_path, title):
+        """The library's Author's Favourites: the stories the author of ``story_url`` favourited, as the site keeps them (FanFiction.net's Favorite Stories, AO3's bookmarks, Royal Road's Favorites, Wattpad's reading lists), in the usual list to tick and download. Matt asked for it on 2026-12-01."""
+        from .author_favourites import site_of
+
+        if site_of(story_url) is None:
+            return
+        # A list like this one claims the app as a batch does: one at a time.
+        if self._global_busy:
+            message = (
+                "Busy with another search or batch. Wait for it to finish, "
+                "then try again."
+            )
+            self._log(message)
+            self._announce_now(message)
+            return
+        params = self._snapshot_download_params()
+        self._set_busy(True, kind="download")
+        self._log(f"Looking up the favourites of the author of “{title}”...")
+        threading.Thread(
+            target=self._run_authors_favourites,
+            args=(story_url, story_path, title, params),
+            daemon=True,
+        ).start()
+
+    def _run_authors_favourites(self, story_url, story_path, title, params):
+        """WORKER THREAD for ``_show_authors_favourites``: find the author's page, then show their favourites through ``_run_picker_download``, whose picker hands the busy flag to the batch it starts."""
+        from . import author_favourites
+
+        try:
+            site = author_favourites.site_of(story_url)
+            # Listing pages don't go through FicHub; the site's own
+            # scraper, with any sign-in it has (AO3's for private
+            # bookmarks).
+            scraper = self._scraper_for(
+                story_url, use_fichub=False,
+                ao3_cookie=params.ao3_cookie,
+                ao3_user_agent=params.ao3_user_agent,
+                cf_solve=params.cf_solve,
+            )
+            author_url = author_favourites.author_url_from_file(story_path)
+            if not author_url:
+                author_url = author_favourites.author_url_from_site(story_url, scraper)
+            address = author_favourites.favourites_address(site, author_url) if author_url else ""
+            if not address:
+                reason = f"Could not find who wrote “{title}” on its site."
+                self._log(reason)
+                self._announce_now(reason)
+                return
+            reason = self._run_picker_download(
+                address, scraper, kind=author_favourites.PICKER_KIND[site], params=params,
+            )
+            if reason:
+                self._announce_now(reason)
+        except Exception as exc:  # noqa: BLE001 - said, not raised: this is a worker thread
+            logger.exception("Author's favourites failed for %s", story_url)
+            reason = f"Could not list the author's favourites: {exc}"
+            self._log(reason)
+            self._announce_now(reason)
+        finally:
+            # The picker's batch, when one started, owns the busy flag
+            # now and clears it when it ends (as _run_download's finally).
+            transferred = self._picker_transferred_busy
+            self._picker_transferred_busy = False
+            if not transferred:
+                self._set_busy(False)
+
     def _ask_forum_section(self, forums):
         """Ask which forum section to list, from a worker thread.
 
@@ -4623,6 +4724,10 @@ class MainFrame(wx.Frame):
         picker so the user can choose which works to download before we
         start pulling chapters.
 
+        Returns None once the picker has been shown, or the sentence
+        saying why nothing was (already in the status pane), for a
+        caller that says it aloud.
+
         Blocks the worker thread on a ``threading.Event`` until the
         modal picker resolves. Without that block, the worker's outer
         ``finally`` clause cleared ``_global_busy`` while the picker
@@ -4636,10 +4741,38 @@ class MainFrame(wx.Frame):
             "bookmarks": "bookmarks",
             "readings": "reading list",
             "forum": "forum section",
+            "favourites": "favourite stories",
+            "rr_favourites": "favourites",
+            "wattpad_lists": "reading lists",
         }.get(kind, "author page")
         self._log(f"Fetching {label}: {url}")
         try:
-            if kind == "bookmarks":
+            if kind == "favourites":
+                # A FanFiction.net author's Favorite Stories: a section of
+                # their page the author list reads as well.
+                owner, works = scraper.scrape_author_works(url, include_favorites=True)
+                works = [work for work in works if work.get("section") == "favorites"]
+                title = f"Favourite stories of {owner}"
+            elif kind == "rr_favourites":
+                owner, works = scraper.scrape_favorite_works(url)
+                title = f"Favourites of {owner}"
+            elif kind == "wattpad_lists":
+                # Wattpad has no favourites; its users' reading lists are
+                # what it keeps instead. One list goes straight to its
+                # stories; several are asked about first.
+                owner, lists = scraper.scrape_user_reading_lists(url)
+                if not lists:
+                    reason = f"{owner} has no public reading lists."
+                    self._log(reason)
+                    return reason
+                chosen = lists[0] if len(lists) == 1 else self._ask_reading_list(owner, lists)
+                if chosen is None:
+                    reason = "No reading list chosen; nothing listed."
+                    self._log(f"({reason})")
+                    return reason
+                _list_name, works = scraper.scrape_reading_list_works(chosen["url"])
+                title = f"Reading list: {chosen['name']}"
+            elif kind == "bookmarks":
                 owner, works = scraper.scrape_bookmark_works(url)
                 title = f"Bookmarks: {owner}"
             elif kind == "readings":
@@ -4679,12 +4812,14 @@ class MainFrame(wx.Frame):
                 ]
                 title = f"Stories by {owner}"
         except Exception as exc:
-            self._log(f"Failed to list {label}: {exc}")
-            return
+            reason = f"Failed to list {label}: {exc}"
+            self._log(reason)
+            return reason
 
         if not works:
-            self._log(f"No entries found on this {label}.")
-            return
+            reason = f"No entries found on this {label}."
+            self._log(reason)
+            return reason
         self._log(f"Loaded {len(works)} entries. Showing picker...")
         # What each story is called, so the batch can say which one it is on.
         titles = {
