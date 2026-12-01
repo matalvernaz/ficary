@@ -1,6 +1,6 @@
 """Checking the library for new chapters when Ficary opens.
 
-The maintainer chose this for the library-first main window: when Ficary opens it quietly asks each site how many chapters the stories it has not checked in the last day now have, and says in one line how many stories have new chapters. Nothing is downloaded; Library > Check for Story Updates (Ctrl+U) does that, and finds what the check found without asking the sites again. It takes turns with downloads for each site, stops for Stop, Ctrl+U and closing, and can be switched off in Preferences.
+The maintainer chose this for the library-first main window: when Ficary opens it quietly asks each site how many chapters the stories it has not checked in the last day now have, and says in one line how many stories have new chapters. Nothing is downloaded; Library > Check for Story Updates (Ctrl+U) does that, and finds what the check found without asking the sites again. It takes turns with downloads for each site, stops for Stop, Ctrl+U, closing and installing an update, and can be switched off in Preferences.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ import os
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -485,6 +486,65 @@ class TestTheWindow:
             wx.SafeYield()
         assert cancel.is_set()
         del app
+
+
+class TestInstallingAnUpdate:
+    """The app has to end before the update helper can install. A check
+    still asking FFN about its queued stories, one every few seconds,
+    kept it running and the update waiting for up to two minutes
+    (2026-12-01). These call the window's methods on a stand-in, so they
+    need no display."""
+
+    def stand_in(self, gui):
+        frame = SimpleNamespace(_story_check_cancel=threading.Event())
+        frame._cancel_story_check = lambda: gui.MainFrame._cancel_story_check(frame)
+        return frame
+
+    def test_accepting_an_update_stops_it(self, monkeypatch):
+        pytest.importorskip("wx")
+        from ficary import gui
+
+        class Dialog:
+            def __init__(self, *args):
+                pass
+
+            def Show(self):
+                pass
+
+        monkeypatch.setattr(gui, "_UpdateProgressDialog", Dialog)
+        # The download thread is not started. Only gui's own name for the
+        # threading module is replaced, so no other thread is affected.
+        monkeypatch.setattr(
+            gui, "threading",
+            SimpleNamespace(Event=threading.Event, Thread=lambda *a, **k: SimpleNamespace(start=lambda: None)),
+        )
+        frame = self.stand_in(gui)
+        frame._has_active_background_work = lambda: False
+        frame._save_prefs = lambda: None
+        frame.Disable = lambda: None
+        gui.MainFrame._perform_update(frame, {"tag": "v9.9.9"})
+        assert frame._story_check_cancel.is_set()
+
+    def test_closing_to_install_stops_it_and_the_watchlist_poll(self, monkeypatch):
+        pytest.importorskip("wx")
+        from ficary import gui, self_update
+
+        ended = []
+        monkeypatch.setattr(self_update, "exit_for_helper", lambda: ended.append("exit"))
+        monkeypatch.setattr(self_update, "restart", lambda: ended.append("restart"))
+        polls_stopped = []
+        frame = self.stand_in(gui)
+        frame._save_prefs = lambda: None
+        frame.prefs = SimpleNamespace(flush=lambda: None)
+        frame.Hide = lambda: None
+        frame._detach_log_handlers = lambda: None
+        frame._watchlist_poller = SimpleNamespace(stop=lambda: polls_stopped.append(True))
+        gui.MainFrame._exit_to_apply(frame, "v9.9.9")
+        assert frame._story_check_cancel.is_set()
+        assert polls_stopped == [True]
+        # Windows waits on exit_for_helper; macOS restarts first (a
+        # no-op here) and would never reach it for real.
+        assert ended[-1] == "exit"
 
 
 @needs_display

@@ -2598,7 +2598,7 @@ class MainFrame(wx.Frame):
         from . import self_update
 
         # Refuse to launch the updater while any background work is
-        # active. _update_succeeded calls sys.exit(0) once the download
+        # active. _update_succeeded exits the app once the download
         # is done — by then ZipExtractor.exe is already blocked on our
         # PID, so we can't interactively cancel from there. The only
         # safe interaction point is before download starts. The check
@@ -2615,6 +2615,14 @@ class MainFrame(wx.Frame):
                 self,
             )
             return
+
+        # Stop the launch check for new chapters now, as Stop would. Left
+        # running, it was still asking FFN about its queued stories, one
+        # every few seconds, when the app closed to install, and the
+        # update waited for all of them. Stopped here, it has ended by
+        # the time the download has. If the update is cancelled or fails,
+        # the next launch checks again.
+        self._cancel_story_check()
 
         # Save prefs now so they're on disk before the swap
         try:
@@ -2688,7 +2696,7 @@ class MainFrame(wx.Frame):
         self._close_update_dialog()
         # _perform_update refused to start while work was active, but
         # work can START during the download (the clipboard-watch timer
-        # keeps firing under the modal). sys.exit(0) below bypasses
+        # keeps firing under the modal). The exit below bypasses
         # _on_close's confirmation, so re-check here. Declining is safe:
         # ZipExtractor is blocked on our PID and simply waits until the
         # app is closed normally.
@@ -2754,19 +2762,34 @@ class MainFrame(wx.Frame):
         except Exception:
             pass
         self._detach_log_handlers()
+        # Stop the launch check for new chapters and the watchlist poll,
+        # as destroying the window does on a normal close; this path only
+        # hides the window. A check still asking FFN about its queued
+        # stories kept the process alive, and the update waiting, for
+        # up to two minutes. _perform_update stops the check sooner; the
+        # repair path only gets here. Nothing here may keep the exit
+        # below from happening.
+        try:
+            self._cancel_story_check()
+            poller = getattr(self, "_watchlist_poller", None)
+            if poller is not None:
+                poller.stop()
+        except Exception:
+            pass
+        from . import self_update
         if sys.platform == "darwin":
             # The bundle swap already happened in-process; the original
             # .app path now holds the new version, so execv-ing our own
             # (unchanged) sys.executable path starts the new build.
-            from . import self_update
             self_update.restart()
         # Windows: ZipExtractor.exe has already been spawned (by
         # download_and_replace or retry_pending_update); it's blocked on
         # our PID. Exiting releases its WaitForExit(), after which it
         # overwrites the install and relaunches ficary.exe itself — do
         # NOT call self_update.restart() here, that would race the
-        # helper's relaunch.
-        sys.exit(0)
+        # helper's relaunch. exit_for_helper ends the process within
+        # seconds even if some thread is still busy.
+        self_update.exit_for_helper()
 
     # ── Download ─────────────────────────────────────────────
 

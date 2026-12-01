@@ -29,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -1167,6 +1168,39 @@ def _macos_download_and_swap(update_info, progress_cb=None) -> Path:
 
     shutil.rmtree(workdir, ignore_errors=True)
     return bundle
+
+
+# How long the app gets to end by itself once ZipExtractor is waiting
+# for it, before it is ended outright.
+EXIT_GRACE_S = 5.0
+
+
+def exit_for_helper(grace_s: float = EXIT_GRACE_S) -> None:
+    """Exit so the waiting ZipExtractor can install, within ``grace_s``.
+
+    ``sys.exit`` alone can take minutes. Before the process ends, Python
+    finishes every task already queued on a thread pool, and ZipExtractor
+    waits for the process the whole time, so the update looks frozen. The
+    launch check for new chapters queues one probe per story and FFN
+    answers one every few seconds: in the maintainer's logs, updates
+    started while it ran took 40 seconds to two minutes from closing to
+    the new version starting (2026-11-29 to 2026-12-01), against eight
+    to eleven seconds for most others.
+
+    Callers stop their own work first; this is the backstop for whatever
+    is still running. By then the prefs are flushed, the library index is
+    only ever replaced whole (``atomic_write_text``), and ficary registers
+    no ``atexit`` handlers, so ending outright loses nothing that matters.
+    """
+
+    def end_outright():
+        time.sleep(grace_s)
+        os._exit(0)
+
+    threading.Thread(
+        target=end_outright, name="ficary-exit-backstop", daemon=True,
+    ).start()
+    sys.exit(0)
 
 
 def restart() -> None:

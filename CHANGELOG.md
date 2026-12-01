@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+**Updates no longer wait minutes to install**
+
+* Installing an update could leave the updater waiting one to two
+  minutes before it began. The check for new chapters that runs when
+  Ficary opens went on asking FanFiction.net about every story left on
+  its list, a few seconds apiece, after the window closed, and the
+  update could not start until it was done. Choosing Update Now stops
+  that check, and Ficary now ends within a few seconds of closing to
+  install, whatever else is still running.
+* The update that installs this version is run by the version you have
+  now, so it can still wait the old way. To skip the wait, press Stop
+  downloads (Ctrl+.) before choosing Update Now, or wait for the status
+  line saying whether any stories have new chapters.
+
 ## 2.20.38 — 2026-12-01
 
 **One search window**
