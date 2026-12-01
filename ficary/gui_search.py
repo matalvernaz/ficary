@@ -167,7 +167,8 @@ def _ao3_search_spec():
             ("&Word count:", "word_count"),
         ],
         "checkboxes": [
-            ("&Single-chapter only", "single_chapter"),
+            # Not Alt+S: the Search menu's (see SEARCH_BUTTON_LABEL).
+            ("Si&ngle-chapter only", "single_chapter"),
         ],
     }
 
@@ -297,8 +298,14 @@ def _erotica_search_spec():
 RESULTS_NARROWEST = 400
 
 # The Search button's two labels: it stops the search its own site is running.
-SEARCH_BUTTON_LABEL = "S&earch"
-STOP_SEARCH_BUTTON_LABEL = "Stop S&earch"
+# No button or check box on a tab uses a menu bar letter (F, E, S, L, R,
+# W, V, H): on Windows the tab's letter beats the menu's, so Alt+E pressed
+# Search instead of opening the Edit menu once the search form became a
+# tab of the main window (proven on the Windows runner, 2026-12-01).
+# Labels keep theirs: they only move the cursor, as they always did.
+# tests/test_alt_letters.py holds every tab to it.
+SEARCH_BUTTON_LABEL = "Se&arch"
+STOP_SEARCH_BUTTON_LABEL = "Stop Se&arch"
 
 # Said when a search is asked for while the app is busy, which used to do nothing at all.
 SEARCH_WAITS_MESSAGE = (
@@ -569,7 +576,8 @@ class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
         sizer.Add(self.summary_ctrl, 0, wx.EXPAND | wx.ALL, pad)
 
         dl_row = wx.BoxSizer(wx.HORIZONTAL)
-        self.search_dl_btn = wx.Button(panel, label="Do&wnload Selected")
+        # Not Alt+W, the Watchlist menu's (see SEARCH_BUTTON_LABEL).
+        self.search_dl_btn = wx.Button(panel, label="&Download Selected")
         self.search_dl_btn.Bind(
             wx.EVT_BUTTON, lambda e: self._on_search_download(),
         )

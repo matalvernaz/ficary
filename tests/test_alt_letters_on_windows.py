@@ -1,10 +1,10 @@
-"""Which wins on Windows when a control on a tab and the menu bar have the same Alt letter.
+"""On Windows, the menu bar's Alt letters work from the main window's tabs, and the controls' own letters still work.
 
-wxWidgets' source says a panel's Alt letter is tried before the menu bar's (Windows' dialog manager sees it first), so a control's letter would hide a menu's while that control is on the screen. The Search tab (2026-12-01) puts the search forms, which use most of the menu bar's letters, beside it. This presses real keys on FFN's form, with the cursor in its query box: Alt+S, which only the Search menu has, shows what a menu's letter does; Alt+G, which only the form's Genre box has, shows what a control's letter does; Alt+R, which both the Rating box and the Reader menu have, is the question.
+A control's Alt letter on the tab showing beats the menu bar's: Windows' dialog manager sees the key first. Found here with real key presses on the Windows runner (2026-12-01): with the cursor in FFN's query box, Alt+S opened the Search menu (nothing on the form used S), Alt+G went to the Genre box, and Alt+R went to the Rating box with the Reader menu left shut. With the search form a tab of the main window, Alt+E pressed Search instead of opening the Edit menu.
 
-Two first tries (posting the window the messages for Alt and a letter, then pressing the keys) did nothing at all, not even open a menu for a letter only the menu bar had: a plain yield on Windows hands out no key press while no event loop is running, as the visual walk found, so the presses sat unread. This presses the keys as the walk does, with an event loop running while it waits.
+Matt was asked which way to go; the recommended answer, taken while he was away: buttons and check boxes get letters no menu uses, labels keep theirs (tests/test_alt_letters.py holds every tab to it). So here: Alt+E opens a menu from FFN's form and presses nothing, Alt+A presses Search, Alt+R still goes to Rating, Alt+S opens a menu from AO3's form and leaves Single-chapter only as it was, and Alt+F opens a menu from the Watchlist tab without refreshing it. A press is caught before it does anything, so no search is made and nothing is read from disk.
 
-It reports what happened rather than requiring an answer, since either answer is the fact being looked for.
+Two first tries (posting the window the messages for Alt and a letter, then pressing the keys) did nothing at all: a plain yield on Windows hands out no key press while no event loop is running, as the visual walk found. The keys are pressed as the walk presses them, with an event loop running while it waits.
 """
 
 from __future__ import annotations
@@ -73,13 +73,26 @@ def press_alt_and(letter: str) -> dict:
     pump(2.0)
     look_and_close_any_menu()
     pump(0.3)
-    focused = wx.Window.FindFocus()
-    seen["focus"] = f"{type(focused).__name__} {focused.GetName() if focused else None!r}"
+    seen["focus"] = wx.Window.FindFocus()
     return seen
 
 
+def check_boxes_in(window) -> list:
+    found = []
+    for child in window.GetChildren():
+        if isinstance(child, wx.CheckBox):
+            found.append(child)
+        found.extend(check_boxes_in(child))
+    return found
+
+
+def catch_presses(button, pressed: list, name: str) -> None:
+    """Note a press of ``button`` in ``pressed`` instead of doing what it does: bound last, this handler runs first, and it lets the event go no further."""
+    button.Bind(wx.EVT_BUTTON, lambda event: pressed.append(name))
+
+
 @pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs a desktop")
-def test_which_wins_a_controls_alt_letter_or_the_menu_bars(wx_app):
+def test_menu_letters_open_menus_from_the_tabs_and_control_letters_still_work(wx_app):
     from ficary import gui
 
     frame = gui.MainFrame()
@@ -87,22 +100,51 @@ def test_which_wins_a_controls_alt_letter_or_the_menu_bars(wx_app):
         frame.Show()
         frame.Raise()
         ctypes.windll.user32.SetForegroundWindow(frame.GetHandle())
-        ffn = frame._open_search("ffn").panel_for("ffn")
-        pump(0.5)
-        results = {}
-        for letter, what in (
-            ("s", "the Search menu only"),
-            ("g", "FFN's Genre box only"),
-            ("r", "FFN's Rating box and the Reader menu"),
-        ):
-            ffn.query_ctrl.SetFocus()
+        pressed = []
+
+        def from_(control, letter):
+            control.SetFocus()
             pump(0.3)
-            if wx.Window.FindFocus() is not ffn.query_ctrl:
+            if wx.Window.FindFocus() is not control:
                 pytest.skip("the test machine's window could not take the cursor")
-            results[letter] = (what, press_alt_and(letter))
+            seen = press_alt_and(letter)
+            focused = seen["focus"]
+            print(f"Alt+{letter.upper()} from {control.GetName()!r}: menu opened={seen['menu']}, cursor on {type(focused).__name__} {focused.GetName() if focused else None!r}, pressed so far {pressed}")
+            return seen
+
+        ffn = frame._open_search("ffn").panel_for("ffn")
+        catch_presses(ffn.search_btn, pressed, "Search")
+        pump(0.5)
         print()
-        for letter, (what, seen) in results.items():
-            print(f"Alt+{letter.upper()} ({what}): menu opened={seen['menu']}, cursor on {seen['focus']}")
+
+        seen = from_(ffn.query_ctrl, "e")
+        assert seen["menu"], "Alt+E did not open the Edit menu from FFN's form"
+        assert pressed == []
+
+        seen = from_(ffn.query_ctrl, "a")
+        assert pressed == ["Search"], "Alt+A did not press Search"
+        assert not seen["menu"]
+
+        seen = from_(ffn.query_ctrl, "r")
+        assert isinstance(seen["focus"], wx.Choice) and seen["focus"].GetName() == "Rating", "Alt+R no longer goes to FFN's Rating box"
+        assert not seen["menu"]
+
+        ao3 = frame._open_search("ao3").panel_for("ao3")
+        pump(0.5)
+        boxes = check_boxes_in(ao3)
+        assert boxes, "AO3's form has no check box to watch"
+        before = [box.GetValue() for box in boxes]
+        seen = from_(ao3.query_ctrl, "s")
+        assert seen["menu"], "Alt+S did not open the Search menu from AO3's form"
+        assert [box.GetValue() for box in boxes] == before
+
+        watchlist = frame._show_watchlist_tab()
+        frame._select_tab(frame._watchlist_holder)
+        catch_presses(watchlist.refresh_btn, pressed, "Refresh")
+        pump(0.5)
+        seen = from_(watchlist.list_ctrl, "f")
+        assert seen["menu"], "Alt+F did not open the File menu from the Watchlist tab"
+        assert pressed == ["Search"]
     finally:
         frame._clip_timer.Stop()
         frame.Destroy()

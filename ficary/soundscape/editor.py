@@ -10,7 +10,7 @@ import shutil
 from pathlib import Path
 
 import wx
-from ..gui_layout import fit_to_contents
+from ..gui_layout import WrappingText, fit_to_contents
 
 from .. import portable
 from . import library
@@ -100,6 +100,11 @@ class SoundscapeEditorDialog(wx.Dialog):
         brow.Add(b_save, 0, wx.ALL, 4)
         brow.Add(b_close, 0, wx.ALL, 4)
         right.Add(brow, 0, wx.ALIGN_RIGHT)
+        # What Save did, said here and through the screen reader rather
+        # than in a box to close (2026-12-01).
+        self.status_line = WrappingText(self, label="")
+        self.status_line.SetName("Soundscape editor status")
+        right.Add(self.status_line, 0, wx.EXPAND | wx.ALL, 4)
         root.Add(right, 1, wx.EXPAND)
         self.SetSizer(root)
 
@@ -203,4 +208,10 @@ class SoundscapeEditorDialog(wx.Dialog):
         self._current.reverb_room_size = self.reverb.GetValue() / 100.0
         library.save(self._current)
         self._reload_list()
-        wx.MessageBox("Saved.", "Soundscape", wx.OK | wx.ICON_INFORMATION, self)
+        self._reply(f"Saved {self._current.name}.")
+
+    def _reply(self, text: str) -> None:
+        """Say ``text`` on the status line and through the screen reader, whatever the setting for finished jobs."""
+        self.status_line.SetLabel(text)
+        from ..announce import announce
+        announce(text)

@@ -24,6 +24,17 @@
   1024 by 768 screen with text at 150% (the known limit in 2.20.38).
 * Closing the Add Story window puts the cursor back where it was when
   the window opened, on whichever tab.
+* No button or check box on the tabs uses a menu's Alt letter. On
+  Windows the tab's letter wins, so Alt+E pressed Search instead of
+  opening the Edit menu, and on the Watchlist tab Alt+R pressed Remove
+  Selected. Search is now Alt+A and Download Selected Alt+D on every
+  site, and AO3's Single-chapter only is Alt+N. On the Watchlist tab,
+  Add Story URL is Alt+O, Add Search Alt+C, Remove Selected Alt+M and
+  Run Selected Alt+U; Refresh has no letter, since F5 refreshes. The
+  search forms' labels keep their letters, so Alt+R still goes to
+  Rating, and F10 reaches the menu bar from there. On AO3 and Royal
+  Road a box already uses A (Author, Max pages): Alt+A goes to it
+  first, and to the Search button when pressed again.
 * Known limit: on a 1024 by 768 screen with text at 150%, FFN's search
   form is wider than the screen, and its right-hand end is cut off; a
   screen reader still reaches all of it.
@@ -49,6 +60,15 @@
   or removing one that had already gone, says why on the tab's status
   line. Review Ambiguous Files says it has no more files on its own
   status line once the last is promoted.
+* The reader has a status bar for them, which NVDA+End reads again: No
+  bookmarks yet, Play in Screen reader mode, and the sleep timer being
+  set, asked about or running out. The soundscape editor, the TTS
+  providers dialog and Abandoned Stories have a status line for
+  theirs: what was saved, Piper installed or every voice already
+  downloaded, and what Revive did. Add from URL List says Paste a URL
+  first and Tick at least one on its own status line.
+* Downloading all Piper voices says when it has finished and how many
+  came. Nothing said so before; the buttons just came back on.
 * Questions are still boxes, and so are failures that need something
   done about them.
 

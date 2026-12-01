@@ -150,8 +150,12 @@ class WatchlistPanel(wx.Panel):
         # Button rows. Split into two rows to keep each button visible
         # on narrower screens and to group "add" actions separately from
         # "run / remove" actions for screen-reader flow.
+        # No button here uses a menu bar letter (F, E, S, L, R, W, V, H):
+        # on Windows a tab's letter beats the menu's, so Alt+R pressed
+        # Remove Selected and Alt+F Refresh once this became a tab of the
+        # main window (2026-12-01). tests/test_alt_letters.py holds it.
         add_row = wx.BoxSizer(wx.HORIZONTAL)
-        self.add_story_btn = wx.Button(panel, label="Add &Story URL...")
+        self.add_story_btn = wx.Button(panel, label="Add St&ory URL...")
         self.add_story_btn.SetName("Add story URL watch")
         self.add_story_btn.Bind(
             wx.EVT_BUTTON,
@@ -167,14 +171,14 @@ class WatchlistPanel(wx.Panel):
         )
         add_row.Add(self.add_author_btn, 0, wx.RIGHT, 8)
 
-        self.add_search_btn = wx.Button(panel, label="Add &Search...")
+        self.add_search_btn = wx.Button(panel, label="Add Sear&ch...")
         self.add_search_btn.SetName("Add saved-search watch")
         self.add_search_btn.Bind(wx.EVT_BUTTON, self._on_add_search)
         add_row.Add(self.add_search_btn, 0)
         sizer.Add(add_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
 
         action_row = wx.BoxSizer(wx.HORIZONTAL)
-        self.remove_btn = wx.Button(panel, label="&Remove Selected")
+        self.remove_btn = wx.Button(panel, label="Re&move Selected")
         self.remove_btn.SetName("Remove selected watch")
         self.remove_btn.Bind(wx.EVT_BUTTON, self._on_remove)
         self.remove_btn.Disable()
@@ -191,7 +195,7 @@ class WatchlistPanel(wx.Panel):
         self.run_all_btn.Bind(wx.EVT_BUTTON, lambda e: self._on_run_all())
         action_row.Add(self.run_all_btn, 0, wx.RIGHT, 8)
 
-        self.run_selected_btn = wx.Button(panel, label="Run &Selected")
+        self.run_selected_btn = wx.Button(panel, label="R&un Selected")
         self.run_selected_btn.SetName("Poll selected watch now")
         self.run_selected_btn.Bind(
             wx.EVT_BUTTON, lambda e: self._on_run_selected(),
@@ -199,7 +203,9 @@ class WatchlistPanel(wx.Panel):
         self.run_selected_btn.Disable()
         action_row.Add(self.run_selected_btn, 0, wx.RIGHT, 16)
 
-        self.refresh_btn = wx.Button(panel, label="Re&fresh")
+        # Every letter of "Refresh" is a menu's; F5 refreshes from
+        # anywhere on the tab.
+        self.refresh_btn = wx.Button(panel, label="Refresh")
         self.refresh_btn.SetName("Refresh the watchlist from disk")
         self.refresh_btn.Bind(wx.EVT_BUTTON, lambda e: self._reload())
         action_row.Add(self.refresh_btn, 0, wx.RIGHT, 8)

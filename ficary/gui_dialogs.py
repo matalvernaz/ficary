@@ -1322,6 +1322,12 @@ class TtsProvidersDialog(wx.Dialog):
         btns.Add(cancel, 0)
         sizer.Add(btns, 0, wx.EXPAND | wx.ALL, pad)
 
+        # What the Piper buttons did, said here and through the screen
+        # reader rather than in a box to close (2026-12-01).
+        self.status_line = WrappingText(root, label="")
+        self.status_line.SetName("TTS providers status")
+        sizer.Add(self.status_line, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, pad)
+
         root.SetSizer(sizer)
         outer = wx.BoxSizer(wx.VERTICAL)
         outer.Add(root, 1, wx.EXPAND)
@@ -1457,10 +1463,7 @@ class TtsProvidersDialog(wx.Dialog):
             return
         self._set_piper_buttons(True)
         if ok:
-            wx.MessageBox(
-                "Piper binary installed.",
-                "TTS providers", wx.OK | wx.ICON_INFORMATION, self,
-            )
+            self._reply("Piper binary installed.")
         else:
             wx.MessageBox(
                 PIPER_INSTALL_FAILED_MESSAGE,
@@ -1482,10 +1485,7 @@ class TtsProvidersDialog(wx.Dialog):
             if not _piper.voice_is_downloaded(v.short_name)
         ]
         if not voices:
-            wx.MessageBox(
-                "Every Piper voice is already downloaded.",
-                "TTS providers", wx.OK | wx.ICON_INFORMATION, self,
-            )
+            self._reply("Every Piper voice is already downloaded.")
             return
         confirm = wx.MessageBox(
             f"Download {len(voices)} Piper voices "
@@ -1501,21 +1501,37 @@ class TtsProvidersDialog(wx.Dialog):
                 wx.CallAfter(self._log, msg)
 
         def worker():
+            downloaded = 0
             for v in voices:
                 if not self._alive:
                     return
                 _log_async(f"Piper: downloading {v.short_name}...")
-                _piper.download_voice(v.short_name, log_callback=_log_async)
-            wx.CallAfter(self._after_download_voices)
+                if _piper.download_voice(v.short_name, log_callback=_log_async):
+                    downloaded += 1
+            wx.CallAfter(self._after_download_voices, downloaded, len(voices))
 
         self._set_piper_buttons(False)
         threading.Thread(target=worker, daemon=True).start()
 
-    def _after_download_voices(self) -> None:
+    def _after_download_voices(self, downloaded: int, asked: int) -> None:
         if not self._alive:
             return
         self._set_piper_buttons(True)
         self._refresh_detail(self.list_ctrl.GetSelection())
+        # Nothing said the download had ended: the buttons came back on.
+        if downloaded == asked:
+            self._reply(f"Downloaded all {asked} Piper voices.")
+        else:
+            self._reply(
+                f"Downloaded {downloaded} of {asked} Piper voices. "
+                "The status log says why the others failed."
+            )
+
+    def _reply(self, text: str) -> None:
+        """Say ``text`` on the status line and through the screen reader, whatever the setting for finished jobs. These were boxes to close until Matt asked for fewer (2026-11-30)."""
+        self.status_line.SetLabel(text)
+        from .announce import announce
+        announce(text)
 
     def _on_save(self, event):
         enabled = [
@@ -2466,11 +2482,7 @@ class AddFromUrlListDialog(wx.Dialog):
     def _on_extract(self, event):
         url = (self.url_ctrl.GetValue() or "").strip()
         if not url:
-            wx.MessageBox(
-                "Paste a URL first.",
-                "Add from URL list",
-                style=wx.OK | wx.ICON_INFORMATION, parent=self,
-            )
+            self._reply("Paste a URL first.")
             return
         from . import url_classifier
         ref = url_classifier.classify(url)
@@ -2564,13 +2576,15 @@ class AddFromUrlListDialog(wx.Dialog):
             self.list_ctrl.IsChecked(i)
             for i in range(self.list_ctrl.GetCount())
         ):
-            wx.MessageBox(
-                "Tick at least one fic to enqueue.",
-                "Add from URL list",
-                style=wx.OK | wx.ICON_INFORMATION, parent=self,
-            )
+            self._reply("Tick at least one fic to enqueue.")
             return
         self.EndModal(wx.ID_OK)
+
+    def _reply(self, text: str) -> None:
+        """Say why nothing was done, on the status line and through the screen reader, whatever the setting for finished jobs. These were boxes to close until Matt asked for fewer (2026-11-30)."""
+        self.status_ctrl.SetLabel(text)
+        from .announce import announce
+        announce(text)
 
     # ── Public accessors ───────────────────────────────────────
 

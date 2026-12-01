@@ -435,6 +435,12 @@ class AbandonedStoriesDialog(wx.Dialog):
         btn_row.Add(close_btn, 0)
         sizer.Add(btn_row, 0, wx.EXPAND | wx.ALL, 8)
 
+        # What Revive did, said here and through the screen reader rather
+        # than in a box to close (2026-12-01).
+        self.status_line = WrappingText(panel, label="")
+        self.status_line.SetName("Abandoned stories status")
+        sizer.Add(self.status_line, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+
         self.SetEscapeId(wx.ID_CLOSE)
         panel.SetSizer(sizer)
 
@@ -472,12 +478,15 @@ class AbandonedStoriesDialog(wx.Dialog):
     def _on_revive_selected(self, event: wx.Event) -> None:
         urls = self._selected_urls()
         if not urls:
-            wx.MessageBox(
-                "Select one or more rows first.",
-                "Abandoned stories", wx.OK | wx.ICON_INFORMATION, self,
-            )
+            self._reply("Select one or more rows first.")
             return
         self._do_revive(urls)
+
+    def _reply(self, text: str) -> None:
+        """Say ``text`` on the status line and through the screen reader, whatever the setting for finished jobs. These were boxes to close until Matt asked for fewer (2026-11-30)."""
+        self.status_line.SetLabel(text)
+        from ..announce import announce
+        announce(text)
 
     def _on_revive_all(self, event: wx.Event) -> None:
         if not self._rows:
@@ -507,11 +516,6 @@ class AbandonedStoriesDialog(wx.Dialog):
         if report.revived:
             idx.save()
         self._refresh_rows()
-        wx.MessageBox(
-            report.summary(),
-            "Abandoned stories",
-            wx.OK | wx.ICON_INFORMATION,
-            self,
-        )
+        self._reply(" ".join(report.summary().split()))
 
 

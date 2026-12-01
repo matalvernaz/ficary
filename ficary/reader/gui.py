@@ -76,6 +76,10 @@ class ReaderFrame(wx.Frame):
 
         self._build_menu()
         self._build_ui()
+        # Where a command that did nothing, or a sleep timer, says so: a
+        # screen reader user hears it too (``_reply``), and NVDA reads
+        # the bar again with Insert+End. Boxes to close until 2026-12-01.
+        self.CreateStatusBar()
         self.Bind(wx.EVT_CLOSE, self._on_close)
 
         self._populate_chapter_list()
@@ -297,10 +301,18 @@ class ReaderFrame(wx.Frame):
         self._state.add_bookmark(
             self.source.story_key, name, self._current_chapter, offset, excerpt)
 
+    def _reply(self, text: str) -> None:
+        """Say ``text`` on the status bar and through the screen reader, whatever the setting for finished jobs: it answers a command, or says the sleep timer stopped reading. These were boxes to close until Matt asked for fewer (2026-11-30)."""
+        if not self._alive:
+            return
+        self.SetStatusText(text)
+        from ..announce import announce
+        announce(text)
+
     def _on_list_bookmarks(self, event) -> None:
         marks = self._state.list_bookmarks(self.source.story_key)
         if not marks:
-            wx.MessageBox("No bookmarks yet.", "Bookmarks", wx.OK | wx.ICON_INFORMATION, self)
+            self._reply("No bookmarks yet.")
             return
         with _BookmarksDialog(self, marks) as dlg:
             if dlg.ShowModal() != wx.ID_OK:
@@ -364,10 +376,9 @@ class ReaderFrame(wx.Frame):
 
     def _on_play_pause(self, event) -> None:
         if self.mode.GetSelection() != 1:
-            wx.MessageBox(
+            self._reply(
                 "Switch reading mode to 'App voice' to have Ficary read aloud. "
-                "In 'Screen reader' mode your own screen reader reads the text.",
-                "Reader", wx.OK | wx.ICON_INFORMATION, self)
+                "In 'Screen reader' mode your own screen reader reads the text.")
             return
         if self._live is not None and self._live.is_active():
             if self._paused:
@@ -700,8 +711,7 @@ class ReaderFrame(wx.Frame):
                 return
             minutes = dlg.GetValue()
         used = self._sleep_timer.start(minutes)
-        wx.MessageBox(f"Sleep timer set for {used} minutes.", "Sleep timer",
-                      wx.OK | wx.ICON_INFORMATION, self)
+        self._reply(f"Sleep timer set for {used} minutes.")
 
     def _on_sleep_status(self, event) -> None:
         if self._sleep_timer.active:
@@ -709,7 +719,7 @@ class ReaderFrame(wx.Frame):
             msg = f"Sleep timer active: about {mins} minute(s) remaining."
         else:
             msg = "No sleep timer set."
-        wx.MessageBox(msg, "Sleep timer", wx.OK | wx.ICON_INFORMATION, self)
+        self._reply(msg)
 
     def _on_sleep_expire(self) -> None:
         if not self._alive:
@@ -717,8 +727,7 @@ class ReaderFrame(wx.Frame):
         self._on_stop_tts(None)
         if self._soundscape_session is not None:
             self._soundscape_session.fade_out()
-        wx.MessageBox("Sleep timer expired. Reading stopped.", "Sleep timer",
-                      wx.OK | wx.ICON_INFORMATION, self)
+        self._reply("Sleep timer expired. Reading stopped.")
 
     # ── lifecycle ─────────────────────────────────────────────────
     def _on_close(self, event) -> None:

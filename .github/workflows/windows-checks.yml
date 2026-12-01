@@ -79,11 +79,11 @@ jobs:
           DISPLAY: windows
         run: python -m pytest tests/test_no_library_window.py tests/test_announcements.py::TestTheLibraryUpdate tests/test_new_chapters_at_launch.py -v
 
-      - name: Which wins, a control's Alt letter or the menu bar's
+      - name: Alt letters, the menus' from the tabs and the controls' own
         if: success() || failure()
         env:
           DISPLAY: windows
-        run: python -m pytest tests/test_alt_letters_on_windows.py -v -rP
+        run: python -m pytest tests/test_alt_letters_on_windows.py tests/test_alt_letters.py -v -rP
 
       - name: The main window's tabs, with the real cursor
         if: success() || failure()
