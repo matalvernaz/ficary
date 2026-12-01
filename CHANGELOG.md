@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.21.1 — 2026-12-01
 
 **Stories saved by other programs keep their titles**
 
