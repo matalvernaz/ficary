@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.20.39 — 2026-12-01
 
 **Updates no longer wait minutes to install**
 
