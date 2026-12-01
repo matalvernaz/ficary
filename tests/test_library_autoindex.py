@@ -215,25 +215,29 @@ def test_indexed_file_has_no_skip_reason_path(tmp_path: Path):
 
 
 def test_the_pointer_to_the_library_folder_names_things_that_exist():
-    """The message used to send people to "Settings → Library". There is no
-    Settings menu and no Library page in Preferences, and someone finding
-    their way by a screen reader cannot guess where else to look."""
+    """The message used to send people to "Settings → Library", when there
+    was no Settings menu and no Library page in Preferences, and someone
+    finding their way by a screen reader cannot guess where else to look.
+    Since 2026-12-01 the folder is set on Preferences' Library tab, which
+    Library > Library Settings opens."""
     from ficary.library import scanner
 
     reason = scanner.library_skip_reason(Path("/tmp/story.epub"), "")
-    assert "Settings" not in reason
+    assert "Settings →" not in reason
     assert scanner.LIBRARY_FOLDER_MENU_PATH in reason
     assert scanner.LIBRARY_FOLDER_FIELD_NAME in reason
 
     package = Path(scanner.__file__).resolve().parent.parent
     main_window = (package / "gui.py").read_text(encoding="utf-8")
-    library_window = (package / "library" / "gui.py").read_text(encoding="utf-8")
-    # The menu bar's "Library" menu, its "Library..." item with Ctrl+L,
-    # and the labelled box in the window that item opens.
+    preferences = (package / "preferences.py").read_text(encoding="utf-8")
+    # The menu bar's "Library" menu, its "Library Settings..." item, and
+    # the labelled box on the Preferences tab that item opens.
     assert 'bar.Append(library_menu, "&Library")' in main_window
-    assert '"&Library...\\tCtrl+L"' in main_window
-    assert 'label="Library &folder:"' in library_window
-    assert scanner.LIBRARY_FOLDER_MENU_PATH == "Library > Library... (Ctrl+L)"
+    assert 'f"{LIBRARY_SETTINGS_MENU_LABEL}..."' in main_window
+    assert scanner.LIBRARY_SETTINGS_MENU_LABEL.replace("&", "") == "Library Settings"
+    assert '"Library &folder:"' in preferences
+    assert 'page == "library"' in preferences
+    assert scanner.LIBRARY_FOLDER_MENU_PATH == "Library > Library Settings"
     assert scanner.LIBRARY_FOLDER_FIELD_NAME == "Library folder"
 
 

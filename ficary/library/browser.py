@@ -52,7 +52,7 @@ from ..gui_layout import fit_to_contents
 
 from .. import prefs as _prefs
 from ..gui_help import is_own_destroy, set_help
-from .scanner import IMPORT_EXISTING_FOLDER
+from .scanner import IMPORT_EXISTING_FOLDER, LIBRARY_FOLDER_MENU_PATH
 
 logger = logging.getLogger(__name__)
 
@@ -557,7 +557,7 @@ class LibraryPanel(wx.Panel):
         """Reload from the index shortly, coalescing bursts of requests.
 
         The main window calls this when a download has been indexed and
-        when the Library window finishes a scan or an update. Several
+        when a library job (an import or an update) finishes. Several
         such requests inside :data:`REFRESH_DEBOUNCE_MS` produce one
         :meth:`reload`."""
         self._refresh_later = self._schedule(
@@ -734,9 +734,9 @@ class LibraryPanel(wx.Panel):
             self._enable_actions(False)
             if not self._rows:
                 self._set_summary(
-                    "The library is empty. Set a library folder in the "
-                    f"Library window (Ctrl+L) and use {IMPORT_EXISTING_FOLDER} "
-                    "there, or add a story with File > Add Story."
+                    "The library is empty. Set a library folder in "
+                    f"{LIBRARY_FOLDER_MENU_PATH} and use {IMPORT_EXISTING_FOLDER} "
+                    "on the Library menu, or add a story with File > Add Story."
                 )
             else:
                 self._set_summary("No stories match the current filter.")
@@ -1621,6 +1621,15 @@ class LibraryPanel(wx.Panel):
                 BOX_TITLE, wx.OK | wx.ICON_INFORMATION, self,
             )
             return
+        # Nor beside a library job: a rescan while files are being moved
+        # (Reorganize) takes off the list the stories whose files are on
+        # their way, and one beside an import or update rewrites the
+        # index under it.
+        library_job = getattr(getattr(self._main, "library_jobs", None), "running", None)
+        if library_job is not None:
+            from .jobs import busy_message
+            wx.MessageBox(busy_message(library_job), BOX_TITLE, wx.OK | wx.ICON_INFORMATION, self)
+            return
 
         roots: list[Path] = []
         for key in (_prefs.KEY_LIBRARY_PATH, _prefs.KEY_LIBRARY_ADULT_PATH):
@@ -1632,8 +1641,8 @@ class LibraryPanel(wx.Panel):
                 roots.append(root)
         if not roots:
             wx.MessageBox(
-                "No library folder is configured. Set one in the Library "
-                "window first.",
+                "No library folder is configured. Set one in "
+                f"{LIBRARY_FOLDER_MENU_PATH} first.",
                 BOX_TITLE, wx.OK | wx.ICON_INFORMATION, self,
             )
             return

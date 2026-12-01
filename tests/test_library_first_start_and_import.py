@@ -128,61 +128,61 @@ class TestTheMenuAndTheButton:
             frame._clip_timer.Stop()
             frame.Destroy()
 
-    def test_the_menu_item_opens_the_library_window_and_starts_the_import(self, wx_app, monkeypatch):
+    def test_the_menu_item_starts_the_import(self, wx_app, monkeypatch):
+        """It opened the Library window and pressed its button; the import runs from the menu now (2026-12-01)."""
         frame = window_with_settings(monkeypatch, {})
         started = []
         try:
-            from ficary.library.gui import LibraryFrame
-
-            monkeypatch.setattr(LibraryFrame, "_on_scan", lambda self, event: started.append(True))
+            monkeypatch.setattr(frame.library_jobs, "import_folder", lambda: started.append(True))
             item_id = frame.GetMenuBar().FindMenuItem("Library", "Import Existing Folder...")
             assert item_id != wx.NOT_FOUND
             frame.ProcessEvent(wx.CommandEvent(wx.wxEVT_MENU, item_id))
-            assert frame._library_frame is not None
             assert started == [True]
         finally:
-            if frame._library_frame is not None:
-                frame._library_frame.Destroy()
             frame._clip_timer.Stop()
             frame.Destroy()
 
-    def test_the_library_windows_button_is_renamed_with_a_free_shortcut(self, wx_app, monkeypatch):
+    def test_the_import_has_a_letter_of_its_own_on_the_library_menu(self, wx_app, monkeypatch):
+        """Was the Library window's button with a free shortcut; that window's commands are this menu's now."""
         frame = window_with_settings(monkeypatch, {})
         try:
-            from ficary.library.gui import LibraryFrame
-
-            library = LibraryFrame(frame, frame.prefs)
-            try:
-                assert library.scan_btn.GetLabel() == "&Import Existing Folder"
-                letters = []
-                for child in library.GetChildren()[0].GetChildren():
-                    label = child.GetLabel() if hasattr(child, "GetLabel") else ""
-                    if "&" in label:
-                        letters.append(label[label.index("&") + 1].lower())
-                assert letters.count("i") == 1
-            finally:
-                library.Destroy()
+            bar = frame.GetMenuBar()
+            menu = bar.GetMenu(bar.FindMenu("Library"))
+            labels = [item.GetItemLabel() for item in menu.GetMenuItems() if not item.IsSeparator()]
+            assert "&Import Existing Folder..." in labels
+            letters = [label[label.index("&") + 1].lower() for label in labels if "&" in label]
+            assert letters.count("i") == 1
+            assert len(letters) == len(set(letters)), labels
         finally:
             frame._clip_timer.Stop()
             frame.Destroy()
 
-    def test_an_import_already_running_is_not_started_twice(self, wx_app, monkeypatch):
+    def test_an_import_already_running_is_not_started_twice(self, wx_app, monkeypatch, tmp_path):
+        import threading
+        import time
+        import types
+
         frame = window_with_settings(monkeypatch, {})
         try:
-            from ficary.library.gui import LibraryFrame
-
-            library = LibraryFrame(frame, frame.prefs)
+            jobs = frame.library_jobs
             started = []
-            monkeypatch.setattr(library, "_on_scan", lambda event: started.append(True))
-            try:
-                library.scan_btn.Disable()
-                library.trigger_import()
-                assert started == []
-                library.scan_btn.Enable()
-                library.trigger_import()
-                assert started == [True]
-            finally:
-                library.Destroy()
+            said = []
+            nothing_found = types.SimpleNamespace(total_files=0, identified_via_url=0, ambiguous=0, errors=0, error_files=[])
+            monkeypatch.setattr(jobs, "_library_root", lambda: tmp_path)
+            monkeypatch.setattr("ficary.library.jobs.scan", lambda root, recursive=True: started.append(True) or nothing_found)
+            monkeypatch.setattr(frame, "_log_as_is", said.append)
+            jobs._running = "import"
+            assert jobs.import_folder() is False
+            assert started == []
+            assert said[-1].endswith("is still running. Try again when it has finished.")
+            jobs._running = None
+            assert jobs.import_folder() is True
+            for _ in range(100):
+                if started:
+                    break
+                time.sleep(0.02)
+            assert started == [True]
+            assert threading.active_count() >= 1
         finally:
             frame._clip_timer.Stop()
             frame.Destroy()

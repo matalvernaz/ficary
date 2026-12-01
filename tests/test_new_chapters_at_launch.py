@@ -460,18 +460,18 @@ class TestTheWindow:
         window._on_stop()
         assert window._story_check_cancel.is_set()
 
-    def test_the_library_windows_update_stops_it(self, window, monkeypatch, tmp_path):
-        from ficary.library import gui as library_gui
+    def test_the_library_update_stops_it(self, window, monkeypatch, tmp_path):
+        """It was the Library window's update; it runs from the Library menu now (2026-12-01)."""
+        from ficary.library import jobs as library_jobs
 
-        monkeypatch.setattr(library_gui.threading, "Thread", lambda *a, **k: type("NotStarted", (), {"start": lambda self: None})())
-        library = library_gui.LibraryFrame(window, window.prefs)
+        monkeypatch.setattr(library_jobs.threading, "Thread", lambda *a, **k: type("NotStarted", (), {"start": lambda self: None})())
+        library = window.library_jobs
         try:
-            monkeypatch.setattr(library, "_current_path", lambda: tmp_path)
-            library._on_check_updates(None)
+            monkeypatch.setattr(library, "_library_root", lambda: tmp_path)
+            library.check_updates()
             assert window._story_check_cancel.is_set()
         finally:
-            library._update_running = False
-            library.Destroy()
+            library._running = None
 
     def test_closing_the_window_stops_it(self, monkeypatch):
         wx = pytest.importorskip("wx")

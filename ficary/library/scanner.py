@@ -42,14 +42,17 @@ def _owning_root(
     return None
 
 
-# Where the library folder is set, in the words on the screen: the menu
-# item that opens the library window, and the label of the box in it.
-# tests/test_library_autoindex.py checks both against the windows'
-# own source, so renaming either without updating these fails a test.
-LIBRARY_FOLDER_MENU_PATH = "Library > Library... (Ctrl+L)"
+# Where the library folder is set, in the words on the screen: the Library
+# menu's item that opens Preferences on its Library tab, and the label of
+# the box there. It was the Library window (Ctrl+L) until that went
+# (2026-12-01). tests/test_library_autoindex.py checks these against the
+# menu's and the tab's own source, so renaming either without updating
+# these fails a test.
+LIBRARY_SETTINGS_MENU_LABEL = "Library &Settings"
+LIBRARY_FOLDER_MENU_PATH = "Library > Library Settings"
 LIBRARY_FOLDER_FIELD_NAME = "Library folder"
-# The Library window's button and the Library menu item that read the
-# library folder into the index. It was "Scan Library".
+# The Library menu item that reads the library folder into the index. It
+# was "Scan Library", a button in the Library window.
 IMPORT_EXISTING_FOLDER = "Import Existing Folder"
 
 
@@ -78,10 +81,9 @@ def library_skip_reason(
     ]
     if not roots:
         # The pointer has to name things that exist. It used to say
-        # "Settings → Library", and there is no Settings menu and no
-        # Library page in Preferences: the folder is set in the library
-        # window. The command line has no option for it, so the same
-        # words serve there.
+        # "Settings → Library" when there was no Settings menu and no
+        # Library page in Preferences. The command line has no option
+        # for it, so the same words serve there.
         return (
             "Not added to library index — no library folder is configured. "
             f"Set one in the desktop app under {LIBRARY_FOLDER_MENU_PATH}, "

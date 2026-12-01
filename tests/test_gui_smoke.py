@@ -209,16 +209,17 @@ def test_watchlist_frame_roundtrip(wx_app):
         frame.Destroy()
 
 
-def test_library_frame_roundtrip(wx_app):
-    """LibraryFrame's prefs argument is required — a refactor that
+def test_library_jobs_roundtrip(wx_app):
+    """The library's jobs (the Library window's, until 2026-12-01) are
+    made with the main window and read its settings — a refactor that
     flips to lazy ``self.prefs`` in MainFrame would break this."""
     from ficary.gui import MainFrame
-    from ficary.library.gui import LibraryFrame
 
     frame = MainFrame()
     try:
-        lf = LibraryFrame(frame, frame.prefs)
-        lf.Destroy()
+        assert frame.library_jobs._prefs is frame.prefs
+        assert frame.library_jobs._main is frame
+        assert frame.library_jobs.running is None
     finally:
         frame.Destroy()
 
@@ -466,33 +467,33 @@ def test_hide_add_story_refocuses_library(wx_app):
         frame.Destroy()
 
 
-def test_library_window_scan_refreshes_embedded_list(wx_app, monkeypatch):
-    """A scan/update run from the separate Library window must reload the
-    main window's embedded list, or that list keeps showing its startup
-    snapshot (blank story_updated, missing new stories) — which reads as
-    "the update-date sort doesn't work" because the column is empty."""
+def test_library_import_and_update_refresh_embedded_list(wx_app, monkeypatch):
+    """An import or update must reload the main window's embedded list,
+    or that list keeps showing its startup snapshot (blank story_updated,
+    missing new stories) — which reads as "the update-date sort doesn't
+    work" because the column is empty. (They ran from the Library window
+    until 2026-12-01, whose closing was a backstop refresh; the jobs
+    refresh it themselves, and so does changing the library folders in
+    Preferences.)"""
+    import threading
+
     from ficary.gui import MainFrame
-    from ficary.library.gui import LibraryFrame
 
     frame = MainFrame()
-    lib = LibraryFrame(frame, frame.prefs)
+    lib = frame.library_jobs
     try:
         calls = {"n": 0}
         monkeypatch.setattr(
             frame, "_refresh_library_panel",
             lambda: calls.__setitem__("n", calls["n"] + 1),
         )
-        # Scan completion notifies the main window.
-        lib._scan_finished([])
+        # Import completion notifies the main window.
+        lib._import_finished([])
         assert calls["n"] == 1
         # Update completion does too.
-        lib._update_finished()
+        lib._update_finished(threading.Event())
         assert calls["n"] == 2
-        # And closing the window is a backstop refresh.
-        frame._notify_library_frame_closed()
-        assert calls["n"] == 3
     finally:
-        lib.Destroy()
         frame.Destroy()
 
 
@@ -592,34 +593,32 @@ def test_updating_a_file_does_not_change_saved_download_settings(
 
 def test_update_covers_main_and_adult_roots(wx_app):
     """Check-for-Updates probes the separate adult root, not just the
-    main library. _update_roots is the seam that decides which roots the
+    main library. LibraryJobs._roots is the seam that decides which roots the
     per-root probe loop visits."""
     import tempfile
+    import types
     from pathlib import Path
-    from ficary.gui import MainFrame
-    from ficary.library.gui import LibraryFrame
+    from ficary import prefs as prefs_module
+    from ficary.library.jobs import LibraryJobs
 
-    frame = MainFrame()
-    lf = LibraryFrame(frame, frame.prefs)
-    try:
-        main = tempfile.mkdtemp()
-        adult = tempfile.mkdtemp()
-        lf.path_ctrl.SetValue(main)
-        lf.adult_path_ctrl.SetValue(adult)
-        roots = [str(r) for r in lf._update_roots(Path(main))]
-        assert str(Path(main)) in roots
-        assert str(Path(adult)) in roots
+    settings = {}
+    prefs = types.SimpleNamespace(get=lambda key, default=None: settings.get(key, default))
+    lf = LibraryJobs(types.SimpleNamespace(), prefs)
+    main = tempfile.mkdtemp()
+    adult = tempfile.mkdtemp()
+    settings[prefs_module.KEY_LIBRARY_PATH] = main
+    settings[prefs_module.KEY_LIBRARY_ADULT_PATH] = adult
+    roots = [str(r) for r in lf._roots(Path(main))]
+    assert str(Path(main)) in roots
+    assert str(Path(adult)) in roots
 
-        # No adult root configured → main only, no phantom entry.
-        lf.adult_path_ctrl.SetValue("")
-        assert lf._update_roots(Path(main)) == [Path(main)]
+    # No adult root configured → main only, no phantom entry.
+    settings[prefs_module.KEY_LIBRARY_ADULT_PATH] = ""
+    assert lf._roots(Path(main)) == [Path(main)]
 
-        # Adult path equal to main (or a non-existent dir) isn't added twice.
-        lf.adult_path_ctrl.SetValue(main)
-        assert lf._update_roots(Path(main)) == [Path(main)]
-    finally:
-        lf.Destroy()
-        frame.Destroy()
+    # Adult path equal to main (or a non-existent dir) isn't added twice.
+    settings[prefs_module.KEY_LIBRARY_ADULT_PATH] = main
+    assert lf._roots(Path(main)) == [Path(main)]
 
 
 def test_announce_label_updates_label_and_accessible_name(wx_app):

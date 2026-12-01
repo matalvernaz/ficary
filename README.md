@@ -191,14 +191,21 @@ A quick tour of the menus:
 - **Edit** — Preferences (Ctrl+,) and Optional Features.
 - **Search** — find stories without leaving the app; see the next
   section.
-- **Library** — the Library window (Ctrl+L), Import Existing Folder to
-  read stories already in your library folder into the list, including
-  ones Ficary didn't download, Rescan Library Folders to read the
-  folders again and take off the list any story whose file has gone,
-  Download New Chapters (Ctrl+Shift+N) for the stories already known to
-  have them, and a one-keystroke "check everything for new chapters"
-  (Ctrl+U). The list of everything you've downloaded is the main window
-  itself.
+- **Library** — the list of everything you've downloaded is the main
+  window itself, and Go to Story List (Ctrl+L) puts the cursor on it.
+  Import Existing Folder reads stories already in your library folder
+  into the list, including ones Ficary didn't download; Rescan Library
+  Folders reads the folders again and takes off the list any story
+  whose file has gone. Download New Chapters (Ctrl+Shift+N) fetches the
+  stories already known to have them, and Check All Stories for Updates
+  (Ctrl+U) checks everything in one keystroke; Check for Updates with
+  Options does it with Force recheck or Fresh copies, and Stop Library
+  Update stops one without stopping your other downloads. Reorganize
+  Library, Review Ambiguous Files and Manage Abandoned Stories
+  (Ctrl+Shift+A) are here too, and Library Settings sets the library
+  folder and how files are named (the Library tab of Preferences). One
+  of these runs at a time, and each reports in the status pane and the
+  status bar.
 - **Reader** — read a downloaded story inside the app (Ctrl+R), and
   build ambient soundscapes for it.
 - **Watchlist** — follow stories, authors, or searches and get told
@@ -326,10 +333,10 @@ the same.
 Point Ficary at a folder of downloaded stories and it becomes a
 library: every story is indexed with its title, author, fandom, and
 source, and a set of tools builds on top of that. Set your library
-folder in the Library window (Ctrl+L), then read it in once with
-**Library → Import Existing Folder** (the same button is in the Library
-window, or run `ficary --scan-library ~/Fanfic`). That also picks up
-stories Ficary didn't download.
+folder in **Library → Library Settings**, then read it in once with
+**Library → Import Existing Folder** (or run
+`ficary --scan-library ~/Fanfic`). That also picks up stories Ficary
+didn't download.
 
 ### Browsing
 
@@ -364,7 +371,7 @@ fandoms.
 
 Adult-site downloads can go to a completely separate folder — a
 different drive, an unsynced or encrypted location, wherever. Set
-"Adult library folder" in the Library window. The story list
+"Adult library folder" in Library → Library Settings. The story list
 keeps adult titles hidden until you tick "Show adult", and Scan
 Library covers both folders in one pass.
 
@@ -390,10 +397,10 @@ Library covers both folders in one pass.
 - **Give up on dead WIPs.** Ficary can mark unfinished stories that
   haven't changed in a long time (two years, say) as abandoned, so
   update runs stop wasting time on them. If the author comes back,
-  revive the story and it's checked again. The Library window has a
-  "Manage abandoned..." list for reviewing and reviving; the same
-  works from the command line (`--list-abandoned`,
-  `--revive-abandoned`).
+  revive the story and it's checked again. Set how long in Library →
+  Library Settings; Library → Manage Abandoned Stories (Ctrl+Shift+A)
+  lists them for reviewing and reviving; the same works from the
+  command line (`--list-abandoned`, `--revive-abandoned`).
 - **Large libraries** have extra speed levers — see
   [Using the command line](#using-the-command-line).
 

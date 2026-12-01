@@ -682,7 +682,9 @@ def status_bar_during_the_note_check(window):
     window.GetStatusBar().refresh()
 
 
-# The main window, the Add Story window and the Library window.
+# The main window and the Add Story window. (The Library window went on
+# 2026-12-01: its settings are a page of Preferences, below, and its update
+# options are the Check for Updates with Options dialog.)
 walk("main-window", lambda: main_window, keep=True, then=status_bar_during_the_note_check)
 try:
     story_menu(main_window)
@@ -692,17 +694,15 @@ except Exception:
     report.append("main-window-story-menu: FAILED\n" + traceback.format_exc(limit=4))
 walk("add-story-window", lambda: main_window.add_story_frame, keep=True, then=audiobook_format)
 main_window.add_story_frame.Hide()
-main_window._on_library_menu(None)
-settle()
-walk("library-window", lambda: main_window._library_frame, keep=True)
 
 # The library's own windows and dialogs.
 from ficary.library.browser import LibraryBrowserFrame  # noqa: E402
-from ficary.library.gui import AbandonedStoriesDialog, ReorganizePreviewDialog, ReviewDialog  # noqa: E402
+from ficary.library.gui import AbandonedStoriesDialog, ReorganizePreviewDialog, ReviewDialog, UpdateOptionsDialog  # noqa: E402
 from ficary.library.index import LibraryIndex  # noqa: E402
 from ficary.library.reorganizer import MoveOp  # noqa: E402
 
-library_window = main_window._library_frame
+library_window = main_window
+walk("update-options", lambda: UpdateOptionsDialog(main_window))
 walk("library-browser", lambda: LibraryBrowserFrame(main_window, main_window.prefs))
 walk("reorganize-preview", lambda: ReorganizePreviewDialog(library_window, root=library_root, moves=[
     MoveOp(source=books[0], target=library_root / "Harry Potter" / books[0].name, source_url="https://www.fanfiction.net/s/1001/1/"),
@@ -939,7 +939,6 @@ folder_window_on_windows()
 
 (output / "sizes.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
 print("\n".join(report))
-library_window.Destroy()
 main_window._clip_timer.Stop()
 main_window.Destroy()
 settle(0.3)

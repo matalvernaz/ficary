@@ -35,12 +35,19 @@ from wx.lib import scrolledpanel
 
 from . import attribution as _attribution_module
 from . import prefs as _p
+from .library import template as _library_template
 
 
 logger = logging.getLogger(__name__)
 
 
 _FORMAT_CHOICES = ["epub", "html", "txt", "audio"]
+
+# Under the Library tab's path template.
+_TEMPLATE_HINT = (
+    "Placeholders: {fandom} {title} {author} {ext} {rating} {status}. "
+    "Forward slashes separate path components."
+)
 
 # HTML title-page layouts for the "Default HTML layout" choice. Values
 # mirror exporters.HTML_STYLES; the parallel labels are what the
@@ -148,7 +155,8 @@ class PreferencesDialog(wx.Dialog):
     for syncing live UI controls after OK — see ``apply_to_main_frame``.
     """
 
-    def __init__(self, parent, prefs, main_frame=None):
+    def __init__(self, parent, prefs, main_frame=None, *, page=None):
+        """``page`` names a tab to open on ("library", for Library > Library Settings); the first tab otherwise."""
         super().__init__(
             parent, title="Preferences",
             size=(640, 520),
@@ -163,6 +171,8 @@ class PreferencesDialog(wx.Dialog):
         self._build_ui()
         self._load_values()
         fit_to_contents(self, (640, 520))
+        if page == "library":
+            self.notebook.SetSelection(self._library_page_number)
         self.Centre()
 
     # ── UI construction ─────────────────────────────────────────
@@ -173,6 +183,9 @@ class PreferencesDialog(wx.Dialog):
 
         self.notebook = wx.Notebook(panel)
         self.notebook.AddPage(self._build_general_tab(), "&General")
+        # What the Library window set until it went (2026-12-01).
+        self._library_page_number = self.notebook.GetPageCount()
+        self.notebook.AddPage(self._build_library_tab(), "L&ibrary")
         self.notebook.AddPage(self._build_downloads_tab(), "&Downloads")
         self.notebook.AddPage(self._build_audiobook_tab(), "&Audiobook")
         self.notebook.AddPage(self._build_audiobookshelf_tab(), "Audio&bookshelf")
@@ -235,8 +248,8 @@ class PreferencesDialog(wx.Dialog):
         self._add_help_text(
             sizer, panel,
             "Downloads are saved to your library folder and sorted into "
-            "fandom subfolders. Set it in the Library window (Ctrl+L), "
-            "along with the optional separate adult-library folder.",
+            "fandom subfolders. Set it on the Library tab, along with the "
+            "optional separate adult-library folder.",
         )
 
         # Filename template
@@ -752,6 +765,117 @@ class PreferencesDialog(wx.Dialog):
         panel.setup_scrolling()
         return panel
 
+    def _build_library_tab(self):
+        """The library's settings, which were the Library window's (Ctrl+L) until that window went (2026-12-01). Its jobs are on the Library menu; this tab is what Library > Library Settings opens."""
+        panel = _ScrollingPage(self.notebook)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+
+        self._add_help_text(
+            sizer, panel,
+            "Where your stories are kept, and how their files are named "
+            "and foldered. Import Existing Folder, Check All Stories for "
+            "Updates, Reorganize Library and the rest are on the Library "
+            "menu.",
+        )
+
+        # Each label is made before its box and the box before its button:
+        # Windows names a box after the label made just before it.
+        row, self.library_path_ctrl = self._labeled_row(
+            panel, "Library &folder:", lambda p: wx.TextCtrl(p),
+            help_text=(
+                "The main folder Ficary keeps your stories in. New "
+                "downloads are filed into fandom subfolders here."
+            ),
+        )
+        self.library_path_ctrl.SetName("Library folder")
+        browse = wx.Button(panel, label="&Browse...")
+        browse.SetName("Browse for the library folder")
+        browse.SetHelpText("Pick the library folder with a folder chooser.")
+        browse.Bind(
+            wx.EVT_BUTTON,
+            lambda event: self._choose_folder_into(self.library_path_ctrl, "Choose library folder"),
+        )
+        row.Add(browse, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 6)
+        sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
+
+        row, self.library_adult_path_ctrl = self._labeled_row(
+            panel, "A&dult library folder (optional):", lambda p: wx.TextCtrl(p),
+            help_text=(
+                "Optional separate location for adult-only downloads "
+                "(Literotica, AFF, etc.). When set, those stories are saved "
+                "here instead of an Adult subfolder inside your main "
+                "library, and the story list shows or hides them on their "
+                "own. Leave blank to keep them under <library>/Adult."
+            ),
+        )
+        self.library_adult_path_ctrl.SetName("Adult library folder")
+        adult_browse = wx.Button(panel, label="Bro&wse...")
+        adult_browse.SetName("Browse for the adult library folder")
+        adult_browse.SetHelpText("Pick the separate adult-library folder with a folder chooser.")
+        adult_browse.Bind(
+            wx.EVT_BUTTON,
+            lambda event: self._choose_folder_into(self.library_adult_path_ctrl, "Choose separate adult-library folder"),
+        )
+        row.Add(adult_browse, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 6)
+        sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
+
+        row, self.library_template_ctrl = self._labeled_row(
+            panel, "Path &template:", lambda p: wx.TextCtrl(p),
+            help_text=(
+                "How files are named and foldered inside the library, using "
+                "fields like {fandom}, {title}, {author}, and {ext}. Use "
+                "Reset to restore the default."
+            ),
+        )
+        self.library_template_ctrl.SetName("Path template")
+        reset = wx.Button(panel, label="&Reset")
+        reset.SetName("Reset the path template")
+        reset.SetHelpText("Restore the default path template.")
+        reset.Bind(wx.EVT_BUTTON, lambda event: self.library_template_ctrl.SetValue(_library_template.DEFAULT_TEMPLATE))
+        row.Add(reset, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 6)
+        sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
+        self._add_help_text(sizer, panel, _TEMPLATE_HINT)
+
+        row, self.library_misc_ctrl = self._labeled_row(
+            panel, "&Miscellaneous folder name:", lambda p: wx.TextCtrl(p),
+            help_text=(
+                "Folder name for stories whose fandom can't be determined, "
+                "or crossovers that span several fandoms. Defaults to Misc."
+            ),
+        )
+        self.library_misc_ctrl.SetName("Miscellaneous folder name")
+        sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
+
+        # A whole number of days; 9999 (about 27 years) is past the point
+        # where anyone would want a story checked.
+        row, self.library_abandoned_ctrl = self._labeled_row(
+            panel, "Mark WIPs as &abandoned after (days; 0 = off):",
+            lambda p: wx.SpinCtrl(p, min=0, max=9999, initial=0),
+            help_text=(
+                "When Import Existing Folder runs, unfinished stories whose "
+                "file hasn't changed in this many days are marked abandoned "
+                "and skipped in later update checks. Set 0 to turn this "
+                "off. Around 730 (two years) is a reasonable starting point. "
+                "Library > Manage Abandoned Stories (Ctrl+Shift+A) brings "
+                "them back."
+            ),
+        )
+        self.library_abandoned_ctrl.SetName("Abandoned-after threshold in days")
+        sizer.Add(row, 0, wx.ALL, 6)
+
+        panel.SetSizer(sizer)
+        panel.setup_scrolling()
+        return panel
+
+    def _choose_folder_into(self, ctrl, title) -> None:
+        """A folder chooser for one of the Library tab's folders, starting at the one in the box."""
+        # No fallback to the home folder: on frozen builds that is the
+        # program's own folder, so the chooser opened inside it. An empty
+        # start lets the system pick a sensible place.
+        with wx.DirDialog(self, title, defaultPath=ctrl.GetValue() or "") as dlg:
+            if dlg.ShowModal() == wx.ID_OK:
+                ctrl.SetValue(dlg.GetPath())
+
     def _build_watchlist_tab(self):
         panel = _ScrollingPage(self.notebook)
         sizer = wx.BoxSizer(wx.VERTICAL)
@@ -842,6 +966,21 @@ class PreferencesDialog(wx.Dialog):
 
     def _load_values(self):
         """Populate every control from the current prefs snapshot."""
+        # Library
+        self.library_path_ctrl.SetValue(self.prefs.get(_p.KEY_LIBRARY_PATH, "") or "")
+        self.library_adult_path_ctrl.SetValue(self.prefs.get(_p.KEY_LIBRARY_ADULT_PATH, "") or "")
+        self.library_template_ctrl.SetValue(
+            self.prefs.get(_p.KEY_LIBRARY_PATH_TEMPLATE) or _library_template.DEFAULT_TEMPLATE
+        )
+        self.library_misc_ctrl.SetValue(
+            self.prefs.get(_p.KEY_LIBRARY_MISC_FOLDER) or _library_template.DEFAULT_MISC_FOLDER
+        )
+        try:
+            days = int(self.prefs.get(_p.KEY_LIBRARY_ABANDONED_AFTER_DAYS) or "0")
+        except (TypeError, ValueError):
+            days = 0
+        self.library_abandoned_ctrl.SetValue(max(0, days))
+
         # General
         self.name_template_ctrl.SetValue(
             self.prefs.get(_p.KEY_NAME_TEMPLATE) or ""
@@ -1015,6 +1154,16 @@ class PreferencesDialog(wx.Dialog):
         )
         self.prefs.set_bool(
             _p.KEY_CONFIRM_CANCEL_ON_CLOSE, self.confirm_close_ctrl.GetValue(),
+        )
+
+        # Library
+        self.prefs.set(_p.KEY_LIBRARY_PATH, self.library_path_ctrl.GetValue().strip())
+        self.prefs.set(_p.KEY_LIBRARY_ADULT_PATH, self.library_adult_path_ctrl.GetValue().strip())
+        self.prefs.set(_p.KEY_LIBRARY_PATH_TEMPLATE, self.library_template_ctrl.GetValue())
+        self.prefs.set(_p.KEY_LIBRARY_MISC_FOLDER, self.library_misc_ctrl.GetValue())
+        self.prefs.set(
+            _p.KEY_LIBRARY_ABANDONED_AFTER_DAYS,
+            str(int(self.library_abandoned_ctrl.GetValue())),
         )
 
         # Downloads

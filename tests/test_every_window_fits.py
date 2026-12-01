@@ -134,8 +134,6 @@ def main_window(wx_app, tmp_path):
     frame.made_up_books = books
     yield frame
     frame._clip_timer.Stop()
-    if frame._library_frame:
-        frame._library_frame.Destroy()
     frame.Destroy()
     _settle(wx)
 
@@ -161,7 +159,7 @@ def _open(name, main):
     from ficary import gui, gui_dialogs, gui_watchlist
     from ficary.gui_search import SearchWindow
     from ficary.library.browser import LibraryBrowserFrame
-    from ficary.library.gui import AbandonedStoriesDialog, LibraryFrame, ReorganizePreviewDialog, ReviewDialog
+    from ficary.library.gui import AbandonedStoriesDialog, ReorganizePreviewDialog, ReviewDialog, UpdateOptionsDialog
     from ficary.library.index import LibraryIndex
     from ficary.library.reorganizer import MoveOp
     from ficary.preferences import PreferencesDialog
@@ -173,7 +171,8 @@ def _open(name, main):
     voice_map = SimpleNamespace(mapping={}, save=lambda: None)
     makers = {
         "add story": lambda: main.add_story_frame,
-        "library": lambda: LibraryFrame(main, main.prefs),
+        "update options": lambda: UpdateOptionsDialog(main),
+        "preferences on its library tab": lambda: PreferencesDialog(main, main.prefs, main_frame=main, page="library"),
         "library browser": lambda: LibraryBrowserFrame(main, main.prefs),
         "reorganize preview": lambda: ReorganizePreviewDialog(main, root=root, moves=[MoveOp(source=books[0], target=root / "Original" / books[0].name, source_url="https://www.fanfiction.net/s/1/1/")]),
         "review ambiguous": lambda: ReviewDialog(main, idx=LibraryIndex.load(), root=root, untrackable=[{"relpath": "Misc/Some Old Download.epub", "title": "Some Old Download", "author": "Unknown"}]),
@@ -201,7 +200,7 @@ def _open(name, main):
 
 
 WINDOWS = [
-    "add story", "library", "library browser", "reorganize preview", "review ambiguous", "abandoned stories",
+    "add story", "update options", "preferences on its library tab", "library browser", "reorganize preview", "review ambiguous", "abandoned stories",
     "preferences", "story picker", "multi picker", "series parts", "optional features", "tts providers",
     "ai settings", "add from url list", "voice preview", "update progress", "watchlist", "add url watch",
     "add search watch", "reader", "bookmarks", "soundscape editor",
@@ -388,31 +387,6 @@ def test_a_window_that_fits_is_left_where_it_is(wx_app):
         assert frame.GetRect() == wx.Rect(100, 50, 700, 500)
     finally:
         frame.Destroy()
-
-
-@needs_display
-def test_the_library_window_lays_itself_out_without_waiting_to_be_resized(main_window, monkeypatch):
-    """Adding a status bar sizes a window's panel at once; on Windows that came before the Library window's controls had a sizer, nothing sized the panel again until the window was resized, and every control sat on top of the others in the top left-hand corner. Linux sizes the panel again when the window is shown, so this does what Windows does at the status bar."""
-    from ficary.library import gui as library_gui
-    from ficary.library.gui import LibraryFrame
-
-    real_status_bar = library_gui.add_activity_status_bar
-
-    def status_bar_as_on_windows(frame):
-        bar = real_status_bar(frame)
-        panel = frame.GetChildren()[0]
-        panel.SetSize(frame.GetClientSize())
-        return bar
-
-    monkeypatch.setattr(library_gui, "add_activity_status_bar", status_bar_as_on_windows)
-    window = LibraryFrame(main_window, main_window.prefs)
-    try:
-        panel = window.scan_btn.GetParent()
-        places = {child.GetPosition().Get() for child in panel.GetChildren()}
-        assert len(places) > 1, "every control is still where it was made, on top of the others"
-    finally:
-        window.Destroy()
-
 
 
 @needs_display

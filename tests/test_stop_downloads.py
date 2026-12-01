@@ -381,30 +381,25 @@ class TestAudiobooksAndTheLibraryUpdate:
             gui_module.MainFrame._export_story(window, story, params)
         assert seen == {"stopped": True}
 
-    def test_a_library_update_in_progress_is_cancelled(self, window):
-        class LibraryWindow:
+    def test_a_library_update_in_progress_is_cancelled(self, window, monkeypatch):
+        class LibraryJobs:
             asked = 0
 
             def cancel_running_update(self):
                 type(self).asked += 1
                 return True
 
-        window._library_frame = LibraryWindow()
-        try:
-            window._on_stop()
-        finally:
-            window._library_frame = None
-        assert LibraryWindow.asked == 1
+        monkeypatch.setattr(window, "library_jobs", LibraryJobs())
+        window._on_stop()
+        assert LibraryJobs.asked == 1
         assert "The library update stops too." in logged(window)
 
-    def test_the_library_windows_own_cancel_says_whether_there_was_anything(self, wx_app):
-        from ficary.library.gui import LibraryFrame
+    def test_the_library_updates_own_stop_says_whether_there_was_anything(self, wx_app):
+        import types
 
-        class Stand:
-            _update_cancel_event = None
-            _update_running = False
+        from ficary.library.jobs import LibraryJobs
 
-        assert LibraryFrame.cancel_running_update(Stand()) is False
+        assert LibraryJobs(types.SimpleNamespace(), prefs=None).cancel_running_update() is False
 
 
 # ── The words ────────────────────────────────────────────────────

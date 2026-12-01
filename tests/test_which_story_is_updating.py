@@ -421,7 +421,7 @@ class TestOneStoryOnItsOwn:
 
 def test_the_library_window_asks_for_the_status_bar(tmp_path, monkeypatch):
     pytest.importorskip("wx")
-    from ficary.library.gui import LibraryFrame
+    from ficary.library.jobs import LibraryJobs
 
     from .library_fixtures import ficary_epub
     from ficary.library.scanner import scan
@@ -432,9 +432,9 @@ def test_the_library_window_asks_for_the_status_bar(tmp_path, monkeypatch):
     scan(root)
     asked = {}
     monkeypatch.setattr(cli, "_run_update_queue", lambda queue, *args, **options: asked.update(options, queue=queue))
-    window = types.SimpleNamespace(_post_status=lambda line: None)
-    LibraryFrame._probe_one_root(
-        window, root.resolve(), force=True, refetch_all=False, recheck_interval=0,
+    jobs = LibraryJobs(types.SimpleNamespace(_log_as_is=lambda line: None), prefs=None)
+    jobs._update_one_root(
+        root.resolve(), force=True, refetch_all=False, recheck_interval=0,
         cancel_event=threading.Event(),
     )
     assert asked["chapters_in_status_bar"] is True
@@ -502,50 +502,52 @@ class TestTheStatusBars:
             frame.Destroy()
             wx.SafeYield()
 
-    def test_the_library_window_has_one_and_says_where_it_is_once(self, wx_app, monkeypatch, tmp_path):
+    def test_the_library_update_uses_the_main_windows_and_says_where_it_is_once(self, wx_app, monkeypatch, tmp_path):
+        """The Library window had a status bar of its own; its update reports in the main window's now (2026-12-01), which says once where the chapters are."""
         import wx
         from ficary import gui
         from ficary.gui_status_bar import ActivityStatusBar
-        from ficary.library import gui as library_gui
+        from ficary.library import jobs as library_jobs
 
-        monkeypatch.setattr(library_gui.threading, "Thread", lambda *a, **k: type("NotStarted", (), {"start": lambda self: None})())
+        monkeypatch.setattr(library_jobs.threading, "Thread", lambda *a, **k: type("NotStarted", (), {"start": lambda self: None})())
         frame = gui.MainFrame()
-        library = library_gui.LibraryFrame(frame, frame.prefs)
+        library = frame.library_jobs
         try:
-            assert isinstance(library.GetStatusBar(), ActivityStatusBar)
-            monkeypatch.setattr(library, "_current_path", lambda: tmp_path)
-            library._on_check_updates(None)
-            library._update_running = False
-            library._set_busy(False)
-            library._on_check_updates(None)
-            library.status_ctrl.flush()
-            assert library.status_ctrl.GetValue().count(library_gui.STATUS_BAR_HINT) == 1
+            assert isinstance(frame.GetStatusBar(), ActivityStatusBar)
+            monkeypatch.setattr(library, "_library_root", lambda: tmp_path)
+            with frame._log_lock:
+                frame._log_queue.clear()
+            library.check_updates()
+            library._running = None
+            library.check_updates()
+            with frame._log_lock:
+                logged = "".join(frame._log_queue)
+            assert logged.count(gui.STATUS_BAR_HINT) == 1
         finally:
-            library._update_running = False
-            library.Destroy()
+            library._running = None
             frame._clip_timer.Stop()
             frame.Destroy()
             wx.SafeYield()
 
-    def test_the_library_windows_result_stays_in_the_bar(self, wx_app, monkeypatch):
+    def test_the_library_updates_result_stays_in_the_bar(self, wx_app, monkeypatch):
+        import threading as threading_module
+
         import wx
         from ficary import gui
-        from ficary.library import gui as library_gui
 
         frame = gui.MainFrame()
-        library = library_gui.LibraryFrame(frame, frame.prefs)
+        library = frame.library_jobs
         try:
             library._update_summaries = [
                 "Library update complete — 2 updated, 5 up to date, 0 failed, 1 skipped.",
                 "Library update complete — 0 updated, 3 up to date, 0 failed, 0 skipped.",
             ]
-            library._update_finished()
+            library._update_finished(threading_module.Event())
             assert activity.current() == " ".join([
                 "Library update complete — 2 updated, 5 up to date, 0 failed, 1 skipped.",
                 "Library update complete — 0 updated, 3 up to date, 0 failed, 0 skipped.",
             ])
         finally:
-            library.Destroy()
             frame._clip_timer.Stop()
             frame.Destroy()
             wx.SafeYield()
@@ -837,46 +839,12 @@ class TestTheMainWindowsSaving:
             assert activity.current() == 'Making the audiobook of "The Loaf", chapter 2 of 2.'
 
 
-@needs_display
-def test_the_library_windows_controls_all_fit_in_it(wx_app):
-    """The buttons were one row far wider than the window, so most of them were drawn past its right-hand edge; and the status bar made the window shorter still."""
-    import wx
-    from ficary import gui
-    from ficary.library.gui import LibraryFrame
-
-    frame = gui.MainFrame()
-    library = LibraryFrame(frame, frame.prefs)
-    try:
-        library.Show()
-        library.Layout()
-        for _ in range(5):
-            wx.SafeYield()
-        width = library.GetClientSize().width
-        controls = [
-            library.scan_btn, library.reorg_btn, library.download_new_btn, library.update_btn,
-            library.force_recheck_chk, library.refetch_all_chk, library.review_btn,
-            library.cancel_btn, library.FindWindowById(wx.ID_CLOSE),
-        ]
-        for control in controls:
-            # Squeezed is as bad as off the edge: GTK shrinks what does
-            # not fit, down to nothing.
-            assert control.GetSize().width >= control.GetBestSize().width - 2, control.GetLabel()
-            assert control.GetRect().GetRight() <= width, control.GetLabel()
-        # Room left for the status pane to be read.
-        assert library.status_ctrl.GetSize().height >= 80
-    finally:
-        library.Destroy()
-        frame._clip_timer.Stop()
-        frame.Destroy()
-        wx.SafeYield()
-
-
 def test_the_line_before_an_update_counts_what_it_will_do(tmp_path, monkeypatch):
     """It said "TTL 6.0h: N recently-probed story(ies) skipped, M to probe", counting finished stories as recently checked and stories already known to have new chapters as ones to ask about."""
     pytest.importorskip("wx")
     from datetime import datetime, timedelta, timezone
 
-    from ficary.library.gui import LibraryFrame
+    from ficary.library.jobs import LibraryJobs
     from ficary.library.index import LibraryIndex
     from ficary.library.scanner import scan
 
@@ -900,9 +868,9 @@ def test_the_line_before_an_update_counts_what_it_will_do(tmp_path, monkeypatch)
     index.save()
     monkeypatch.setattr(cli, "_run_update_queue", lambda queue, *args, **options: None)
     posted: list[str] = []
-    window = types.SimpleNamespace(_post_status=posted.append)
-    LibraryFrame._probe_one_root(
-        window, root.resolve(), force=False, refetch_all=False, recheck_interval=6 * 60 * 60,
+    jobs = LibraryJobs(types.SimpleNamespace(_log_as_is=posted.append), prefs=None)
+    jobs._update_one_root(
+        root.resolve(), force=False, refetch_all=False, recheck_interval=6 * 60 * 60,
         cancel_event=threading.Event(),
     )
     assert (
@@ -1078,12 +1046,12 @@ class TestAfterAnUpdate:
 
     def test_the_library_window_refreshes_only_the_rewritten_book(self, library_root, monkeypatch, no_rescan):
         pytest.importorskip("wx")
-        from ficary.library.gui import LibraryFrame
+        from ficary.library.jobs import LibraryJobs
 
         self.rewrite_one(monkeypatch, library_root)
-        window = types.SimpleNamespace(_post_status=lambda line: None)
-        LibraryFrame._probe_one_root(
-            window, library_root, force=True, refetch_all=False, recheck_interval=0,
+        jobs = LibraryJobs(types.SimpleNamespace(_log_as_is=lambda line: None), prefs=None)
+        jobs._update_one_root(
+            library_root, force=True, refetch_all=False, recheck_interval=0,
             cancel_event=threading.Event(),
         )
         assert [path.name for path, _options in no_rescan] == ["Story 101 - Test Author.epub"]
@@ -1464,7 +1432,7 @@ class TestAMergedSeriesFromTheMainWindow:
 def test_the_library_window_lists_books_it_cannot_check_after_the_update(tmp_path, monkeypatch, only_waiting):
     """Their notes otherwise sit among hundreds of other skip lines, or, for Download New Chapters, nowhere."""
     pytest.importorskip("wx")
-    from ficary.library.gui import LibraryFrame
+    from ficary.library.jobs import LibraryJobs
     from ficary.library.index import LibraryIndex
     from ficary.library.scanner import scan
 
@@ -1483,9 +1451,9 @@ def test_the_library_window_lists_books_it_cannot_check_after_the_update(tmp_pat
     index.save()
     monkeypatch.setattr(cli, "_run_update_queue", lambda queue, *args, **options: 0)
     posted: list[str] = []
-    window = types.SimpleNamespace(_post_status=posted.append)
-    LibraryFrame._probe_one_root(
-        window, root, force=False, refetch_all=False, recheck_interval=6 * 60 * 60,
+    jobs = LibraryJobs(types.SimpleNamespace(_log_as_is=posted.append), prefs=None)
+    jobs._update_one_root(
+        root, force=False, refetch_all=False, recheck_interval=6 * 60 * 60,
         cancel_event=threading.Event(), only_waiting=only_waiting,
     )
     heading = posted.index("Can't be checked for updates:")
@@ -1521,7 +1489,7 @@ class TestNothingNewAfterAll:
     def test_the_story_stops_waiting(self, tmp_path, monkeypatch):
         """Through the Library window's Download New Chapters, with a real book and the real index."""
         pytest.importorskip("wx")
-        from ficary.library.gui import LibraryFrame
+        from ficary.library.jobs import LibraryJobs
         from ficary.library.index import LibraryIndex
         from ficary.library.launch_check import stories_waiting
         from ficary.library.scanner import scan
@@ -1541,9 +1509,9 @@ class TestNothingNewAfterAll:
         # The site has no chapters past the book's three now.
         site = TitledSite(chapters=3)
         plug_in(monkeypatch, site)
-        window = types.SimpleNamespace(_post_status=lambda line: None)
-        LibraryFrame._probe_one_root(
-            window, root, force=False, refetch_all=False, recheck_interval=6 * 60 * 60,
+        jobs = LibraryJobs(types.SimpleNamespace(_log_as_is=lambda line: None), prefs=None)
+        jobs._update_one_root(
+            root, force=False, refetch_all=False, recheck_interval=6 * 60 * 60,
             cancel_event=threading.Event(), only_waiting=True,
         )
         wait_until_idle(site.site_name)

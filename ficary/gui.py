@@ -367,20 +367,13 @@ from .sites import site_display_name
 from . import activity
 from .gui_status_bar import HINT as STATUS_BAR_HINT, add_activity_status_bar
 from .merge import source_display_name
-from .library.scanner import IMPORT_EXISTING_FOLDER
+from .library.scanner import IMPORT_EXISTING_FOLDER, LIBRARY_SETTINGS_MENU_LABEL
 from .gui_dialogs import (
     OptionalFeaturesDialog,
     StoryPickerDialog,
     VoicePreviewDialog,
 )
-from .gui_search import (
-    SearchWindow,
-    _ao3_search_spec,
-    _erotica_search_spec,
-    _ffn_search_spec,
-    _royalroad_search_spec,
-    _wattpad_search_spec,
-)
+from .gui_search import SearchWindow
 
 
 def _show_update_dialog(
@@ -585,6 +578,10 @@ class MainFrame(wx.Frame):
         weakref.finalize(self, logging.getLogger().removeHandler, self._early_warnings)
         from .prefs import Prefs
         self.prefs = Prefs()
+        # The library's long jobs (import, updates, reorganize, review),
+        # which were the Library window's.
+        from .library.jobs import LibraryJobs
+        self.library_jobs = LibraryJobs(self, self.prefs)
         # ``_global_busy`` covers operations that don't route through
         # the per-site download queue: searches, voice previews, and
         # batch/picker flows. Per-site downloads (single URLs, library
@@ -601,9 +598,9 @@ class MainFrame(wx.Frame):
         self._stop_generation = 0
         self._stop_lock = threading.Lock()
         self._own_download_futures: set = set()
-        # The check for new chapters that runs at launch. Stop, Ctrl+U,
-        # the Library window's own update and the window closing all
-        # set this.
+        # The check for new chapters that runs at launch. Stop, a library
+        # update (Ctrl+U and the rest) and the window closing all set
+        # this.
         self._story_check_cancel = threading.Event()
         # Which operation currently holds the global busy flag, when it
         # claimed ownership. Lets a late callback tell "still mine" from
@@ -633,7 +630,6 @@ class MainFrame(wx.Frame):
         # and forgotten when it closes.
         self._search_window = None
         self._watchlist_frame = None
-        self._library_frame = None
         self._reader_frame = None
         self._update_dialog = None  # live only while a self-update downloads
         # Per-session record of fandom-subfolder create decisions:
@@ -1220,12 +1216,10 @@ class MainFrame(wx.Frame):
         )
         renders = self._cancel_renders()
         library_update = False
-        library_frame = getattr(self, "_library_frame", None)
-        if library_frame is not None:
-            try:
-                library_update = bool(library_frame.cancel_running_update())
-            except Exception:  # noqa: BLE001 - a closing window must not stop Stop
-                logger.debug("Could not stop the library update", exc_info=True)
+        try:
+            library_update = bool(self.library_jobs.cancel_running_update())
+        except Exception:  # noqa: BLE001 - nothing may stop Stop
+            logger.debug("Could not stop the library update", exc_info=True)
         searches = []
         if self._search_window is not None:
             try:
@@ -1256,6 +1250,12 @@ class MainFrame(wx.Frame):
         # Status lines can start with a blank line for the pane's sake.
         announce(text.strip())
 
+    def _announce_now(self, text: str) -> None:
+        """Have the screen reader say ``text`` whatever the setting for finished jobs: it answers a command just given, which nothing else on the screen says. Safe from any thread."""
+        from .announce import announce
+
+        announce(text.strip())
+
     def _show_early_warnings(self) -> None:
         """Stop holding warnings, and put the ones logged while the window
         was being built into the status pane, through the pane's own
@@ -1280,6 +1280,11 @@ class MainFrame(wx.Frame):
         site = site_from_thread_name(threading.current_thread().name)
         if site:
             msg = f"[{site_display_name(site)}] {msg}"
+        with self._log_lock:
+            self._log_queue.append(msg + "\n")
+
+    def _log_as_is(self, msg):
+        """A status pane line without the site's name in front, whichever thread it comes from: a library update's lines each name their story, so Matt dropped the site's (2026-11-24). Safe from any thread."""
         with self._log_lock:
             self._log_queue.append(msg + "\n")
 
@@ -2097,7 +2102,15 @@ class MainFrame(wx.Frame):
         # checkbox that flips the pref off for users who'd rather not
         # see it. Veto the close on No; event.Veto() stops Wx from
         # tearing down the frame.
-        if self._downloading and self._should_confirm_close():
+        # A library job was the Library window's, which asked before
+        # closing on one; it has no window of its own now, so the main
+        # window asks. Its question covers the downloads an update runs.
+        library_job = self.library_jobs.running
+        if library_job is not None and self._should_confirm_close():
+            if not self._confirm_close_during_library_job(library_job):
+                event.Veto()
+                return
+        elif self._downloading and self._should_confirm_close():
             if not self._confirm_close_during_busy():
                 event.Veto()
                 return
@@ -2120,6 +2133,13 @@ class MainFrame(wx.Frame):
             if choice != wx.YES:
                 event.Veto()
                 return
+
+        # Nothing below can keep the window open, so it is going: an
+        # update still running stops, and work finishing on other
+        # threads touches nothing on screen. (Above the Ollama question
+        # this stopped the library's jobs even when the answer was to
+        # stay open.)
+        self.library_jobs.shutdown()
 
         # Snapshot the search window's sites to prefs, then destroy it.
         # Destroy() doesn't fire EVT_CLOSE, so the explicit shutdown is
@@ -2216,6 +2236,49 @@ class MainFrame(wx.Frame):
     def _should_confirm_close(self):
         from . import prefs as _p
         return self.prefs.get_bool(_p.KEY_CONFIRM_CANCEL_ON_CLOSE)
+
+    def _confirm_close_during_library_job(self, job) -> bool:
+        """Ask before closing while a library job runs; True to close. As the other close question, it has a Don't ask again box."""
+        from . import prefs as _p
+        from .library import jobs
+
+        title, body = {
+            jobs.UPDATE: (
+                "Library update in progress",
+                "A library update is still running.\n\n"
+                "Close Ficary and stop it? Stories already updated stay "
+                "updated, and chapters already fetched are kept.",
+            ),
+            jobs.IMPORT: (
+                "Import in progress",
+                "Ficary is still reading your library folders in "
+                f"(Library > {IMPORT_EXISTING_FOLDER}).\n\n"
+                "Close Ficary and stop it part-way? Run it again later to "
+                "finish.",
+            ),
+            jobs.REORGANIZE: (
+                "Reorganize in progress",
+                "Ficary is still moving your library's files to match the "
+                "path template.\n\n"
+                "Close Ficary and stop it part-way? Files already moved "
+                "stay where they were moved to, and Rescan Library Folders "
+                "brings the list up to date with them.",
+            ),
+        }.get(job, ("Library job in progress", "A library job is still running.\n\nClose Ficary and stop it?"))
+        dlg = wx.RichMessageDialog(
+            self, body, title,
+            style=wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
+        )
+        dlg.SetYesNoLabels("&Close anyway", "&Keep running")
+        dlg.ShowCheckBox("&Don't ask again")
+        result = dlg.ShowModal()
+        dont_ask = dlg.IsCheckBoxChecked()
+        dlg.Destroy()
+        if dont_ask:
+            self.prefs.set_bool(_p.KEY_CONFIRM_CANCEL_ON_CLOSE, False)
+            if hasattr(self, "_confirm_close_item"):
+                self._confirm_close_item.Check(False)
+        return result == wx.ID_YES
 
     def _confirm_close_during_busy(self):
         """Show the close-cancel confirmation. Returns True if the user
@@ -4952,12 +5015,15 @@ class MainFrame(wx.Frame):
         bar.Append(search_menu, "&Search")
 
         library_menu = wx.Menu()
-        library_item = library_menu.Append(
-            wx.ID_ANY, "&Library...\tCtrl+L",
-            "Open the library window: set the folder, scan, reorganise, "
-            "and check for updates.",
+        # Every Alt letter in this menu is its own: L I R N U O P G V A S.
+        # "Library..." (Ctrl+L) opened the Library window here; its jobs
+        # are the items below and its settings are Library Settings.
+        story_list_item = library_menu.Append(
+            wx.ID_ANY, "Go to Story &List\tCtrl+L",
+            "Put the cursor on the list of your stories.",
         )
-        self.Bind(wx.EVT_MENU, self._on_library_menu, library_item)
+        self.Bind(wx.EVT_MENU, self._on_go_to_story_list, story_list_item)
+        library_menu.AppendSeparator()
         # "Browse Library" (Ctrl+B) stood here. It dated from when the
         # story list was a window of its own, and since the list moved
         # into this one it only put the cursor back on the list.
@@ -4979,6 +5045,7 @@ class MainFrame(wx.Frame):
             "story whose file is no longer there.",
         )
         self.Bind(wx.EVT_MENU, self._on_rescan_library_menu, rescan_item)
+        library_menu.AppendSeparator()
         # Two commands, chosen by the maintainer: the quick one fetches
         # what is already known to be waiting (found at launch), the
         # other asks the sites about every story first.
@@ -4996,6 +5063,44 @@ class MainFrame(wx.Frame):
         self.Bind(
             wx.EVT_MENU, self._on_check_library_updates, check_updates_item,
         )
+        # The Library window's two check boxes beside its update button.
+        check_options_item = library_menu.Append(
+            wx.ID_ANY, "Check for Updates with &Options...",
+            "Check every story for new chapters, choosing first whether to "
+            "ask about recently checked and finished stories too, and "
+            "whether to download every chapter again.",
+        )
+        self.Bind(
+            wx.EVT_MENU, self._on_check_updates_with_options, check_options_item,
+        )
+        # Was the Library window's Cancel Update: stops the update and
+        # nothing else, where Stop downloads stops everything.
+        self._stop_library_update_item = library_menu.Append(
+            wx.ID_ANY, "Sto&p Library Update",
+            "Stop the library update that is running. Other downloads "
+            "carry on.",
+        )
+        self.Bind(
+            wx.EVT_MENU, self._on_stop_library_update,
+            self._stop_library_update_item,
+        )
+        self.Bind(
+            wx.EVT_UPDATE_UI, self._on_update_stop_library_update,
+            self._stop_library_update_item,
+        )
+        library_menu.AppendSeparator()
+        reorganize_item = library_menu.Append(
+            wx.ID_ANY, "Reor&ganize Library...",
+            "Move existing files to match the path template and sorting "
+            "rules, after showing the planned moves.",
+        )
+        self.Bind(wx.EVT_MENU, self._on_reorganize_library, reorganize_item)
+        review_item = library_menu.Append(
+            wx.ID_ANY, "Re&view Ambiguous Files...",
+            "Review the files Ficary couldn't identify, and give each its "
+            "story's details by hand.",
+        )
+        self.Bind(wx.EVT_MENU, self._on_review_ambiguous, review_item)
         manage_abandoned_item = library_menu.Append(
             wx.ID_ANY, "Manage &Abandoned Stories...\tCtrl+Shift+A",
             "Review, revive, or bulk-clear stories marked as abandoned "
@@ -5004,6 +5109,14 @@ class MainFrame(wx.Frame):
         self.Bind(
             wx.EVT_MENU, self._on_manage_abandoned_menu, manage_abandoned_item,
         )
+        library_menu.AppendSeparator()
+        settings_item = library_menu.Append(
+            wx.ID_ANY, f"{LIBRARY_SETTINGS_MENU_LABEL}...",
+            "The library folder, the separate adult library folder, how "
+            "files are named and foldered, and when unfinished stories "
+            "count as abandoned: the Library tab of Preferences.",
+        )
+        self.Bind(wx.EVT_MENU, self._on_library_settings, settings_item)
         bar.Append(library_menu, "&Library")
 
         reader_menu = wx.Menu()
@@ -5079,7 +5192,9 @@ class MainFrame(wx.Frame):
             self._confirm_close_item.IsChecked(),
         )
 
-    def _on_preferences_menu(self, event):
+    def _on_preferences_menu(self, event, page=None):
+        """Edit > Preferences, and Library > Library Settings, which opens it on its Library tab (``page="library"``)."""
+        from . import prefs as _p
         from .preferences import PreferencesDialog
 
         # The dialog seeds its copies of the download-form fields
@@ -5089,11 +5204,17 @@ class MainFrame(wx.Frame):
         # them back on OK, and apply_preferences() then pushes the
         # stale values into the live form.
         self._save_prefs()
-        dlg = PreferencesDialog(self, self.prefs, main_frame=self)
+        library_folders = [self.prefs.get(key, "") or "" for key in (_p.KEY_LIBRARY_PATH, _p.KEY_LIBRARY_ADULT_PATH)]
+        dlg = PreferencesDialog(self, self.prefs, main_frame=self, page=page)
         try:
             dlg.ShowModal()
         finally:
             dlg.Destroy()
+        # The story list shows the library folders' stories: a folder
+        # changed there shows its own now. The Library window reloaded
+        # the list when it closed.
+        if [self.prefs.get(key, "") or "" for key in (_p.KEY_LIBRARY_PATH, _p.KEY_LIBRARY_ADULT_PATH)] != library_folders:
+            self._refresh_library_panel()
 
     def _on_optional_features_menu(self, event):
         dlg = OptionalFeaturesDialog(self)
@@ -5186,77 +5307,75 @@ class MainFrame(wx.Frame):
         if getattr(self, "_watchlist_poller", None) is not None:
             self._watchlist_poller.reconfigure()
 
-    def _on_library_menu(self, event, *, check_updates: bool = False,
-                         import_folder: bool = False,
-                         download_new_chapters: bool = False):
-        """Open the library-management window (non-modal).
+    # ── The Library menu ──
+    # Its commands were the Library window's buttons until that window
+    # went (Matt asked whether Ficary should open so many windows,
+    # 2026-11-30): its settings are on the Library tab of Preferences,
+    # its jobs run in self.library_jobs and report in this window's
+    # status pane and status bar.
 
-        Modeless so users can kick off a scan or update run and flip
-        back to the main window to download something else in the
-        meantime. Lazy import keeps gui.py's startup cost unaffected
-        for users who never touch the library features.
-
-        ``check_updates`` (the Ctrl+U accelerator) also kicks off the
-        bulk update-check on the current library root once the frame is
-        shown, so the common "did anything I follow get new chapters?"
-        action is one keystroke from the main window instead of open-
-        window-then-find-the-button.
-        """
-        already_open = self._library_frame is not None
-        if already_open:
-            try:
-                self._library_frame.Raise()
-                self._library_frame.SetFocus()
-            except RuntimeError:
-                # Frame was destroyed without going through our
-                # closed-notify callback — reset and open a fresh one.
-                self._library_frame = None
-                already_open = False
-
-        if not already_open:
-            from .library.gui import LibraryFrame
-
-            frame = LibraryFrame(self, self.prefs)
-            self._library_frame = frame
-            frame.Show()
-
-        if check_updates and self._library_frame is not None:
-            try:
-                self._library_frame.trigger_update_check()
-            except RuntimeError:
-                logger.debug("library update trigger failed", exc_info=True)
-        if import_folder and self._library_frame is not None:
-            try:
-                self._library_frame.trigger_import()
-            except RuntimeError:
-                logger.debug("library import trigger failed", exc_info=True)
-        if download_new_chapters and self._library_frame is not None:
-            try:
-                self._library_frame.trigger_download_new_chapters()
-            except RuntimeError:
-                logger.debug("download-new-chapters trigger failed", exc_info=True)
+    def _on_go_to_story_list(self, event=None):
+        """Ctrl+L: put the cursor on the story list, wherever it was in this window."""
+        self.library_panel.list_ctrl.SetFocus()
 
     def _on_import_existing_folder(self, event):
-        """Library > Import Existing Folder: open the Library window and
-        read the library folder into the index, as its button does."""
-        self._on_library_menu(event, import_folder=True)
+        """Library > Import Existing Folder: read the library folders into the index."""
+        self.library_jobs.import_folder()
 
     def _on_download_new_chapters(self, event):
-        """Ctrl+Shift+N: open the library window (if needed) and download
-        the stories already known to have new chapters, asking the sites
-        about nothing else."""
-        self._on_library_menu(event, download_new_chapters=True)
+        """Ctrl+Shift+N: download the stories already known to have new
+        chapters, asking the sites about nothing else."""
+        self.library_jobs.download_new_chapters()
 
     def _on_check_library_updates(self, event):
-        """Ctrl+U — open the library window (if needed) and start a
-        bulk update check on the current root. The launch-time check is
-        stopped by the update itself (LibraryFrame._on_check_updates)."""
-        self._on_library_menu(event, check_updates=True)
+        """Ctrl+U: ask the sites about every story and download what has
+        new chapters. The launch-time check is stopped by the update
+        itself (LibraryJobs.check_updates)."""
+        self.library_jobs.check_updates()
+
+    def _on_check_updates_with_options(self, event):
+        """Library > Check for Updates with Options: the update with Force
+        recheck or Fresh copies, asked for each time and never kept."""
+        from .library.gui import UpdateOptionsDialog
+
+        dlg = UpdateOptionsDialog(self)
+        try:
+            if dlg.ShowModal() != wx.ID_OK:
+                return
+            force, refetch_all = dlg.force_recheck, dlg.refetch_all
+        finally:
+            dlg.Destroy()
+        self.library_jobs.check_updates(force=force, refetch_all=refetch_all)
+
+    def _on_stop_library_update(self, event):
+        """Library > Stop Library Update: stop the update and nothing else,
+        as the Library window's Cancel Update did. Stop downloads (Ctrl+.)
+        stops every download as well."""
+        from .library.jobs import NO_UPDATE_RUNNING_MESSAGE
+
+        if not self.library_jobs.cancel_running_update():
+            self._log(NO_UPDATE_RUNNING_MESSAGE)
+            self._announce_now(NO_UPDATE_RUNNING_MESSAGE)
+
+    def _on_update_stop_library_update(self, event):
+        """Stop Library Update is on only while an update runs, so the menu says whether one is running."""
+        event.Enable(self.library_jobs.update_running)
+
+    def _on_reorganize_library(self, event):
+        """Library > Reorganize Library: move files to match the path template, after showing the moves."""
+        self.library_jobs.reorganize()
+
+    def _on_review_ambiguous(self, event):
+        """Library > Review Ambiguous Files: give unidentified files their story's address by hand."""
+        self.library_jobs.review_ambiguous()
+
+    def _on_library_settings(self, event):
+        """Library > Library Settings: Preferences, on its Library tab."""
+        self._on_preferences_menu(event, page="library")
 
     def _on_manage_abandoned_menu(self, event):
         """Open the abandoned-stories review dialog straight from the
-        Library menu, so managing abandoned WIPs doesn't require first
-        opening the Library window and hunting for the button.
+        Library menu.
 
         Scoped to the configured library folder when there is one, else
         the dialog audits every indexed library.
@@ -5272,14 +5391,6 @@ class MainFrame(wx.Frame):
             dlg.ShowModal()
         finally:
             dlg.Destroy()
-
-    def _notify_library_frame_closed(self):
-        """Called by LibraryFrame._on_close so the menu reopens cleanly."""
-        self._library_frame = None
-        # A scan/update in that window may have changed the index; make
-        # sure the embedded list reflects it (belt-and-braces alongside
-        # the per-scan refresh, in case the window is closed mid-flight).
-        self._refresh_library_panel()
 
     def _on_reader_menu(self, event):
         """Open a downloaded story (EPUB/HTML) in the in-app reader."""

@@ -61,13 +61,13 @@ def a_library(tmp_path: Path) -> Path:
 
 def lines_before_the_update(root: Path, monkeypatch, *, force=False) -> list[str]:
     pytest.importorskip("wx")
-    from ficary.library.gui import LibraryFrame
+    from ficary.library.jobs import LibraryJobs
 
     monkeypatch.setattr(cli, "_run_update_queue", lambda queue, *args, **options: None)
     posted: list[str] = []
-    window = types.SimpleNamespace(_post_status=posted.append)
-    LibraryFrame._probe_one_root(
-        window, root, force=force, refetch_all=False,
+    jobs = LibraryJobs(types.SimpleNamespace(_log_as_is=posted.append), prefs=None)
+    jobs._update_one_root(
+        root, force=force, refetch_all=False,
         recheck_interval=0 if force else 6 * 60 * 60, cancel_event=threading.Event(),
     )
     return posted
@@ -122,21 +122,22 @@ def test_every_site_has_a_name_it_goes_by():
 
 @needs_display
 def test_library_update_lines_no_longer_start_with_the_sites_code_name(wx_app):
+    """In the main window's status pane now, where a download's lines are given the site's name (2026-12-01)."""
     from ficary import gui
     from ficary.download_queue import WORKER_THREAD_PREFIX
-    from ficary.library.gui import LibraryFrame
 
     frame = gui.MainFrame()
-    library = LibraryFrame(frame, frame.prefs)
+    library = frame.library_jobs
     try:
-        sent: list[str] = []
-        library.status_ctrl.post_line = sent.append
-        worker = threading.Thread(target=library._post_status, args=('Updating 1 of 2: "Sky", 2 new chapters.',), name=f"{WORKER_THREAD_PREFIX}royalroad")
+        with frame._log_lock:
+            frame._log_queue.clear()
+        worker = threading.Thread(target=library._post_update_line, args=('Updating 1 of 2: "Sky", 2 new chapters.',), name=f"{WORKER_THREAD_PREFIX}royalroad")
         worker.start()
         worker.join(5)
+        with frame._log_lock:
+            sent = [line.rstrip("\n") for line in frame._log_queue]
         assert sent == ['Updating 1 of 2: "Sky", 2 new chapters.']
     finally:
-        library.Destroy()
         frame._clip_timer.Stop()
         frame.Destroy()
 

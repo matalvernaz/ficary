@@ -140,14 +140,14 @@ def scanned_library(tmp_path):
 
 
 def run_update(monkeypatch, root, *, only_waiting: bool):
-    from ficary.library.gui import LibraryFrame
+    from ficary.library.jobs import LibraryJobs
 
     queued: list[dict] = []
     monkeypatch.setattr(cli, "_run_update_queue", lambda queue, *args, **kwargs: queued.extend(queue))
     posted: list[str] = []
-    window = types.SimpleNamespace(_post_status=posted.append)
-    LibraryFrame._probe_one_root(
-        window, root, force=False, refetch_all=False, recheck_interval=6 * 60 * 60,
+    jobs = LibraryJobs(types.SimpleNamespace(_log_as_is=posted.append), prefs=None)
+    jobs._update_one_root(
+        root, force=False, refetch_all=False, recheck_interval=6 * 60 * 60,
         cancel_event=threading.Event(), only_waiting=only_waiting,
     )
     return queued, posted
@@ -177,16 +177,13 @@ class TestDownloadNewChapters:
         assert any("are known to have new chapters" in line and "Check All Stories for Updates (Ctrl+U)" in line for line in posted)
         assert queued_all == 3, "Check All Stories for Updates still asks about every story"
 
-    def test_the_library_window_command_asks_for_only_waiting_and_nothing_else(self):
-        from ficary.library.gui import LibraryFrame
+    def test_the_library_command_asks_for_only_waiting_and_nothing_else(self):
+        from ficary.library.jobs import LibraryJobs
 
         asked = {}
-        window = types.SimpleNamespace(
-            _update_running=False,
-            _on_check_updates=lambda event, **options: asked.update(options),
-        )
-        window._on_download_new_chapters = lambda event: LibraryFrame._on_download_new_chapters(window, event)
-        LibraryFrame.trigger_download_new_chapters(window)
+        jobs = LibraryJobs(types.SimpleNamespace(), prefs=None)
+        jobs.check_updates = lambda **options: asked.update(options)
+        jobs.download_new_chapters()
         assert asked == {"force": False, "refetch_all": False, "only_waiting": True}
 
 
@@ -211,15 +208,16 @@ class TestTheMenu:
             frame.Destroy()
             wx.SafeYield()
 
-    def test_the_menu_command_opens_the_library_window_to_download_them(self, wx_app, monkeypatch):
+    def test_the_menu_command_downloads_them_with_no_window(self, wx_app, monkeypatch):
+        """It opened the Library window and pressed its button; the job runs from the menu now (2026-12-01)."""
         from ficary import gui
 
         frame = gui.MainFrame()
         try:
             asked = []
-            monkeypatch.setattr(frame, "_on_library_menu", lambda event, **options: asked.append(options))
+            monkeypatch.setattr(frame.library_jobs, "download_new_chapters", lambda: asked.append(True))
             frame._on_download_new_chapters(None)
-            assert asked == [{"download_new_chapters": True}]
+            assert asked == [True]
         finally:
             frame._clip_timer.Stop()
             frame.Destroy()

@@ -17,6 +17,9 @@ name: Windows checks
 #
 # The search window holds every site's form, one showing at a time, and
 # grows to fit the widest; Windows' controls size and show differently.
+#
+# The Library window's jobs run from the Library menu, its settings are a
+# tab of Preferences, and quitting during a job asks first.
 # Run by hand once this file is on master:
 #   gh workflow run windows-checks.yml --ref reader
 # or from any commit, by pushing it to the windows-checks branch:
@@ -69,3 +72,9 @@ jobs:
         env:
           DISPLAY: windows
         run: python -m pytest tests/test_one_search_window.py tests/test_search_window_saved_state.py -v -rP
+
+      - name: Library menu, Library tab and library jobs tests
+        if: success() || failure()
+        env:
+          DISPLAY: windows
+        run: python -m pytest tests/test_no_library_window.py tests/test_announcements.py::TestTheLibraryUpdate tests/test_new_chapters_at_launch.py -v

@@ -2258,8 +2258,8 @@ def _run_update_queue(
     ``cancel_event`` (optional) is a ``threading.Event`` the caller
     may set to request an early, cooperative abort — worker probes
     short-circuit to a "cancelled" outcome and Phase 3 breaks before
-    starting the next story. Used by the GUI's library window so
-    closing it mid-run stops upstream traffic instead of leaving a
+    starting the next story. Used by the GUI's library update so
+    stopping it mid-run stops upstream traffic instead of leaving a
     zombie worker grinding for another hour.
 
     ``probe_guard`` (optional) is a callable taking a site name and
@@ -2272,7 +2272,7 @@ def _run_update_queue(
     What the run is doing goes to :mod:`ficary.activity` as well, for
     the windows' status bars: how many stories have been checked, then
     which story is being updated. ``chapters_in_status_bar`` is for a
-    caller that shows that (the library window): each story's chapter
+    caller that shows that (the GUI's library update): each story's chapter
     by chapter progress and details then stay out of ``progress``,
     which gets one line when the story starts and one when it ends,
     both naming it (see :class:`BriefReport`). The command line leaves
@@ -2385,7 +2385,7 @@ def _run_update_queue(
 
         def probe_entry(scraper, entry, breaker):
             # Caller-requested abort: drop out before the HTTP call so
-            # closing the library window doesn't keep hammering upstream.
+            # a stopped library update doesn't keep hammering upstream.
             if cancel_event is not None and cancel_event.is_set():
                 entry["error"] = "cancelled"
                 entry["cancelled"] = True
@@ -2625,8 +2625,8 @@ def _run_update_queue(
     def run_entry(entry):
         """Download one story. Runs on a ``dlq-<site>`` worker thread
         so the GUI's ``_log`` helpers auto-prefix output with
-        ``[<site>] ``. Exits promptly on cancel-event so a closed
-        library window doesn't keep hammering upstream."""
+        ``[<site>] ``. Exits promptly on cancel-event so a stopped
+        library update doesn't keep hammering upstream."""
         # Checked and counted in one go, under the lock the cancel path
         # reads the count under: a story either sees the cancel and
         # never starts, or is counted before the cancel path looks.
@@ -2927,8 +2927,8 @@ def _run_update_queue(
         for name, _reason, _relpath in not_found:
             progress(f"  {name}")
     # The whole run so far has spoken only through ``progress``, which
-    # the library window points at its status pane and nowhere else, so
-    # the record of which stories failed and why died with the window.
+    # the GUI's library update points at a status pane and nowhere else,
+    # so the record of which stories failed and why died with the pane.
     # Someone asking "a few of those failed, which ones?" afterwards had
     # nothing to read. Counts and failures go to the log as well.
     logger.info(

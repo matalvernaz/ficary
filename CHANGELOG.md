@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+**No Library window**
+
+* The Library window (Ctrl+L) is gone, and nothing it did. Its settings
+  (the library folder, the separate adult library folder, the path
+  template, the miscellaneous folder name and when an unfinished story
+  counts as abandoned) are on a new Library tab of Preferences, which
+  Library > Library Settings opens. Its buttons are on the Library menu,
+  with four new items there: Check for Updates with Options (Force
+  recheck and Fresh copies, asked each time), Stop Library Update
+  (stops an update and nothing else), Reorganize Library and Review
+  Ambiguous Files. Ctrl+L goes to the story list.
+* A library job reports in the main window's status pane and status
+  bar, beside downloads. One runs at a time, and Rescan Library Folders
+  waits for it too; a command asked for meanwhile says why it waits.
+* Quitting while a library update, import or reorganize runs asks
+  first. Closing the Library window asked, but quitting Ficary with an
+  update still checking the sites stopped it without a word.
+* A library command with no library folder set asks for one, as a
+  download does.
+* Known limit: with larger text, Preferences' eight tabs no longer fit
+  in its tab strip, which scrolls; Ctrl+Tab reaches every tab.
+
 **Apostrophes in titles**
 
 * An HTML story whose title, author or fandom had an apostrophe,

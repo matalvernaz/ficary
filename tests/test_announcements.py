@@ -488,55 +488,43 @@ class TestTheMainWindow:
 
 
 @needs_display
-class TestTheLibraryWindow:
-    def library(self, window):
-        from ficary.library.gui import LibraryFrame
+class TestTheLibraryUpdate:
+    """The Library window's update, which runs from the Library menu now (2026-12-01)."""
 
-        return LibraryFrame(window, window.prefs)
+    def start(self, window, *, cancelled=False):
+        library = window.library_jobs
+        cancel_event = threading.Event()
+        if cancelled:
+            cancel_event.set()
+        library._update_cancel_event = cancel_event
+        library._running = "update"
+        return library, cancel_event
 
     def test_the_update_summary_is_announced_when_it_ends(self, window):
-        library = self.library(window)
-        try:
-            library._update_cancel_event = threading.Event()
-            library._update_running = True
-            library._post_status("Library update complete — 2 updated, 40 up to date, 0 failed, 3 skipped.")
-            library._update_finished()
-            assert window.announced == ["Library update complete — 2 updated, 40 up to date, 0 failed, 3 skipped."]
-        finally:
-            library.Destroy()
+        library, cancel_event = self.start(window)
+        library._post_update_line("Library update complete — 2 updated, 40 up to date, 0 failed, 3 skipped.")
+        library._update_finished(cancel_event)
+        assert window.announced == ["Library update complete — 2 updated, 40 up to date, 0 failed, 3 skipped."]
 
     def test_two_library_folders_are_said_together(self, window):
-        library = self.library(window)
-        try:
-            library._update_cancel_event = threading.Event()
-            library._post_status("Library update complete — 1 updated, 2 up to date, 0 failed, 0 skipped.")
-            library._post_status("Library update complete — 0 updated, 5 up to date, 0 failed, 0 skipped.")
-            library._update_finished()
-            assert len(window.announced) == 1
-            assert window.announced[0].count("Library update complete") == 2
-        finally:
-            library.Destroy()
+        library, cancel_event = self.start(window)
+        library._post_update_line("Library update complete — 1 updated, 2 up to date, 0 failed, 0 skipped.")
+        library._post_update_line("Library update complete — 0 updated, 5 up to date, 0 failed, 0 skipped.")
+        library._update_finished(cancel_event)
+        assert len(window.announced) == 1
+        assert window.announced[0].count("Library update complete") == 2
 
     def test_a_cancelled_update_is_not_announced(self, window):
-        library = self.library(window)
-        try:
-            library._update_cancel_event = threading.Event()
-            library._update_cancel_event.set()
-            library._post_status("Library update cancelled — 0 updated, 2 up to date, 0 failed, 0 skipped.")
-            library._update_finished()
-            assert window.announced == []
-        finally:
-            library.Destroy()
+        library, cancel_event = self.start(window, cancelled=True)
+        library._post_update_line("Library update cancelled — 0 updated, 2 up to date, 0 failed, 0 skipped.")
+        library._update_finished(cancel_event)
+        assert window.announced == []
 
     def test_other_lines_are_not_announced(self, window):
-        library = self.library(window)
-        try:
-            library._update_cancel_event = threading.Event()
-            library._post_status("  [probe 1/3] story.epub: 4 chapter(s) upstream")
-            library._update_finished()
-            assert window.announced == []
-        finally:
-            library.Destroy()
+        library, cancel_event = self.start(window)
+        library._post_update_line("  [probe 1/3] story.epub: 4 chapter(s) upstream")
+        library._update_finished(cancel_event)
+        assert window.announced == []
 
 
 @needs_display
