@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.21.2 — 2026-12-03
 
 **The Windows download is a fifth of its old size**
 
