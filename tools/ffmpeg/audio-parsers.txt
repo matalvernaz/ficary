@@ -1,0 +1,26 @@
+# The parsers that go with the audio decoders: the pieces that find where each frame starts in a raw stream. By the names ffmpeg's configure script uses, picked by hand from "configure --list-parsers" (every one for an audio codec).
+
+aac
+aac_latm
+ac3
+adx
+ahx
+amr
+cook
+dca
+dolby_e
+dvaudio
+flac
+ftr
+g723_1
+g729
+gsm
+misc4
+mlp
+mpegaudio
+opus
+sbc
+sipr
+tak
+vorbis
+xma

@@ -1,0 +1,91 @@
+name: Build ffmpeg (vendored, cut down)
+
+# Rebuild-only workflow, not part of the release pipeline. It builds the small ffmpeg.exe and ffprobe.exe that the Windows download carries, from ffmpeg's own source (tools/ffmpeg/build.sh says what is in them and why), and then runs every job Ficary gives them on a real Windows machine.
+#
+# What it produces is committed to tools/vendor/ and its SHA-256 is pinned in build-windows.yml, so a release build compiles nothing. (It does fetch the three source archives again, to publish them beside the download: build.sh source.) Run this only to move to a newer ffmpeg or to change what is built in. tools/vendor/README.md has the steps.
+#
+# Run by hand once this file is on master:
+#   gh workflow run build-ffmpeg.yml --ref reader
+# or from any commit, by pushing it to the build-ffmpeg branch:
+#   git push -f origin HEAD:refs/heads/build-ffmpeg
+on:
+  workflow_dispatch:
+  push:
+    branches: [build-ffmpeg]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # A named Ubuntu release, not "latest": the cross-compiler comes from it, and moving to a newer one should be somebody's decision.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the cross-compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 nasm make pkg-config
+
+      - name: Write down what is building it
+        # For tools/vendor/README.md: these, with the three source archives pinned in build.sh, are everything that goes into the programs.
+        run: |
+          dpkg-query -W -f='${Package} ${Version}\n' 'gcc-mingw-w64-x86-64*' 'binutils-mingw-w64-x86-64' 'mingw-w64-x86-64-dev' nasm
+          x86_64-w64-mingw32-gcc --version | head -n 1
+
+      - name: Build ffmpeg.exe and ffprobe.exe
+        run: bash tools/ffmpeg/build.sh windows-x86_64 "$RUNNER_TEMP/ffmpeg-out" "$RUNNER_TEMP/ffmpeg-work"
+
+      - name: Keep the build's logs if it failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ffmpeg-build-logs
+          path: |
+            ${{ runner.temp }}/ffmpeg-work/*.log
+            ${{ runner.temp }}/ffmpeg-work/ffmpeg/ffbuild/config.log
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ffmpeg-windows-x86_64
+          path: ${{ runner.temp }}/ffmpeg-out/
+          if-no-files-found: error
+
+  check:
+    # The programs were cross-compiled on Linux, where they cannot run. This is the first time they do.
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          # The version the Windows build uses.
+          python-version: "3.12"
+
+      - name: Install Ficary and pytest
+        run: pip install ".[all]" pytest
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ffmpeg-windows-x86_64
+          path: ffmpeg-under-test
+
+      - name: Say which programs these are
+        shell: pwsh
+        run: |
+          & ffmpeg-under-test\ffmpeg.exe -hide_banner -version | Select-Object -First 1
+          & ffmpeg-under-test\ffprobe.exe -hide_banner -version | Select-Object -First 1
+
+      - name: Run every job Ficary gives ffmpeg
+        shell: pwsh
+        env:
+          FICARY_FFMPEG_FOLDER: ${{ github.workspace }}\ffmpeg-under-test
+        run: python -m pytest tests/test_ffmpeg_does_every_job.py -v
+
+      - name: Print SHA-256
+        # These go into tools/vendor/README.md and into the pin in build-windows.yml.
+        shell: pwsh
+        run: Get-FileHash ffmpeg-under-test\* -Algorithm SHA256 | Format-List

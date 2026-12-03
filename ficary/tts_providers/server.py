@@ -338,6 +338,10 @@ def _write_audio(audio: bytes, output_path: Path) -> None:
             [
                 ffmpeg, "-y", "-loglevel", "error",
                 "-i", str(source),
+                # Sound only. A server may send a file with a picture in it, as music files carry
+                # their covers, and an MP3 would take the picture along: ffmpeg would then need
+                # an encoder for it, which the download's own ffmpeg does not have, and fail.
+                "-vn",
                 "-ar", str(AUDIO_SAMPLE_RATE), "-ac", "1",
                 *(_UNCOMPRESSED if output_path.suffix.lower() == ".wav" else _BEST_MP3),
                 str(output_path),

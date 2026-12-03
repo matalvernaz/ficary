@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased
+
+**The Windows download is a fifth of its old size**
+
+* The Windows download is about 42 MB where 2.21.1's was 200 MB, and a
+  fresh copy unpacks to 90 MB where it was 488 MB. Updating from inside
+  Ficary fetches the same smaller file.
+* Most of the old download was ffmpeg, the program Ficary hands its
+  sound work to: a stock build of it, with video, network and hundreds
+  of other parts Ficary never calls. The download now carries one built
+  from ffmpeg's own source with only the parts Ficary uses. It reads
+  sound from every kind of file ffmpeg can get sound out of by itself,
+  video files included, reads JPEG, PNG, GIF and WebP covers, and
+  writes MP3, M4B and WAV. Audiobooks, speech from a voice server and
+  the reader's sounds come out as before. Its licence is beside it in
+  the download, and its source, with the recipe that builds it, is
+  beside the download on its release page, as ficary-ffmpeg-source.tar.
+* The rest of the saving is parts of the window toolkit and of Python
+  that the download carried and Ficary never used.
+* A copy updated from an earlier version comes to about 155 MB, because
+  an update replaces files and removes none: 65 MB of the parts no
+  longer used stay behind, where they do no harm.
+* A voice server's answer with a picture in it, as music files carry
+  their covers, is kept as sound alone. The picture used to be copied
+  into the speech, and the new ffmpeg, which has no way to write one,
+  would have stopped there.
+* Each Windows build now runs every one of those sound jobs through its
+  own ffmpeg, and opens its window from the unpacked download, before
+  it is released.
+* The Linux and macOS downloads are as they were.
+
 ## 2.21.1 — 2026-12-01
 
 **Stories saved by other programs keep their titles**

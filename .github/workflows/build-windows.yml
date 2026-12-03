@@ -16,8 +16,28 @@ jobs:
     # happened to be green on a branch earlier.
     uses: ./.github/workflows/tests.yml
 
+  ffmpeg-source:
+    # The download carries ffmpeg and ffprobe, which are under the GPL,
+    # and the GPL asks that their source can be had from the same place
+    # as the programs. This packs it: the three source archives they are
+    # built from, checked against the hashes the recipe pins, and the
+    # recipe itself (tools/ffmpeg/build.sh says what is in the file).
+    # The build job needs this one, so no download is published without it.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Pack the source of the bundled ffmpeg
+        run: bash tools/ffmpeg/build.sh source dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ficary-ffmpeg-source
+          path: dist/ficary-ffmpeg-source.tar
+          retention-days: 7
+
   build:
-    needs: test
+    needs: [test, ffmpeg-source]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -35,32 +55,28 @@ jobs:
           pip install ".[all]"
           pip install pyinstaller
 
-      - name: Download ffmpeg
-        shell: bash
-        # GitHub's "/releases/download/latest/..." redirect is occasionally
-        # rate-limited or serves a ~92-byte stub instead of the real zip.
-        # curl --retry only retries on transport errors, so we have to
-        # size-check the payload ourselves and loop on a too-small file.
+      # ffmpeg.exe and ffprobe.exe are vendored at tools/vendor/. They
+      # are built from ffmpeg's own source by build-ffmpeg.yml with only
+      # the parts Ficary uses (tools/ffmpeg/build.sh), which is why the
+      # pair is 22 MB where a stock build is 346 MB. See
+      # tools/vendor/README.md for what they were built from. Verify the
+      # pinned hashes so a swapped program can't ride a commit into the
+      # release zip unnoticed. tests/test_windows_build_contents.py
+      # holds these pins to the files and to the README.
+      - name: Verify vendored ffmpeg.exe and ffprobe.exe
+        shell: pwsh
         run: |
-          url=https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip
-          for attempt in 1 2 3 4 5; do
-            curl -L --fail --retry 3 --retry-delay 5 --retry-all-errors \
-              --connect-timeout 30 --max-time 300 \
-              -o ffmpeg.zip "$url" || true
-            size=$(wc -c < ffmpeg.zip 2>/dev/null || echo 0)
-            echo "Attempt $attempt: ffmpeg.zip is $size bytes"
-            if [ "$size" -gt 1000000 ]; then
-              break
-            fi
-            echo "Too small; retrying in 15s..."
-            sleep 15
-          done
-          if [ "$(wc -c < ffmpeg.zip)" -lt 1000000 ]; then
-            echo "ffmpeg.zip never reached a sane size — failing the build."
-            exit 1
-          fi
-          unzip -j ffmpeg.zip "*/bin/ffmpeg.exe" "*/bin/ffprobe.exe" -d ffmpeg_bin/
-          ls -la ffmpeg_bin/
+          $pinned = [ordered]@{
+            'ffmpeg.exe'  = '3436aa938116c2ad22e4142b4334fb24b40d16b74c351208ce42e32199a4f4c5'
+            'ffprobe.exe' = '48dff00646ea87e7edca9eb6f457e734c775006fcda5889e397dbc2c7e47348c'
+          }
+          foreach ($name in $pinned.Keys) {
+            $actual = (Get-FileHash "tools/vendor/$name" -Algorithm SHA256).Hash.ToLower()
+            if ($actual -ne $pinned[$name]) {
+              Write-Error "$name SHA-256 mismatch: got $actual, pinned $($pinned[$name]). See tools/vendor/README.md."
+              exit 1
+            }
+          }
 
       # ZipExtractor.exe (the self-update helper) is vendored at
       # tools/vendor/ — built once from a pinned AutoUpdater.NET commit
@@ -98,10 +114,36 @@ jobs:
         # beside them, so every release up to 2.20.10 shipped PyOpenAL
         # without it and the reader's app voice and soundscapes could
         # not play. The check after the build is what proves it loads.
+        #
+        # wx comes in through what Ficary imports, and no longer with
+        # --collect-all. Collecting all of wx, as this step did up to
+        # 2.21.1, also brought every part of it Ficary never opens
+        # (its web view, rich text, grid and other libraries, its
+        # translations, which Ficary never turns on, and its demo and
+        # tool scripts) and, through what those scripts import,
+        # numpy, pip and setuptools: 30 MB of the download. The check
+        # further down that opens the main window from the zip is
+        # what shows the parts Ficary does use are still there.
+        #
+        # The standard library names in the middle of the list rode
+        # in the same way. Ficary does not import them. They stay
+        # for the add-ons people install beside the program (BookNLP,
+        # fastcoref), which are loaded into it: Python looks for a
+        # module of a package only where it found the package, so
+        # with the bundle holding some of xml and of logging, an
+        # add-on that imports xml.dom (tensorflow does) or
+        # logging.config finds it in the bundle or not at all. With
+        # these names the bundle holds the same standard library
+        # modules it held in 2.21.1, compared name by name.
+        # tests/test_windows_build_contents.py keeps them here.
+        #
+        # ffmpeg-LICENSE.txt goes beside the two programs it is the
+        # licence of.
         run: |
           pyinstaller --onedir --name ficary --console \
-            --add-binary "ffmpeg_bin/ffmpeg.exe;." \
-            --add-binary "ffmpeg_bin/ffprobe.exe;." \
+            --add-binary "tools/vendor/ffmpeg.exe;." \
+            --add-binary "tools/vendor/ffprobe.exe;." \
+            --add-data "tools/vendor/ffmpeg-LICENSE.txt;." \
             --collect-submodules ficary \
             --add-data "ficary/_cf_worker.py;ficary" \
             --hidden-import edge_tts \
@@ -109,7 +151,19 @@ jobs:
             --hidden-import curl_cffi \
             --hidden-import wx \
             --collect-all curl_cffi \
-            --collect-all wx \
+            --collect-submodules xml.dom \
+            --collect-submodules xml.etree \
+            --collect-submodules tomllib \
+            --hidden-import logging.config \
+            --hidden-import _osx_support \
+            --hidden-import colorsys \
+            --hidden-import compileall \
+            --hidden-import configparser \
+            --hidden-import filecmp \
+            --hidden-import fileinput \
+            --hidden-import plistlib \
+            --hidden-import pty \
+            --hidden-import venv \
             --collect-binaries openal \
             --collect-all prism \
             --additional-hooks-dir tools/pyinstaller_hooks \
@@ -168,6 +222,32 @@ jobs:
           Write-Error "prism did not load from the bundle (exit status $status)."
           exit 1
 
+      - name: Run every job Ficary gives ffmpeg, with the bundled pair
+        # The bundle's own ffmpeg.exe and ffprobe.exe, not the files in
+        # tools/vendor: what is tested is what ships. They hold only the
+        # parts Ficary uses, so a Ficary change that asks ffmpeg for
+        # something new (a filter, an encoder, a file type) works with
+        # a full ffmpeg on a development machine and fails here. This
+        # step is what keeps such a build from being released.
+        shell: pwsh
+        run: |
+          $bundled = Get-ChildItem -Path dist\ficary -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $bundled) {
+            Write-Error "There is no ffmpeg.exe in the bundle."
+            exit 1
+          }
+          foreach ($name in 'ffmpeg.exe', 'ffprobe.exe') {
+            $shipped = (Get-FileHash (Join-Path $bundled.DirectoryName $name) -Algorithm SHA256).Hash
+            $vendored = (Get-FileHash "tools/vendor/$name" -Algorithm SHA256).Hash
+            if ($shipped -ne $vendored) {
+              Write-Error "$name in the bundle is not the file in tools/vendor."
+              exit 1
+            }
+          }
+          python -m pip install pytest
+          $env:FICARY_FFMPEG_FOLDER = $bundled.DirectoryName
+          python -m pytest tests/test_ffmpeg_does_every_job.py -v
+
       # Drop the update helper alongside ficary.exe so the auto-updater
       # in ficary/self_update.py can copy it to %TEMP% and spawn it.
       - name: Bundle ZipExtractor.exe
@@ -183,11 +263,104 @@ jobs:
           Compress-Archive -Path dist\ficary -DestinationPath dist\ficary-portable.zip -Force
           Get-ChildItem dist\ficary-portable.zip | Format-List Name, Length
 
+      - name: Check the window opens from the unpacked zip
+        # The zip itself, unpacked somewhere else, the way a person
+        # gets it. Not dist\ficary: Ficary keeps its settings in its
+        # own folder, so starting it there would put this machine's
+        # settings into every download. Started with no arguments it
+        # opens the main window, and that window appearing is what
+        # shows every part of wx the program needs is in the bundle.
+        # It then has to stay running: a window that shows and a
+        # program that dies just after is not a start.
+        # The first start also asks where the library should be; that
+        # question belongs to the main window and does not hide it
+        # from this check.
+        shell: pwsh
+        env:
+          # No update check: it asks GitHub, and a build older than
+          # the newest release would get a prompt.
+          FICARY_SKIP_UPDATE_CHECK: "1"
+        run: |
+          $unpacked = Join-Path $env:RUNNER_TEMP "zip-check"
+          Expand-Archive -Path dist\ficary-portable.zip -DestinationPath $unpacked -Force
+          $program = Join-Path $unpacked "ficary\ficary.exe"
+          $said = Join-Path $env:RUNNER_TEMP "zip-check-output.txt"
+          $complained = Join-Path $env:RUNNER_TEMP "zip-check-errors.txt"
+          $process = Start-Process -FilePath $program -PassThru -NoNewWindow -RedirectStandardOutput $said -RedirectStandardError $complained
+          # Asking for the handle now is what lets PowerShell report
+          # the exit status later, if the program ends by itself.
+          $null = $process.Handle
+
+          $title = ""
+          $lastTitle = ""
+          $deadline = (Get-Date).AddSeconds(120)
+          while ((Get-Date) -lt $deadline -and -not $title) {
+            Start-Sleep -Seconds 1
+            $process.Refresh()
+            if ($process.HasExited) {
+              break
+            }
+            try {
+              $lastTitle = $process.MainWindowTitle
+              # Ficary's main window is titled "Ficary <version> - ...".
+              # Matched with its capital F, so the title of a console
+              # window, which is the program's path, cannot pass for it.
+              if ($process.MainWindowHandle -ne 0 -and $lastTitle -clike "Ficary *") {
+                $title = $lastTitle
+              }
+            } catch {
+              # It ended while being looked at. The next turn sees that.
+            }
+          }
+
+          if ($title) {
+            # The window showing is not the end of starting up:
+            # Ficary goes on to its first questions and its library
+            # just after. Ten seconds on it must still be running.
+            Start-Sleep -Seconds 10
+          }
+          $process.Refresh()
+          $exited = $process.HasExited
+          if (-not $exited) {
+            Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+          }
+          if ($title -and -not $exited) {
+            Write-Host "The main window opened and stayed open: $title"
+            exit 0
+          }
+
+          # Whatever it wrote before it stopped: its own output, and
+          # its log if it got far enough to start one.
+          $written = @(Get-Item $said, $complained -ErrorAction SilentlyContinue) + @(Get-ChildItem -Path $unpacked -Recurse -Filter "*.log")
+          foreach ($file in $written) {
+            Write-Host "---- $($file.FullName)"
+            Get-Content $file.FullName -Tail 80
+          }
+          if ($exited -and $title) {
+            Write-Error "Ficary's main window opened ($title) and the program then ended by itself within ten seconds (exit status $($process.ExitCode))."
+          } elseif ($exited) {
+            # A part of wx missing from the bundle looks like this:
+            # Ficary cannot load its window, prints the command-line
+            # help where nobody sees it, and ends with status 0.
+            Write-Error "Ficary ended before its main window opened (exit status $($process.ExitCode)). If nothing above says why, a module the window needs is probably missing from the bundle."
+          } else {
+            Write-Error "Ficary's main window did not open within two minutes. The last window title seen was '$lastTitle'."
+          }
+          exit 1
+
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
           name: ficary-windows-portable
           path: dist/ficary-portable.zip
+
+      # Every run fetches it, not only a release, so that a trial build
+      # shows the source reaching this job before a release depends on it.
+      - name: Fetch the source of the bundled ffmpeg
+        uses: actions/download-artifact@v8
+        with:
+          name: ficary-ffmpeg-source
+          path: dist
 
       # Fill the GitHub release body from CHANGELOG.md. The in-app
       # "changes since your version" changelog reads release bodies
@@ -205,5 +378,10 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
-          files: dist/ficary-portable.zip
+          # The download and the source of the ffmpeg in it. If either
+          # file is missing, the action stops before it publishes anything.
+          files: |
+            dist/ficary-portable.zip
+            dist/ficary-ffmpeg-source.tar
+          fail_on_unmatched_files: true
           body_path: release_notes.md

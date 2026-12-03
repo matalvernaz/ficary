@@ -39,6 +39,15 @@ jobs:
             libnotify4 libsm6 libxkbcommon0 \
             at-spi2-core xvfb
 
+      - name: Install ffmpeg (the audiobook and sound tests run through it)
+        # Without it tests/test_ffmpeg_does_every_job.py skips, every
+        # test of it, and a change that breaks one of Ficary's ffmpeg
+        # commands first shows when a release build runs the same file
+        # against the Windows download's own ffmpeg. Ubuntu's ffmpeg is
+        # a stock one, so this is also the check that those commands
+        # work with the ffmpeg a pip install finds on PATH.
+        run: sudo apt-get install -y ffmpeg
+
       - name: Install package with dev deps
         # wxPython has no universal Linux wheel on PyPI (the GTK3 ABI is
         # distro-version-specific); the extras repo hosts per-Ubuntu-version

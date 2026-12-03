@@ -181,7 +181,11 @@ def test_release_builds_gate_on_the_test_workflow():
     for name in ("build-linux.yml", "build-macos.yml", "build-windows.yml", "build-docker.yml"):
         data = yaml.safe_load((workflows / name).read_text())
         build = data["jobs"]["build"]
-        assert build.get("needs") == "test", f"{name} does not gate on tests"
+        # One job, or a list of them: build-windows.yml also waits for the
+        # job that packs the source of its ffmpeg.
+        needs = build.get("needs")
+        needs = [needs] if isinstance(needs, str) else list(needs or [])
+        assert "test" in needs, f"{name} does not gate on tests"
         assert data["jobs"]["test"]["uses"].endswith("tests.yml")
 
 
