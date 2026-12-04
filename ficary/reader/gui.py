@@ -6,6 +6,13 @@ most asked for. Chapter navigation, reading-position restore, bookmarks, and
 low-vision themes are all keyboard-first. The app-voice transport (live TTS)
 is added in Phase 2; this frame already emits the reader-open/close lifecycle
 so the audio layer can hook in without touching this file.
+
+The story is one continuous text, the way Paperback shows a book, so a
+screen reader's say-all reads from one chapter straight into the next
+(Matt, 2026-12-04). The chapter list, Jump to, bookmarks and the [ and ]
+keys move the caret within it. ``document.py`` says which chapters are
+loaded, where each starts, and why a long story is loaded a stretch at a
+time.
 """
 from __future__ import annotations
 
@@ -31,6 +38,14 @@ from ..prefs import (
     KEY_TTS_PROVIDERS,
 )
 from . import theme as _theme
+from .document import (
+    LoadedChapters,
+    index_for_units,
+    make_block,
+    measure_for_platform,
+    plan_more_after,
+    plan_window,
+)
 from .live_tts import LiveTTSController
 from .sleep_timer import MAX_MINUTES, MIN_MINUTES, SleepTimer
 from .state import ReaderStateDB
@@ -39,7 +54,14 @@ from .source import StorySource
 logger = logging.getLogger(__name__)
 
 _EXCERPT_RADIUS = 40  # chars either side of the caret saved with a bookmark
-_POSITION_SAVE_INTERVAL_S = 5  # debounce for listening-position autosave
+_POSITION_SAVE_INTERVAL_S = 5  # debounce for reading-position autosave
+# How often the reader looks at where the caret (or the app voice) has got
+# to: to add the next chapters before a say-all reaches the end of what is
+# loaded, to keep the chapter list on the chapter being read, and to save
+# the place. A screen reader's say-all moves the caret without a key press
+# the reader could see, so a timer is the only way to follow it.
+_FOLLOW_INTERVAL_MS = 400
+_END_OF_CHAPTER = 2 ** 62  # an offset past any chapter's end: the end, once clamped
 
 
 class ReaderFrame(wx.Frame):
@@ -53,9 +75,23 @@ class ReaderFrame(wx.Frame):
         self.source = source
         self._alive = True
         self._state = ReaderStateDB()
+        # The chapters in the text box, and where each one starts there.
+        self.loaded = LoadedChapters(measure_for_platform(wx.Platform))
+        # Each chapter's length in the text box, once known: how the
+        # reader decides how many chapters to load without loading them
+        # twice.
+        self._lengths: dict[int, int] = {}
+        # Chapters that could not be read, shown as a line saying so. A
+        # place in one is not saved over the place that was stored.
+        self._unreadable: set[int] = set()
+        # The chapter the reading position is in, and the chapter the
+        # chapter list and Jump to were last set to (each is left alone
+        # while it has the keyboard, so it doesn't move under the user).
         self._current_chapter = 1
-        self._current_rc = None
-        self._text_prefix_len = 0
+        self._list_shows = 0
+        self._jump_shows = 0
+        self._buttons_show = None
+        self._last_saved = None
         self._paused = False
         self._engine = get_engine()
         self._live = None
@@ -66,10 +102,14 @@ class ReaderFrame(wx.Frame):
         # lookup that was still on the network when the user cancelled
         # can't come back and start speaking.
         self._playback_gen = 0
-        # Listening position within the current chapter's text (not the
-        # control, which also holds the heading prefix). Kept in step
-        # with the spoken chunk so Play resumes where the voice stopped.
+        # Where the app voice is: the chapter it is reading, as a block
+        # (its text as the voice was given it), and a character index into
+        # that text. Kept in step with the spoken chunk.
+        self._listen_block = None
         self._listen_offset = 0
+        # The stretch the app voice is highlighting, in text-box positions:
+        # put back to the plain style, and only that, when it moves on.
+        self._highlighted = None
         self._last_pos_save = 0.0
         self._soundscape_session = None
         self._sleep_timer = SleepTimer(on_expire=lambda: wx.CallAfter(self._on_sleep_expire))
@@ -79,8 +119,11 @@ class ReaderFrame(wx.Frame):
         # Where a command that did nothing, or a sleep timer, says so: a
         # screen reader user hears it too (``_reply``), and NVDA reads
         # the bar again with Insert+End. Boxes to close until 2026-12-01.
+        # It also names the chapter being read, so Insert+End answers
+        # "where am I" without moving.
         self.CreateStatusBar()
         self.Bind(wx.EVT_CLOSE, self._on_close)
+        self.Bind(wx.EVT_SIZE, self._on_size)
 
         self._populate_chapter_list()
         self._restore_position()
@@ -88,13 +131,22 @@ class ReaderFrame(wx.Frame):
         self._engine.emit(Event(ReaderEvent.READER_OPENED, story_key=self.source.story_key))
         fit_to_contents(self, (900, 640))
         self.Centre()
+        # Not owned by the window: a timer sends its ticks to its owner
+        # whether or not that still exists, and a window can be destroyed
+        # without being closed (the tests do it). This one stops itself
+        # once the window has gone.
+        self._follow_timer = wx.Timer()
+        self._follow_timer.Bind(wx.EVT_TIMER, self._on_follow_timer)
+        self._follow_timer.Start(_FOLLOW_INTERVAL_MS)
 
     # ── UI construction ───────────────────────────────────────────
     def _build_menu(self) -> None:
         bar = wx.MenuBar()
         menu = wx.Menu()
-        self._mi_prev = menu.Append(wx.ID_ANY, "&Previous chapter\tCtrl+Left")
-        self._mi_next = menu.Append(wx.ID_ANY, "&Next chapter\tCtrl+Right")
+        # [ and ], as in Paperback. These were Ctrl+Left and Ctrl+Right,
+        # which took the text box's own move-by-word keys.
+        self._mi_prev = menu.Append(wx.ID_ANY, "&Previous chapter\t[")
+        self._mi_next = menu.Append(wx.ID_ANY, "&Next chapter\t]")
         menu.AppendSeparator()
         self._mi_add_bm = menu.Append(wx.ID_ANY, "&Add bookmark\tCtrl+B")
         self._mi_list_bm = menu.Append(wx.ID_ANY, "&Bookmarks...\tCtrl+Shift+B")
@@ -113,8 +165,8 @@ class ReaderFrame(wx.Frame):
         bar.Append(menu, "&Reader")
         self.SetMenuBar(bar)
 
-        self.Bind(wx.EVT_MENU, lambda e: self._step_chapter(-1), self._mi_prev)
-        self.Bind(wx.EVT_MENU, lambda e: self._step_chapter(1), self._mi_next)
+        self.Bind(wx.EVT_MENU, lambda e: self._step_chapter(-1, speak=True), self._mi_prev)
+        self.Bind(wx.EVT_MENU, lambda e: self._step_chapter(1, speak=True), self._mi_next)
         self.Bind(wx.EVT_MENU, self._on_add_bookmark, self._mi_add_bm)
         self.Bind(wx.EVT_MENU, self._on_list_bookmarks, self._mi_list_bm)
         self.Bind(wx.EVT_MENU, lambda e: self._bump_font(1), self._mi_bigger)
@@ -139,24 +191,33 @@ class ReaderFrame(wx.Frame):
         self.chapter_list.SetName("Chapters")
         # ACTIVATED (Enter/double-click) only. Binding SELECTED as well made
         # every arrow keypress load a chapter and yank focus to the text
-        # control (the list was unbrowsable by keyboard), and _load_chapter's
-        # own programmatic Select() re-entered the handler with caret=0,
-        # clobbering every restored reading position.
+        # control (the list was unbrowsable by keyboard), and the reader's
+        # own programmatic Select() (``_follow`` makes one whenever the
+        # reading position changes chapter) re-entered the handler with
+        # caret=0, clobbering every restored reading position.
         self.chapter_list.Bind(wx.EVT_LIST_ITEM_ACTIVATED, self._on_chapter_selected)
         left.Add(self.chapter_list, 1, wx.EXPAND | wx.ALL, 4)
 
         right = wx.BoxSizer(wx.VERTICAL)
-        right.Add(wx.StaticText(panel, label="Chapter &text"), 0, wx.ALL, 4)
+        right.Add(wx.StaticText(panel, label="Story &text"), 0, wx.ALL, 4)
         self.text = wx.TextCtrl(
             panel, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2)
-        self.text.SetName("Chapter text")
+        # It holds the whole story now, not one chapter.
+        self.text.SetName("Story text")
+        self.text.Bind(wx.EVT_CHAR, self._on_text_char)
+        self.text.Bind(wx.EVT_KEY_DOWN, self._on_text_key_down)
+        # Loading the chapters before the caret moves every position in
+        # the box, which would throw a say-all back to the top, so it waits
+        # for a key press or a click: either one has already stopped one.
+        self.text.Bind(wx.EVT_KEY_UP, self._after_a_move_by_hand)
+        self.text.Bind(wx.EVT_LEFT_UP, self._after_a_move_by_hand)
         right.Add(self.text, 1, wx.EXPAND | wx.ALL, 4)
 
         nav = wx.BoxSizer(wx.HORIZONTAL)
         self.btn_prev = wx.Button(panel, label="&Previous")
         self.btn_next = wx.Button(panel, label="&Next")
-        self.btn_prev.Bind(wx.EVT_BUTTON, lambda e: self._step_chapter(-1))
-        self.btn_next.Bind(wx.EVT_BUTTON, lambda e: self._step_chapter(1))
+        self.btn_prev.Bind(wx.EVT_BUTTON, lambda e: self._step_chapter(-1, focus=True))
+        self.btn_next.Bind(wx.EVT_BUTTON, lambda e: self._step_chapter(1, focus=True))
         nav.Add(self.btn_prev, 0, wx.ALL, 4)
         nav.Add(self.btn_next, 0, wx.ALL, 4)
         nav.Add(wx.StaticText(panel, label="&Jump to"), 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 8)
@@ -209,97 +270,330 @@ class ReaderFrame(wx.Frame):
         pos = self._state.load_position(self.source.story_key)
         chapter, offset = pos if pos else (1, 0)
         chapter = max(1, min(chapter, self.source.chapter_count()))
-        self._load_chapter(chapter, caret=offset)
+        self._go_to(chapter, offset)
 
     def _save_position(self) -> None:
-        if self._current_rc is None:
-            # No chapter ever loaded (e.g. the restore-target chapter failed
-            # to read) — saving now would overwrite the stored position
-            # with (1, 0).
+        place = self._place_now()
+        if place is None:
             return
-        try:
-            offset = self._content_position()
-        except RuntimeError:
+        chapter, offset = place
+        if chapter in self._unreadable:
+            # The chapter couldn't be read, so the box shows a line saying
+            # so; an offset into that line would overwrite the place that
+            # was stored for the real chapter.
             return
+        self._last_saved = place
+        self._last_pos_save = time.monotonic()
         self._state.save_position(
-            self.source.story_key, self._current_chapter, offset,
-            title=self.source.title)
+            self.source.story_key, chapter, offset, title=self.source.title)
 
-    def _content_position(self) -> int:
-        """The single position worth persisting for this chapter.
+    def _place_now(self):
+        """The place worth saving: a chapter number and an offset into that chapter as the reader lays it out (heading, blank line, text), the same two numbers the reader has always stored.
 
-        While the app voice is reading, the spoken chunk is where the
-        user actually is — the caret hasn't moved since they pressed
-        Play. Otherwise the caret is authoritative, which is what
-        screen-reader mode relies on.
+        While the app voice is reading, the spoken chunk is where the user actually is; the caret hasn't moved since they pressed Play. Otherwise the caret is, which is what screen-reader mode relies on. None before anything is loaded.
         """
-        if self._live is not None and self._listen_offset:
-            return self._text_prefix_len + self._listen_offset
-        return self.text.GetInsertionPoint()
-
-    # ── chapter loading ───────────────────────────────────────────
-    def _load_chapter(self, number: int, caret: int = 0) -> None:
-        # A chapter change retires any pending playback request, and the
-        # outgoing controller is released whether or not it was still
-        # speaking — a finished one still owns its temp audio.
-        self._new_playback_gen()
-        if getattr(self, "_live", None) is not None:
-            self._dispose_live()
-            self._paused = False
+        block = self._listen_block
+        if self._live is not None and block is not None:
+            index = max(0, min(self._listen_offset, len(block.body)))
+            return block.number, block.body_start + self.loaded.measure(block.body[:index])
         try:
-            rc = self.source.load_chapter(number)
-        except Exception as exc:  # ReaderSourceError or a corrupt chapter
-            wx.MessageBox(f"Couldn't open chapter {number}: {exc}",
-                          "Reader", wx.OK | wx.ICON_ERROR, self)
+            caret = self.text.GetInsertionPoint()
+        except RuntimeError:
+            return None
+        return self.loaded.locate(caret)
+
+    def _save_if_moved(self) -> None:
+        if time.monotonic() - self._last_pos_save < _POSITION_SAVE_INTERVAL_S:
             return
-        self._current_chapter = number
-        self._current_rc = rc
-        self._text_prefix_len = len(rc.heading) + 2
-        self.text.SetValue(f"{rc.heading}\n\n{rc.text}")
+        if self._place_now() != self._last_saved:
+            self._save_position()
+
+    # ── the story's text ──────────────────────────────────────────
+    def _make_block(self, number: int):
+        """Chapter ``number`` as it goes into the text box. A chapter that can't be read becomes its heading and a line saying so, so the rest of the story still reads on past it."""
+        try:
+            chapter = self.source.load_chapter(number)
+        except Exception as exc:  # ReaderSourceError or a corrupt chapter
+            logger.warning("Reader couldn't read chapter %d of %s: %s", number, self.source.story_key, exc)
+            self._unreadable.add(number)
+            block = make_block(
+                number, self.source.chapter_heading(number),
+                f"Ficary couldn't read this chapter. {exc}")
+        else:
+            self._unreadable.discard(number)
+            block = make_block(number, chapter.heading, chapter.text)
+        block.measure_with(self.loaded.measure)
+        self._lengths[number] = block.length
+        return block
+
+    def _block_length(self, number: int) -> int:
+        if number not in self._lengths:
+            self._make_block(number)
+        return self._lengths[number]
+
+    def _load_around(self, chapter: int, offset: int) -> None:
+        """Fill the text box with the chapters around ``chapter`` (the whole story when it is short enough) and put the caret ``offset`` into that chapter."""
+        count = self.source.chapter_count()
+        first, last = plan_window(chapter, count, self._block_length)
+        blocks = [self._make_block(number) for number in range(first, last + 1)]
+        text = self.loaded.replace(blocks)
+        # Replacing the text takes the voice's highlight with it.
+        self._highlighted = None
+        self.text.ChangeValue(text)
+        self._apply_theme()
+        self._check_drift("loading chapters %d to %d" % (first, last))
+        self._put_caret(self.loaded.position_of(chapter, offset))
+
+    def _load_more_after(self) -> None:
+        """Add the next chapters to the end of the text box. Nothing already in it moves, so neither the caret nor a say-all in progress loses its place."""
+        first, last = plan_more_after(self.loaded.last, self.source.chapter_count(), self._block_length)
+        if last < first:
+            return
+        blocks = [self._make_block(number) for number in range(first, last + 1)]
+        start = self.loaded.end
+        addition = self.loaded.append(blocks)
+        selection = self.text.GetSelection()
+        # wx leaves the caret at the end of what it added; it goes back
+        # where it was. On Windows wx also scrolls a rich text box to its
+        # end after adding to it, unless the box is frozen. Frozen there,
+        # nothing moves. GTK only scrolls when the view is already at the
+        # very end, and freezing a box there swaps its text out from
+        # under it, so it isn't frozen there.
+        frozen = wx.Platform == "__WXMSW__"
+        if frozen:
+            self.text.Freeze()
+        try:
+            self.text.AppendText(addition)
+            self.text.SetSelection(*selection)
+        finally:
+            if frozen:
+                self.text.Thaw()
+        self.text.SetStyle(start, self.loaded.end, _theme.base_style(self.text, self.prefs.get(KEY_READER_THEME)))
+        self._check_drift("adding chapters %d to %d" % (first, last))
+
+    def _check_drift(self, doing: str) -> None:
+        """Say in the log if the text box and the reader disagree about where the text ends: every position after the first difference would be off, saved places and bookmarks included."""
+        last = self.text.GetLastPosition()
+        if last != self.loaded.end:
+            logger.warning(
+                "Reader: after %s the text box ends at %d, where its chapters end at %d",
+                doing, last, self.loaded.end)
+
+    def _apply_theme(self) -> None:
         _theme.apply_to_textctrl(
             self.text,
             self.prefs.get(KEY_READER_THEME),
             self.prefs.get(KEY_READER_FONT_PT),
         )
-        caret = max(0, min(caret, self.text.GetLastPosition()))
-        self.text.SetInsertionPoint(caret)
-        self.text.ShowPosition(caret)
-        # One position, two views: the control's caret includes the
-        # heading prefix, the listening offset indexes the chapter text.
-        self._listen_offset = max(0, caret - self._text_prefix_len)
-        if self.chapter_list.GetItemCount() >= number:
-            self.chapter_list.Select(number - 1)
-            self.chapter_list.EnsureVisible(number - 1)
-        self.jump.SetSelection(number - 1)
-        self.btn_prev.Enable(number > 1)
-        self.btn_next.Enable(number < self.source.chapter_count())
-        self._save_position()
-        self.text.SetFocus()
 
-    def _step_chapter(self, delta: int) -> None:
-        target = self._current_chapter + delta
-        if 1 <= target <= self.source.chapter_count():
-            self._load_chapter(target)
+    # ── moving around the story ───────────────────────────────────
+    def _go_to(self, chapter: int, offset: int = 0, *, focus: bool = True, speak: bool = False) -> None:
+        """Put the caret ``offset`` into chapter ``chapter``, loading it first if it isn't loaded. Stops the app voice, as changing chapter always has; Play then reads from here."""
+        self._halt_voice()
+        chapter = max(1, min(chapter, self.source.chapter_count()))
+        if chapter not in self.loaded:
+            if self.loaded.blocks and chapter == self.loaded.last + 1:
+                # The next chapter after what is loaded: adding it to the
+                # end is quick and moves nothing.
+                self._load_more_after()
+            else:
+                self._load_around(chapter, offset)
+        self._put_caret(self.loaded.position_of(chapter, offset))
+        self._follow(force=True)
+        self._save_position()
+        if focus:
+            self.text.SetFocus()
+        if speak:
+            # Moving the caret from the program is silent to a screen
+            # reader, so the heading it landed on is said.
+            block = self.loaded.block(chapter)
+            if block is not None:
+                self._announce(block.heading)
+
+    def _put_caret(self, position) -> None:
+        if position is None:
+            return
+        self.text.SetInsertionPoint(position)
+        self.text.ShowPosition(position)
+
+    def _reading_position(self) -> int:
+        """Where the reader is in the text box: where the app voice has got to while it is reading, otherwise the caret."""
+        if self._live is not None:
+            listening = self._listening_position()
+            if listening is not None:
+                return listening
+        return self.text.GetInsertionPoint()
+
+    def _listening_position(self):
+        """Where the app voice has got to, in the text box, or None when it isn't reading or its chapter isn't loaded."""
+        block = self._listen_block
+        if block is None:
+            return None
+        return self.loaded.body_position(block.number, self._listen_offset)
+
+    def _step_chapter(self, direction: int, *, speak: bool = False, focus: bool = False) -> None:
+        """Go to the start of the chapter before or after the reading position. From the middle of a chapter, back goes to that chapter's own start first, as Paperback's [ does."""
+        try:
+            here = self._reading_position()
+        except RuntimeError:
+            return
+        if direction < 0:
+            target = self.loaded.chapter_start_before(here)
+            if target is None and self.loaded.first > 1:
+                target = self.loaded.first - 1
+        else:
+            target = self.loaded.chapter_start_after(here)
+            if target is None and self.loaded.last < self.source.chapter_count():
+                target = self.loaded.last + 1
+        if target is None:
+            self._reply("No previous chapter." if direction < 0 else "No next chapter.")
+            return
+        self._go_to(target, 0, focus=focus, speak=speak)
 
     def _on_chapter_selected(self, event) -> None:
-        self._load_chapter(event.GetIndex() + 1)
+        self._go_to(event.GetIndex() + 1)
 
     def _on_jump(self, event) -> None:
-        self._load_chapter(self.jump.GetSelection() + 1)
+        chosen = self.jump.GetSelection()
+        if chosen < 0:
+            return
+        self._go_to(chosen + 1)
+
+    def _on_text_char(self, event) -> None:
+        """[ and ] in the text box. The menu's own shortcuts catch them first wherever they can; this is for a keyboard where they can't, such as one where [ takes AltGr, so whatever keys made the character don't matter."""
+        key = event.GetUnicodeKey()
+        if key == ord("["):
+            self._step_chapter(-1, speak=True)
+            return
+        if key == ord("]"):
+            self._step_chapter(1, speak=True)
+            return
+        event.Skip()
+
+    def _on_text_key_down(self, event) -> None:
+        """Ctrl+Home and Ctrl+End go to the start and end of the story. The text box's own only reach the ends of what is loaded, which in a long story is somewhere in the middle of it."""
+        key = event.GetKeyCode()
+        if event.GetModifiers() == wx.MOD_CONTROL:
+            if key in (wx.WXK_HOME, wx.WXK_NUMPAD_HOME) and self.loaded.first > 1:
+                self._go_to(1, 0, focus=False)
+                return
+            if key in (wx.WXK_END, wx.WXK_NUMPAD_END) and self.loaded.last < self.source.chapter_count():
+                self._go_to(self.source.chapter_count(), _END_OF_CHAPTER, focus=False)
+                return
+        event.Skip()
+
+    def _after_a_move_by_hand(self, event) -> None:
+        event.Skip()
+        # After the box has handled the key or click, so the caret is
+        # where it went.
+        wx.CallAfter(self._reload_if_behind)
+
+    def _reload_if_behind(self) -> None:
+        """Load the chapters before the caret when it has been moved close to the start of what is loaded and the story goes back further."""
+        if not self._alive:
+            return
+        try:
+            caret = self.text.GetInsertionPoint()
+        except RuntimeError:
+            return
+        if self.loaded.needs_reload_behind(caret):
+            self._reload_around_caret()
+
+    def _reload_if_grown(self) -> bool:
+        """Before anything that makes the box lay its text out again: cut what is loaded back to a stretch around the caret if reading on has made it several times that. True when it did, which also applied the theme."""
+        if not self.loaded.has_grown():
+            return False
+        self._reload_around_caret()
+        return True
+
+    def _reload_around_caret(self) -> None:
+        place = self.loaded.locate(self.text.GetInsertionPoint())
+        if place is None:
+            return
+        self._load_around(*place)
+
+    def _on_size(self, event) -> None:
+        if self._alive and self.loaded.blocks:
+            self._reload_if_grown()
+        event.Skip()
+
+    def _on_follow_timer(self, event) -> None:
+        """Add the next chapters before the caret or the app voice reaches the end of what is loaded, keep the chapter list on the chapter being read, and save the place now and then."""
+        try:
+            alive = bool(self) and self._alive
+        except RuntimeError:
+            alive = False
+        if not alive:
+            # Closed, or destroyed without being closed: nothing to follow.
+            event.GetTimer().Stop()
+            return
+        try:
+            caret = self.text.GetInsertionPoint()
+        except RuntimeError:
+            return
+        listening = self._listening_position() if self._live is not None else None
+        furthest = max(caret, listening or 0)
+        if self.loaded.needs_more_after(furthest, self.source.chapter_count()):
+            self._load_more_after()
+        self._follow()
+        self._save_if_moved()
+
+    def _follow(self, *, force: bool = False) -> None:
+        """Show the chapter being read: in the chapter list, in Jump to, on the status bar, and in whether Previous and Next can be pressed. A list or Jump to that has the keyboard is left alone until it hasn't, so it doesn't move under the user."""
+        try:
+            here = self._reading_position()
+        except RuntimeError:
+            return
+        block = self.loaded.block_at(here)
+        if block is None:
+            return
+        number = block.number
+        count = self.source.chapter_count()
+        changed = number != self._current_chapter
+        self._current_chapter = number
+        focus = wx.Window.FindFocus()
+        index = number - 1
+        if (force or self._list_shows != number) and focus is not self.chapter_list:
+            if index < self.chapter_list.GetItemCount():
+                self.chapter_list.Select(index)
+                self.chapter_list.Focus(index)
+            self._list_shows = number
+        if (force or self._jump_shows != number) and focus is not self.jump:
+            self.jump.SetSelection(index)
+            self._jump_shows = number
+        buttons = (number > 1 or here > block.start, number < count)
+        if force or buttons != self._buttons_show:
+            self.btn_prev.Enable(buttons[0])
+            self.btn_next.Enable(buttons[1])
+            self._buttons_show = buttons
+        if force or changed:
+            self.SetStatusText(f"{block.heading} ({number} of {count})")
+
+    def _announce(self, text: str) -> None:
+        from ..announce import announce
+        announce(text)
 
     # ── bookmarks ─────────────────────────────────────────────────
     def _on_add_bookmark(self, event) -> None:
-        offset = self.text.GetInsertionPoint()
-        body = self.text.GetValue()
-        lo = max(0, offset - _EXCERPT_RADIUS)
-        excerpt = body[lo:offset + _EXCERPT_RADIUS].replace("\n", " ").strip()
-        default = f"Chapter {self._current_chapter}"
+        caret = self.text.GetInsertionPoint()
+        place = self.loaded.locate(caret)
+        if place is None:
+            return
+        chapter, offset = place
+        # Cut from the chapter's own text, by character, so the excerpt
+        # is whole characters whatever the box makes of a range that
+        # starts or ends inside an emoji (two positions on Windows).
+        block_text = self.loaded.block(chapter).text
+        index = index_for_units(block_text, offset, self.loaded.measure)
+        lo = max(0, index - _EXCERPT_RADIUS)
+        excerpt = block_text[lo:index + _EXCERPT_RADIUS].replace("\n", " ").strip()
+        default = f"Chapter {chapter}"
         with wx.TextEntryDialog(self, "Bookmark name:", "Add bookmark", default) as dlg:
             if dlg.ShowModal() != wx.ID_OK:
                 return
             name = dlg.GetValue().strip() or default
         self._state.add_bookmark(
-            self.source.story_key, name, self._current_chapter, offset, excerpt)
+            self.source.story_key, name, chapter, offset, excerpt)
 
     def _reply(self, text: str) -> None:
         """Say ``text`` on the status bar and through the screen reader, whatever the setting for finished jobs: it answers a command, or says the sleep timer stopped reading. These were boxes to close until Matt asked for fewer (2026-11-30)."""
@@ -323,19 +617,24 @@ class ReaderFrame(wx.Frame):
                 self._state.delete_bookmark(bid)
             chosen = dlg.chosen
         if chosen is not None:
-            self._load_chapter(chosen.chapter_number, caret=chosen.char_offset)
+            self._go_to(chosen.chapter_number, chosen.char_offset)
 
     # ── font + theme ──────────────────────────────────────────────
     def _bump_font(self, delta: int) -> None:
         pt = _theme.clamp_font_pt(self.prefs.get(KEY_READER_FONT_PT)) + delta
         self.prefs.set(KEY_READER_FONT_PT, _theme.clamp_font_pt(pt))
-        _theme.apply_to_textctrl(self.text, self.prefs.get(KEY_READER_THEME),
-                                 self.prefs.get(KEY_READER_FONT_PT))
+        self._restyle()
 
     def _on_cycle_theme(self, event) -> None:
         nxt = _theme.next_theme(self.prefs.get(KEY_READER_THEME))
         self.prefs.set(KEY_READER_THEME, nxt)
-        _theme.apply_to_textctrl(self.text, nxt, self.prefs.get(KEY_READER_FONT_PT))
+        self._restyle()
+
+    def _restyle(self) -> None:
+        """Show the text in the chosen font size and theme. Both make the box lay out all its text again, so a stretch that reading on has grown is cut back first."""
+        self._highlighted = None
+        if not self._reload_if_grown():
+            self._apply_theme()
 
     # ── app-voice (live TTS) ──────────────────────────────────────
     def _new_playback_gen(self) -> int:
@@ -364,6 +663,14 @@ class ReaderFrame(wx.Frame):
             live.stop()
         except Exception:
             logger.debug("Reader TTS controller stop failed", exc_info=True)
+
+    def _halt_voice(self) -> None:
+        """Stop the app voice without moving the caret, for a move to somewhere else in the story: retire any pending playback request, release the controller whether or not it was still speaking (a finished one still owns its temp audio), and take its highlight down."""
+        self._new_playback_gen()
+        if self._live is not None:
+            self._dispose_live()
+            self._paused = False
+        self._clear_highlight()
 
     def _on_mode(self, event) -> None:
         appvoice = self.mode.GetSelection() == 1
@@ -441,7 +748,10 @@ class ReaderFrame(wx.Frame):
         self._last_voice = voice
         if gen is None:
             gen = self._new_playback_gen()
-        resume_at = self._resume_offset()
+        block, resume_at = self._playback_start()
+        if block is None:
+            # Nothing is loaded to read.
+            return
         # Release the previous chapter's controller (and its temp audio)
         # before the replacement takes its place.
         self._dispose_live()
@@ -457,27 +767,27 @@ class ReaderFrame(wx.Frame):
         )
         self._live = controller
         self._update_voice_status()
-        text = self._current_rc.text if self._current_rc else ""
         # Resume where the listener (or the caret) left off instead of
         # restarting the chapter every time Play is pressed.
+        self._listen_block = block
         self._listen_offset = resume_at
         controller.start(
-            text, self._current_chapter, start_offset=resume_at,
+            block.body, block.number, start_offset=resume_at,
         )
 
-    def _resume_offset(self) -> int:
-        """Where the next Play should start reading from.
+    def _playback_start(self):
+        """Where the next Play should start reading from: the chapter at the caret, as a block, and a character index into its text (0 when the caret is on its heading).
 
-        The listening position is the default, but a caret the user has
-        moved since the last spoken chunk is an explicit "read from
-        here" and wins. Stop syncs the caret to the listening position
-        so the two only differ when the user actually navigated.
+        That is always the caret. Stop leaves the caret where the voice stopped, and moving to another chapter or on to the next one moves it there, so the caret is the listening position unless the user moved it, and then it is an explicit "read from here".
         """
         try:
-            caret = max(0, self.text.GetInsertionPoint() - self._text_prefix_len)
+            place = self.loaded.locate(self.text.GetInsertionPoint())
         except RuntimeError:
-            return self._listen_offset
-        return caret if caret != self._listen_offset else self._listen_offset
+            place = None
+        if place is None:
+            return None, 0
+        chapter, offset = place
+        return self.loaded.block(chapter), self.loaded.body_index(chapter, offset)
 
     def _on_tts_failed(self, error, gen: int | None = None) -> None:
         """The voice gave up on this chapter. Say why, and stay put.
@@ -513,15 +823,16 @@ class ReaderFrame(wx.Frame):
                 "Reader", wx.OK | wx.ICON_WARNING, self)
         if not self.prefs.get_bool(KEY_READER_AUTOADVANCE):
             return
-        if self._current_chapter >= self.source.chapter_count():
+        block = self._listen_block
+        if block is None or block.number >= self.source.chapter_count():
             return
         if self._live is None or self._paused:
             return
         voice = self._last_voice
-        self._load_chapter(self._current_chapter + 1)
-        # A fresh chapter starts at its beginning, not at the offset the
-        # previous chapter's listening position left behind.
-        self._listen_offset = 0
+        # The caret goes to the start of the next chapter, as it did when
+        # each chapter was a page of its own, and Play reads from the
+        # caret. The keyboard stays wherever the user has it.
+        self._go_to(block.number + 1, 0, focus=False)
         if voice:
             # Reuse the resolved voice — no need to re-hit the catalog
             # between chapters.
@@ -532,20 +843,17 @@ class ReaderFrame(wx.Frame):
         # Remember where the voice got to so Play resumes rather than
         # restarting the chapter.
         self._save_position()
+        listening = self._listening_position() if self._live is not None else None
         self._dispose_live()
         self._paused = False
         self._clear_highlight()
+        self._listen_block = None
         # Leave the caret where the voice stopped: that is where the
         # screen reader should pick up, and it keeps "resume" and "read
         # from the caret" pointing at the same place.
-        if self._listen_offset:
+        if listening is not None:
             try:
-                pos = min(
-                    self._text_prefix_len + self._listen_offset,
-                    self.text.GetLastPosition(),
-                )
-                self.text.SetInsertionPoint(pos)
-                self.text.ShowPosition(pos)
+                self._put_caret(listening)
             except RuntimeError:
                 pass
 
@@ -556,25 +864,36 @@ class ReaderFrame(wx.Frame):
             return
         if not self._alive or self._live is None:
             return
-        # The spoken chunk *is* the listening position. Saving it here
-        # (debounced) means a crash or a forced quit loses seconds of
-        # audio rather than the whole chapter.
+        # The spoken chunk *is* the listening position. The follow timer
+        # saves it every few seconds, so a crash or a forced quit loses
+        # seconds of audio rather than the whole chapter.
         self._listen_offset = chunk.start
-        now = time.monotonic()
-        if now - self._last_pos_save >= _POSITION_SAVE_INTERVAL_S:
-            self._last_pos_save = now
-            self._save_position()
-        pal = _theme.palette(self.prefs.get(KEY_READER_THEME))
         self._clear_highlight()
-        start = self._text_prefix_len + chunk.start
-        end = self._text_prefix_len + chunk.end
+        block = self._listen_block
+        if block is None:
+            return
+        start = self.loaded.body_position(block.number, chunk.start)
+        end = self.loaded.body_position(block.number, chunk.end)
+        if start is None or end is None:
+            # The voice's chapter isn't in the box just now (the user moved
+            # far enough away for it to be unloaded); it reads on unseen.
+            return
+        pal = _theme.palette(self.prefs.get(KEY_READER_THEME))
         self.text.SetStyle(start, end,
                            wx.TextAttr(wx.Colour(pal["hl_fg"]), wx.Colour(pal["hl_bg"])))
+        self._highlighted = (start, end)
         self.text.ShowPosition(start)
 
     def _clear_highlight(self) -> None:
-        _theme.apply_to_textctrl(self.text, self.prefs.get(KEY_READER_THEME),
-                                 self.prefs.get(KEY_READER_FONT_PT))
+        """Put the passage the voice was highlighting back to the plain style; only that passage, not the whole story."""
+        highlighted = self._highlighted
+        self._highlighted = None
+        if highlighted is None:
+            return
+        try:
+            self.text.SetStyle(*highlighted, _theme.base_style(self.text, self.prefs.get(KEY_READER_THEME)))
+        except RuntimeError:
+            pass
 
     def _default_voice(self) -> str:
         """Pick the voice the reader should speak with.
@@ -731,6 +1050,7 @@ class ReaderFrame(wx.Frame):
 
     # ── lifecycle ─────────────────────────────────────────────────
     def _on_close(self, event) -> None:
+        self._stop_follow_timer()
         self._save_position()
         self._alive = False
         self._new_playback_gen()
@@ -750,6 +1070,11 @@ class ReaderFrame(wx.Frame):
         if self._main is not None:
             self._main._notify_reader_frame_closed()
         event.Skip()
+
+    def _stop_follow_timer(self) -> None:
+        timer = getattr(self, "_follow_timer", None)
+        if timer is not None:
+            timer.Stop()
 
 
 class _BookmarksDialog(wx.Dialog):

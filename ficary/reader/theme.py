@@ -55,7 +55,15 @@ def apply_to_textctrl(ctrl, theme_name: str, font_pt) -> None:
     ctrl.SetFont(font)
     # Reapply a base style across all existing text so a TE_RICH2 control
     # doesn't keep stale colours from the previous theme.
-    attr = wx.TextAttr(fg, bg)
-    attr.SetFont(font)
-    ctrl.SetStyle(0, ctrl.GetLastPosition(), attr)
+    ctrl.SetStyle(0, ctrl.GetLastPosition(), base_style(ctrl, theme_name))
     ctrl.Refresh()
+
+
+def base_style(ctrl, theme_name: str):
+    """The theme's plain text style in the control's own font: what a passage the app voice has finished with goes back to, and what text added to the end of the reader is given. The reader holds a whole story, so restyling all of it for one passage would cost seconds on Windows."""
+    import wx
+
+    pal = palette(theme_name)
+    attr = wx.TextAttr(wx.Colour(pal["fg"]), wx.Colour(pal["bg"]))
+    attr.SetFont(ctrl.GetFont())
+    return attr

@@ -1,0 +1,146 @@
+"""On Windows, with real key presses: [ and ] move between chapters, Ctrl+Home and Ctrl+End reach the ends of a long story, Ctrl+Left and Right move by word, and a long story loads and grows in good time.
+
+Windows' rich text box is the one NVDA reads, and it is the one that counts an emoji as two positions and takes seconds to lay out a long text (Paperback measured about 2 seconds a half million characters). Menu shortcuts on a bare key, as [ and ] are, go through Windows' own accelerator table, which the Linux run never sees. The keys are pressed as tests/test_alt_letters_on_windows.py presses them, with an event loop running while it waits. The timings are printed (pytest -rP shows them); what is asserted is that positions agree and nothing is lost.
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+
+import pytest
+
+wx = pytest.importorskip("wx")
+
+pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows' own text box and accelerator table are the question")
+
+from .test_alt_letters_on_windows import pump  # noqa: E402
+from .test_reader_continuous import EMOJI, a_story, fifty_thousand, place_of_caret, short  # noqa: E402
+
+
+@pytest.fixture
+def shown_reader(wx_app):
+    from ficary.prefs import Prefs
+    from ficary.reader.gui import ReaderFrame
+
+    made = []
+
+    def open_(source):
+        reader = ReaderFrame(None, Prefs(), source)
+        reader.Show()
+        reader.Raise()
+        reader.text.SetFocus()
+        pump(0.5)
+        made.append(reader)
+        return reader
+
+    yield open_
+    for reader in made:
+        if reader:
+            reader.Destroy()
+    pump(0.2)
+
+
+def press(key, modifiers=wx.MOD_NONE):
+    """Press a special key (Home, End, an arrow), with ``modifiers`` held."""
+    wx.UIActionSimulator().Char(key, modifiers)
+    pump(0.8)
+
+
+def press_character(character):
+    """Press the key that types ``character`` on this keyboard, found as Windows finds it, so [ is the key for [ and not virtual key 0x5B, which is the Windows key."""
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    found = user32.VkKeyScanW(ord(character))
+    virtual_key = found & 0xFF
+    assert virtual_key != 0xFF, f"no key types {character!r} here"
+    assert (found >> 8) & 0xFF == 0, f"{character!r} needs Shift or AltGr on this keyboard"
+    key_up = 0x2
+    user32.keybd_event(virtual_key, 0, 0, 0)
+    user32.keybd_event(virtual_key, 0, key_up, 0)
+    pump(0.8)
+
+
+def test_brackets_move_between_chapters_from_the_keyboard(shown_reader, monkeypatch):
+    from ficary import announce
+
+    said = []
+    monkeypatch.setattr(announce, "announce", said.append)
+    story = a_story(3, short, key="windows:brackets")
+    reader = shown_reader(story)
+    reader.text.SetInsertionPoint(reader.loaded.position_of(2, 15))
+    press_character("]")
+    assert place_of_caret(reader) == (3, 0)
+    assert said and said[-1] == story.chapter_heading(3)
+    press_character("[")
+    assert place_of_caret(reader) == (2, 0)
+
+
+def test_ctrl_left_and_right_move_by_word_again(shown_reader):
+    reader = shown_reader(a_story(3, short, key="windows:words"))
+    start = reader.loaded.position_of(2, 0) + reader.loaded.block(2).body_start
+    reader.text.SetInsertionPoint(start)
+    press(wx.WXK_RIGHT, wx.MOD_CONTROL)
+    moved = reader.text.GetInsertionPoint()
+    assert start < moved < start + 10
+    # Still in chapter 2: the chapter didn't change.
+    assert place_of_caret(reader)[0] == 2
+
+
+def test_ctrl_home_and_end_reach_the_ends_of_a_long_story(shown_reader):
+    reader = shown_reader(a_story(40, fifty_thousand, key="windows:ends"))
+    reader._go_to(20, 10)
+    pump(0.3)
+    assert reader.loaded.first > 1 and reader.loaded.last < 40
+    press(wx.WXK_END, wx.MOD_CONTROL)
+    assert place_of_caret(reader) == (40, reader.loaded.block(40).length)
+    press(wx.WXK_HOME, wx.MOD_CONTROL)
+    assert place_of_caret(reader) == (1, 0)
+
+
+def test_a_long_story_with_emoji_in_it_loads_grows_and_keeps_its_positions(shown_reader):
+    """About a million words, with an emoji in every chapter: every position after one is two further on in Windows' box than Python counts."""
+
+    def body(number):
+        return f"Part {number} {EMOJI} begins.\n\n" + fifty_thousand(number) + "\n\n" + fifty_thousand(number)
+
+    began = time.perf_counter()
+    reader = shown_reader(a_story(60, body, key="windows:big"))
+    opened = time.perf_counter() - began
+    loaded = reader.loaded
+    opened_size = loaded.end
+    assert reader.text.GetLastPosition() == loaded.end
+    for block in loaded.blocks:
+        heading = block.heading
+        assert reader.text.GetRange(block.start, block.start + loaded.measure(heading)) == heading
+
+    near_the_end = loaded.end - 1000
+    reader.text.SetInsertionPoint(near_the_end)
+    began = time.perf_counter()
+    reader._on_follow_timer(None)
+    grew = time.perf_counter() - began
+    assert reader.text.GetInsertionPoint() == near_the_end
+    assert reader.text.GetLastPosition() == loaded.end
+    added = loaded.blocks[-1]
+    assert reader.text.GetRange(added.start, added.start + loaded.measure(added.heading)) == added.heading
+
+    # The word just after chapter 55's emoji, counted the way the box
+    # counts: two for the emoji. (A place between its two halves isn't
+    # one Windows will put the caret on; it goes back to before it.)
+    offset = loaded.measure(f"{reader.source.chapter_heading(55)}\n\nPart 55 {EMOJI} ")
+    began = time.perf_counter()
+    reader._go_to(55, offset)
+    reloaded = time.perf_counter() - began
+    assert place_of_caret(reader) == (55, offset)
+    caret = reader.text.GetInsertionPoint()
+    assert reader.text.GetRange(caret, caret + 6) == "begins"
+
+    began = time.perf_counter()
+    reader._bump_font(1)
+    restyled = time.perf_counter() - began
+    print(
+        f"\nOpening (loading {opened_size:,} positions at first): {opened:.2f}s; "
+        f"adding the next chapters: {grew:.2f}s; loading again around chapter 55: {reloaded:.2f}s; "
+        f"a font change: {restyled:.2f}s"
+    )

@@ -313,11 +313,13 @@ last-update date wherever the site publishes them.
 Ficary doesn't just fetch stories — it can read them. Open a
 downloaded story with **Reader → Open reader** (Ctrl+R).
 
-- **Read with your own screen reader.** The chapter text sits in a
-  plain read-only view, so say-all and line/word/character navigation
-  work exactly as they do in any standard text field. Chapter list,
-  next / previous / jump, adjustable font, and light / dark /
-  high-contrast themes.
+- **Read with your own screen reader.** The whole story sits in one
+  plain read-only view, so say-all reads from one chapter straight
+  into the next, and line/word/character navigation work exactly as
+  they do in any standard text field. `]` and `[` go to the next and
+  previous chapter, and Ctrl+Home and Ctrl+End to the start and end of
+  the story. Chapter list, jump to, adjustable font, and light / dark
+  / high-contrast themes.
 - **Your place is saved.** Reading position and bookmarks are stored
   per story and restored when you come back.
 - **Or let the app read aloud.** Switch the reading mode to App voice

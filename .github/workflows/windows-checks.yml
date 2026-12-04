@@ -25,6 +25,11 @@ name: Windows checks
 # only on Windows, where a folder takes a name in any case and a
 # junction leads out of a folder as a link does. The add-ons' fixes
 # are for the Windows program, which runs them from beside itself.
+#
+# The reader shows a story as one text, in Windows' rich text box, the
+# one NVDA reads: it counts an emoji as two positions, drops some
+# characters, and takes seconds to lay out a long text. Its [ and ] are
+# menu shortcuts on a bare key, which go through Windows' own table.
 # Run by hand once this file is on master:
 #   gh workflow run windows-checks.yml --ref reader
 # or from any commit, by pushing it to the windows-checks branch:
@@ -109,3 +114,11 @@ jobs:
         env:
           DISPLAY: windows
         run: python -m pytest tests/test_translation.py tests/test_translation_check.py tests/test_language_picker.py -v -rs
+
+      - name: The reader's one continuous text, with real key presses
+        # -rP prints how long a long story takes to load, grow and load
+        # again.
+        if: success() || failure()
+        env:
+          DISPLAY: windows
+        run: python -m pytest tests/test_reader_document.py tests/test_reader_continuous.py tests/test_reader_keys_on_windows.py -v -rP

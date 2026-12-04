@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+**The reader shows a story as one text**
+
+* The reader shows the whole story as one continuous text, the way
+  Paperback shows a book, where it showed one chapter at a time. A
+  screen reader's say-all reads from one chapter straight on into the
+  next. The chapter list, Jump to, Previous and Next, and bookmarks
+  move to a place in that text, and the chapter list, Jump to and the
+  status bar follow along as the story is read, so NVDA's Insert+End
+  says which chapter it is.
+* `]` goes to the start of the next chapter and `[` back to the start
+  of this one, or of the one before when already at its start, and
+  each says the heading it landed on. They were Ctrl+Right and
+  Ctrl+Left, which move by word again. Ctrl+Home and Ctrl+End go to
+  the start and end of the story.
+* A long story loads a stretch at a time, as in Paperback, so it opens
+  in about the same time however long it is, and more is added as the
+  reading gets near the end of it without losing the place. Places
+  saved and bookmarks made before this still land on the same words.
+* A chapter that can't be read shows a line saying so, and the story
+  reads on past it, where the reader used to stop with a message.
+* The text box is called Story text, where it was Chapter text.
+
 **Ficary can be translated**
 
 * Ficary's windows can show in another language, chosen in
