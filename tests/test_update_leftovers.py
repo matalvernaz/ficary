@@ -131,6 +131,23 @@ def sweep(install, files, version=VERSION):
     su._sweep_leftovers(install, manifest_of(files), version)
 
 
+FOLDER_LINKS = ["symlink", "junction"]
+
+
+def link_folder(kind, link, target):
+    """Make link a way into target: a symbolic link, or a junction, which anyone on Windows may make, symbolic links or not."""
+    if kind == "junction":
+        if sys.platform != "win32":
+            pytest.skip("junctions are Windows' own")
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+        return
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip("this system does not allow symbolic links")
+
+
 def old_list(install, version, names, names_itself=True):
     """A list as an older version would have left it in the lists folder: named for its version, naming itself, then the names given."""
     own_name = f"{LISTS}/{version}.txt"
@@ -284,36 +301,40 @@ class TestTheSweep:
         for name, data in USER_DATA.items():
             assert (updated_copy / name).read_bytes() == data, name
 
-    @pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs symbolic links")
-    def test_a_link_out_of_the_folder_is_not_followed(self, updated_copy, new_build, tmp_path):
+    @pytest.mark.parametrize("kind", FOLDER_LINKS)
+    def test_a_link_out_of_the_folder_is_not_followed(self, updated_copy, new_build, tmp_path, kind):
         """A leftover folder's name, linked to somewhere else: what is there is not the program's."""
         elsewhere = tmp_path / "elsewhere"
         put(elsewhere, {"linalg/_umath_linalg.pyd": b"keep me"})
         (updated_copy / "_internal" / "numpy" / "linalg" / "_umath_linalg.pyd").unlink()
         (updated_copy / "_internal" / "numpy" / "linalg").rmdir()
-        try:
-            (updated_copy / "_internal" / "numpy" / "linalg").symlink_to(elsewhere / "linalg", target_is_directory=True)
-        except OSError:
-            pytest.skip("this system does not allow symbolic links")
+        link_folder(kind, updated_copy / "_internal" / "numpy" / "linalg", elsewhere / "linalg")
         sweep(updated_copy, new_build)
         assert (elsewhere / "linalg" / "_umath_linalg.pyd").read_bytes() == b"keep me"
 
-    @pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs symbolic links")
-    def test_an_internal_folder_that_is_a_link_is_left_alone(self, tmp_path, new_build):
+    @pytest.mark.parametrize("kind", FOLDER_LINKS)
+    def test_an_internal_folder_that_is_a_link_is_left_alone(self, tmp_path, new_build, kind):
         real = tmp_path / "real"
         put(real, {name.removeprefix("_internal/"): data for name, data in new_build.items() if name.startswith("_internal/")})
         put(real, {name.removeprefix("_internal/"): data for name, data in LEFT_BY_AN_EARLIER_RELEASE.items()})
         install = tmp_path / "ficary"
         put(install, {"ficary.exe": b"exe 2"})
-        try:
-            (install / "_internal").symlink_to(real, target_is_directory=True)
-        except OSError:
-            pytest.skip("this system does not allow symbolic links")
+        link_folder(kind, install / "_internal", real)
         sweep(install, new_build)
         assert (real / "numpy" / "linalg" / "_umath_linalg.pyd").exists()
 
+    @pytest.mark.parametrize("kind", FOLDER_LINKS)
+    def test_a_lists_folder_that_is_a_link_is_not_read(self, updated_copy, new_build, tmp_path, kind):
+        old_list(updated_copy, "1.0.0", [STORY])
+        elsewhere = tmp_path / "elsewhere"
+        (updated_copy / LISTS).rename(elsewhere)
+        link_folder(kind, updated_copy / LISTS, elsewhere)
+        sweep(updated_copy, new_build)
+        for name in [*LEFT_BY_AN_EARLIER_RELEASE, STORY]:
+            assert (updated_copy / name).exists(), name
+
     def test_a_junction_out_of_the_folder_is_not_followed(self, updated_copy, new_build, monkeypatch):
-        """On Windows os.walk goes into a junction, which is not a symbolic link to it. A leftover folder's name stands in for one here, as one cannot be made on this system."""
+        """On Windows os.walk goes into a junction, which is not a symbolic link to it. A leftover folder's name stands in for one here, so that a run without real junctions checks it too."""
         monkeypatch.setattr(su.os.path, "isjunction", lambda path: os.path.basename(path) == "linalg", raising=False)
         sweep(updated_copy, new_build)
         assert (updated_copy / "_internal" / "numpy" / "linalg" / "_umath_linalg.pyd").read_bytes() == b"numpy linalg"

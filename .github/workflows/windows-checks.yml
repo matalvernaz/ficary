@@ -20,6 +20,11 @@ name: Windows checks
 #
 # The Library window's jobs run from the Library menu, its settings are a
 # tab of Preferences, and quitting during a job asks first.
+#
+# An in-app update's clear-out of what the earlier version left runs
+# only on Windows, where a folder takes a name in any case and a
+# junction leads out of a folder as a link does. The add-ons' fixes
+# are for the Windows program, which runs them from beside itself.
 # Run by hand once this file is on master:
 #   gh workflow run windows-checks.yml --ref reader
 # or from any commit, by pushing it to the windows-checks branch:
@@ -90,3 +95,7 @@ jobs:
         env:
           DISPLAY: windows
         run: python -m pytest tests/test_tabs.py tests/test_one_search_window.py -v -rP
+
+      - name: An update's clear-out, and the add-ons beside the program
+        if: success() || failure()
+        run: python -m pytest tests/test_update_leftovers.py tests/test_addons_in_the_windows_program.py -v -rs
