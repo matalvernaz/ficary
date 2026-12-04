@@ -49,6 +49,24 @@ def isolate_ficary_data(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolate_wx_settings_store(monkeypatch):
+    """Keep wx's own settings store out of the tests too.
+
+    Run from source, Prefs keeps its settings in wx.Config, which is the registry on Windows and a file in the home folder on the Mac, and its first start reads the store from before the rename, ``wx.Config("ffn-dl")``. No data folder covers those: on Windows every test read and wrote one set of settings, the real ones of whoever ran the tests, and a setting one test saved was still there in the next. In a test, ``wx.Config(name)`` is a settings file of that name in the test's own data folder.
+    """
+    try:
+        import wx
+    except ImportError:
+        return
+    from ficary import portable
+
+    def settings_file_in_the_data_folder(appName="", *args, **kwargs):
+        return wx.FileConfig(appName=appName, localFilename=str(portable.portable_root() / f"wx-config-{appName}.ini"), style=wx.CONFIG_USE_LOCAL_FILE)
+
+    monkeypatch.setattr(wx, "Config", settings_file_in_the_data_folder)
+
+
+@pytest.fixture(autouse=True)
 def english_after_each_test():
     """Put Ficary's words back into English after every test.
 
