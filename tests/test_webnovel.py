@@ -255,3 +255,242 @@ class TestDownloadOffline:
                 skip_chapters=3,
             )
         assert "--webnovel-cookie" in str(exc.value)
+
+
+# ── Signed in or not, and when to stop asking about locked chapters ──
+#
+# A saved cookie made every library update ask webnovel.com about each of
+# Shadow Slave's 3,190 paid chapters, one at a time, for 45 minutes, before
+# failing as paywalled (Matt's log, 2026-12-02 and 12-03). These pin what
+# stops that: a signed-in account stops being asked after a run of locked
+# answers. A page drawn for a signed-out visitor although a cookie is
+# saved, as when the sign-in has run out, changes only what is said: a
+# page drawn for a signed-in account hasn't been seen, so taking every
+# page for signed out must never stop chapters the account bought.
+
+from ficary.webnovel import LOCKED_ANSWERS_BEFORE_GIVING_UP  # noqa: E402
+
+_SIGNED_OUT_BLOCK = (
+    '<script>g_data=g_data||{},g_data.login={},g_data.login.statusCode="-1",'
+    'g_data.login.user= {"avatar":"","nickName":"","guid":0,"status":-1,'
+    '"role":0,"userId":0}</script>'
+)
+# Made up to the signed-out block's shape: a page drawn for a signed-in
+# account hasn't been seen.
+_SIGNED_IN_BLOCK = (
+    '<script>g_data=g_data||{},g_data.login={},g_data.login.statusCode="0",'
+    'g_data.login.user= {"avatar":"","nickName":"Reader","guid":4012345678,'
+    '"status":1,"role":0,"userId":4012345678}</script>'
+)
+
+
+def _catalog(free: int, locked: int, login_block: str = "") -> str:
+    """A catalog page with ``free`` chapters and then ``locked`` ones, chapter ids 1 upwards, drawn the way webnovel.com draws them."""
+    items = []
+    for number in range(1, free + locked + 1):
+        lock = '<svg class="_icon"><use xlink:href="#i-lock"></use></svg>' if number > free else ""
+        items.append(
+            f'<li data-report-cid="{number}"><a href="/book/1/{number}/c" '
+            f'title="Chapter {number}">Chapter {number}{lock}</a></li>'
+        )
+    return (
+        '<div class="j_catalog_list"><div class="volume-item"><h4>Volume 1</h4><ol>'
+        + "".join(items)
+        + "</ol></div></div>"
+        + login_block
+    )
+
+
+class _Book:
+    """A book whose catalog is ``_catalog(...)``, and whose API answers readable for the chapter ids in ``readable`` and locked for every other."""
+
+    def __init__(self, scraper, catalog, meta_data, free_info, locked_info, readable=()):
+        self.asked = []
+        self._catalog = catalog
+        self._meta = meta_data
+        self._free = free_info
+        self._locked = locked_info
+        self._readable = {str(number) for number in readable}
+        scraper._fetch = self._fetch
+        scraper._api_get_content = self._api
+        # No pause between requests: the pacing isn't what's tested.
+        scraper._delay = lambda: None
+
+    def _fetch(self, url):
+        if url.endswith("/catalog"):
+            return self._catalog
+        raise AssertionError(f"unexpected _fetch: {url}")
+
+    def _api(self, book_id, chapter_id):
+        if chapter_id == 0:
+            return self._meta
+        self.asked.append(int(chapter_id))
+        info = self._free if str(chapter_id) in self._readable else self._locked
+        return {"chapterInfo": info}
+
+
+class TestSignedIn:
+    def test_signed_out_page(self):
+        assert WebnovelScraper._page_says_signed_in(_SIGNED_OUT_BLOCK) is False
+
+    def test_signed_in_page(self):
+        assert WebnovelScraper._page_says_signed_in(_SIGNED_IN_BLOCK) is True
+
+    def test_page_without_the_block_does_not_say(self, catalog_html):
+        assert WebnovelScraper._page_says_signed_in(catalog_html) is None
+        assert WebnovelScraper._page_says_signed_in("") is None
+
+    def test_broken_block_does_not_say(self):
+        assert WebnovelScraper._page_says_signed_in("g_data.login.user= {not json") is None
+
+    def test_block_without_ids_does_not_say(self):
+        assert WebnovelScraper._page_says_signed_in('g_data.login.user= {"nickName":"x"}') is None
+
+    def test_id_as_text(self):
+        assert WebnovelScraper._page_says_signed_in('g_data.login.user= {"userId":"42"}') is True
+
+    def test_true_is_not_an_id(self):
+        assert WebnovelScraper._page_says_signed_in('g_data.login.user= {"guid":true}') is None
+
+    def test_the_real_signed_out_catalog_page_shape(self):
+        # Cut from the Shadow Slave catalog page as webnovel.com drew it
+        # for a signed-out visitor on 2026-12-04, nested in its script.
+        page = (
+            '<script nonce="d2Vibm92ZWw=">g_data=g_data||{},g_data.login={},'
+            'g_data.login.statusCode="-1",g_data.login.user= {"avatar":"",'
+            '"nickName":"","userName":"","authorName":"","penName":"","guid":0,'
+            '"status":-1,"role":0,"gender":0,"SS":0,"expiringTime":0,"email":"",'
+            '"membershipClaimStatus":false,"membershipType":0,"userId":0}</script>'
+        )
+        assert WebnovelScraper._page_says_signed_in(page) is False
+
+
+class TestStopAskingAboutLockedChapters:
+    def test_signed_in_account_with_nothing_bought_is_asked_about_ten(
+        self, meta_data, free_info, locked_info,
+    ):
+        s = _scraper(session_cookie="userId=42")
+        book = _Book(s, _catalog(3, 60, _SIGNED_IN_BLOCK), meta_data, free_info, locked_info)
+        with pytest.raises(WebnovelLockedStoryError) as exc:
+            s.download("https://www.webnovel.com/book/1", skip_chapters=3)
+        assert book.asked == list(range(4, 4 + LOCKED_ANSWERS_BEFORE_GIVING_UP))
+        message = str(exc.value)
+        assert "All 60 requested chapters" in message
+        assert f"none of the first {LOCKED_ANSWERS_BEFORE_GIVING_UP}" in message
+        # Signed in already: being told to supply a cookie is no help.
+        assert "Supply" not in message
+        assert "--webnovel-cookie" not in message
+
+    def test_bought_chapters_then_a_locked_run(
+        self, meta_data, free_info, locked_info,
+    ):
+        s = _scraper(session_cookie="userId=42")
+        bought = range(4, 16)
+        book = _Book(s, _catalog(3, 60, _SIGNED_IN_BLOCK), meta_data, free_info, locked_info, readable=bought)
+        story = s.download("https://www.webnovel.com/book/1", skip_chapters=3)
+        last_asked = 15 + LOCKED_ANSWERS_BEFORE_GIVING_UP
+        assert book.asked == list(range(4, last_asked + 1))
+        assert len(story.chapters) == 60
+        readable = [chapter.number for chapter in story.chapters if chapter.html != _LOCKED_NOTICE]
+        assert readable == list(bought)
+        assert all(chapter.html == _LOCKED_NOTICE for chapter in story.chapters if chapter.number > 15)
+
+    def test_a_short_locked_gap_does_not_stop_the_asking(
+        self, meta_data, free_info, locked_info,
+    ):
+        s = _scraper(session_cookie="userId=42")
+        gap = LOCKED_ANSWERS_BEFORE_GIVING_UP - 1
+        # Bought 4 to 6, then a gap one short of the limit, then 3 more.
+        after_gap = range(7 + gap, 10 + gap)
+        bought = [*range(4, 7), *after_gap]
+        book = _Book(s, _catalog(3, 60, _SIGNED_IN_BLOCK), meta_data, free_info, locked_info, readable=bought)
+        story = s.download("https://www.webnovel.com/book/1", skip_chapters=3)
+        readable = [chapter.number for chapter in story.chapters if chapter.html != _LOCKED_NOTICE]
+        assert readable == bought
+        # After the last bought chapter, ten more were asked about, then no more.
+        assert book.asked[-1] == after_gap[-1] + LOCKED_ANSWERS_BEFORE_GIVING_UP
+
+    def test_page_that_does_not_say_is_treated_as_signed_in(
+        self, meta_data, free_info, locked_info,
+    ):
+        s = _scraper(session_cookie="userId=42")
+        book = _Book(s, _catalog(3, 30), meta_data, free_info, locked_info, readable=[4])
+        story = s.download("https://www.webnovel.com/book/1", skip_chapters=3)
+        assert book.asked[0] == 4
+        assert story.chapters[0].html != _LOCKED_NOTICE
+        assert len(book.asked) == 1 + LOCKED_ANSWERS_BEFORE_GIVING_UP
+
+    def test_a_page_that_does_not_say_is_not_taken_for_signed_out(
+        self, meta_data, free_info, locked_info,
+    ):
+        """The page may stop carrying the block, or change its shape: that says nothing about the sign-in."""
+        s = _scraper(session_cookie="userId=42")
+        _Book(s, _catalog(3, 60), meta_data, free_info, locked_info)
+        with pytest.raises(WebnovelLockedStoryError) as exc:
+            s.download("https://www.webnovel.com/book/1", skip_chapters=3)
+        message = str(exc.value)
+        assert "may have run out" not in message
+        assert f"none of the first {LOCKED_ANSWERS_BEFORE_GIVING_UP}" in message
+
+    def test_a_page_drawn_for_someone_signed_out_still_has_locked_chapters_asked_about(
+        self, meta_data, free_info, locked_info,
+    ):
+        """Asked about up to the limit, as for any sign-in, and the error says the sign-in may have run out and how to save it again."""
+        s = _scraper(session_cookie="userId=42")
+        book = _Book(s, _catalog(3, 60, _SIGNED_OUT_BLOCK), meta_data, free_info, locked_info)
+        with pytest.raises(WebnovelLockedStoryError) as exc:
+            s.download("https://www.webnovel.com/book/1", skip_chapters=3)
+        assert book.asked == list(range(4, 4 + LOCKED_ANSWERS_BEFORE_GIVING_UP))
+        message = str(exc.value)
+        assert "may have run out" in message
+        assert "Preferences" in message
+
+    def test_a_page_that_says_signed_out_does_not_stop_a_sign_in_that_works(
+        self, meta_data, free_info, locked_info, caplog,
+    ):
+        """If the page's word is wrong for a signed-in account, the account's chapters still come, and nothing says the sign-in has run out."""
+        s = _scraper(session_cookie="userId=42")
+        bought = range(4, 9)
+        book = _Book(s, _catalog(3, 30, _SIGNED_OUT_BLOCK), meta_data, free_info, locked_info, readable=bought)
+        with caplog.at_level("WARNING", logger="ficary.webnovel"):
+            story = s.download("https://www.webnovel.com/book/1", skip_chapters=3)
+        readable = [chapter.number for chapter in story.chapters if chapter.html != _LOCKED_NOTICE]
+        assert readable == list(bought)
+        assert book.asked == list(range(4, 9 + LOCKED_ANSWERS_BEFORE_GIVING_UP))
+        assert "may have run out" not in caplog.text
+
+    def test_a_sign_in_that_may_have_run_out_is_logged_when_free_chapters_came(
+        self, meta_data, free_info, locked_info, caplog,
+    ):
+        """No error to say it in when a free chapter came, so the log says it."""
+        s = _scraper(session_cookie="userId=42")
+        book = _Book(s, _catalog(3, 30, _SIGNED_OUT_BLOCK), meta_data, free_info, locked_info, readable=[3])
+        with caplog.at_level("WARNING", logger="ficary.webnovel"):
+            story = s.download("https://www.webnovel.com/book/1", skip_chapters=2)
+        assert story.chapters[0].html != _LOCKED_NOTICE
+        assert "may have run out" in caplog.text
+
+    def test_free_chapters_are_still_fetched_after_asking_stops(
+        self, meta_data, free_info, locked_info,
+    ):
+        # A free chapter (no lock in the catalog) past the point where
+        # asking stopped is still fetched: it's free, not a guess.
+        s = _scraper(session_cookie="userId=42")
+        catalog = _catalog(3, 30, _SIGNED_IN_BLOCK).replace(
+            'title="Chapter 25">Chapter 25<svg class="_icon"><use xlink:href="#i-lock"></use></svg>',
+            'title="Chapter 25">Chapter 25',
+        )
+        book = _Book(s, catalog, meta_data, free_info, locked_info, readable=[25])
+        story = s.download("https://www.webnovel.com/book/1", skip_chapters=3)
+        assert 25 in book.asked
+        assert story.chapters[25 - 4].html != _LOCKED_NOTICE
+
+    def test_logged_out_message_unchanged(
+        self, meta_data, free_info, locked_info,
+    ):
+        s = _scraper()
+        book = _Book(s, _catalog(3, 60, _SIGNED_OUT_BLOCK), meta_data, free_info, locked_info)
+        with pytest.raises(WebnovelLockedStoryError) as exc:
+            s.download("https://www.webnovel.com/book/1", skip_chapters=3)
+        assert book.asked == []
+        assert "--webnovel-cookie" in str(exc.value)

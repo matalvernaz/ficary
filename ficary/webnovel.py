@@ -65,6 +65,14 @@ _ACTION_STATUS = {30: "In-Progress", 50: "Complete"}
 # chapterInfo.isAuth value that means the current session may read the body.
 _AUTH_READABLE = 1
 
+LOCKED_ANSWERS_BEFORE_GIVING_UP = 10
+"""How many locked chapters in a row a signed-in download asks the site about before it stops asking.
+
+Signed in, a chapter the catalog shows locked may still be readable, since the account may have bought it, so it is asked about. Accounts buy chapters in reading order, so a run of locked answers means the account's bought chapters have ended, and every later locked chapter is stubbed without a request. Asking about all of them cost 45 minutes on every library update for a book 3,190 paid chapters ahead (Shadow Slave, Matt's log, 2026-12-02 and 12-03), at about 0.85 seconds a chapter, to learn that none were readable. The cost of stopping: a chapter bought out of order, past ten unbought ones, is stubbed like the rest."""
+
+_SIGNED_IN_USER_RE = re.compile(r"g_data\.login\.user\s*=\s*")
+"""Where a webnovel.com page says who is signed in. Every page carries ``g_data.login.user= {...}`` in a script; signed out, its ``guid`` and ``userId`` are 0 (the catalog page, seen 2026-12-04)."""
+
 _LOCKED_NOTICE = (
     '<p class="webnovel-locked-notice"><em>'
     "This chapter is locked behind webnovel.com's coins / fast-pass "
@@ -261,6 +269,34 @@ class WebnovelScraper(CookieAuthMixin, BaseScraper):
                 })
         return chapters
 
+    @staticmethod
+    def _page_says_signed_in(html: str) -> "bool | None":
+        """Whether the webnovel.com page ``html`` was drawn for a signed-in session: True or False, or None when the page doesn't say in a form this understands.
+
+        A saved cookie isn't the same as being signed in: webnovel.com sign-ins run out, and the page then draws for a signed-out visitor. The page's own user block says which (see ``_SIGNED_IN_USER_RE``).
+
+        Only a page drawn for someone signed out has been seen (2026-12-04); that a signed-in one names its account there is assumed. So what this says changes only what a download says about itself, never what it asks the site for."""
+        found = _SIGNED_IN_USER_RE.search(html or "")
+        if found is None:
+            return None
+        try:
+            user, _end = json.JSONDecoder().raw_decode(html, found.end())
+        except ValueError:
+            return None
+        if not isinstance(user, dict):
+            return None
+        ids = []
+        for key in ("guid", "userId"):
+            value = user.get(key)
+            # A bool is an int in Python, and isn't an id here.
+            if type(value) is int:
+                ids.append(value)
+            elif isinstance(value, str) and value.isdigit():
+                ids.append(int(value))
+        if not ids:
+            return None
+        return any(number > 0 for number in ids)
+
     # ── Chapter content ───────────────────────────────────────────
 
     @classmethod
@@ -337,9 +373,8 @@ class WebnovelScraper(CookieAuthMixin, BaseScraper):
             raise StoryNotFoundError(f"webnovel book {book_id} not found.")
         meta = self._build_metadata(book_info)
 
-        chapter_list = self._parse_catalog(
-            self._fetch(f"{book_url}/catalog")
-        )
+        catalog_html = self._fetch(f"{book_url}/catalog")
+        chapter_list = self._parse_catalog(catalog_html)
         if not chapter_list:
             raise StoryNotFoundError(
                 f"No chapters found in webnovel catalog for book {book_id}."
@@ -361,8 +396,25 @@ class WebnovelScraper(CookieAuthMixin, BaseScraper):
         if skip_chapters >= num_chapters:
             return story  # update mode: nothing new
 
-        has_auth = self.has_auth
+        # Whether chapters the catalog shows locked are worth asking about:
+        # signed out, they can't be read, so they are stubbed without a
+        # request.
+        ask_about_locked = self.has_auth
+        # Whether the catalog was drawn for someone signed out although a
+        # cookie is saved, which is what a sign-in that has run out looks
+        # like. It only changes what is said about the download (see
+        # _page_says_signed_in): locked chapters are asked about all the
+        # same, and LOCKED_ANSWERS_BEFORE_GIVING_UP bounds what that costs
+        # if the sign-in has indeed run out.
+        page_said_signed_out = self.has_auth and self._page_says_signed_in(catalog_html) is False
+        # Whether the account could read a chapter the catalog showed
+        # locked, which says its sign-in works whatever the page said.
+        read_a_locked_chapter = False
         locked_count = 0
+        # Signed in, asking stops after a run of locked answers (see
+        # LOCKED_ANSWERS_BEFORE_GIVING_UP); these say how that went.
+        locked_answers_in_a_row = 0
+        stopped_asking = False
         for idx, entry in enumerate(chapter_list, 1):
             if idx <= skip_chapters or not chapter_in_spec(idx, chapters):
                 continue
@@ -383,13 +435,27 @@ class WebnovelScraper(CookieAuthMixin, BaseScraper):
                 continue
 
             # Logged out, a catalog-locked chapter can't be read — stub it
-            # without spending a request. Logged in, always try: the
-            # account may have unlocked it.
-            if entry["locked"] and not has_auth:
+            # without spending a request. Logged in, try it, since the
+            # account may have unlocked it, until a run of locked answers
+            # says the account's unlocked chapters have ended.
+            if entry["locked"] and (not ask_about_locked or stopped_asking):
                 html, is_locked = _LOCKED_NOTICE, True
             else:
                 self._delay()
                 html, is_locked = self._fetch_chapter(book_id, entry["id"])
+                if is_locked:
+                    locked_answers_in_a_row += 1
+                else:
+                    locked_answers_in_a_row = 0
+                    if entry["locked"]:
+                        read_a_locked_chapter = True
+                if ask_about_locked and not stopped_asking and locked_answers_in_a_row >= LOCKED_ANSWERS_BEFORE_GIVING_UP:
+                    stopped_asking = True
+                    logger.info(
+                        "webnovel: the signed-in account could read none of %d chapters in a row "
+                        "of book %s, up to chapter %d; the later locked chapters are stubbed without asking.",
+                        locked_answers_in_a_row, book_id, idx,
+                    )
             if is_locked:
                 locked_count += 1
 
@@ -403,11 +469,44 @@ class WebnovelScraper(CookieAuthMixin, BaseScraper):
             if progress_callback:
                 progress_callback(idx, num_chapters, title, False)
 
+        sign_in_may_have_lapsed = page_said_signed_out and not read_a_locked_chapter
         if locked_count and locked_count == len(story.chapters):
             raise WebnovelLockedStoryError(
-                f"All {locked_count} requested chapters are locked behind "
-                "webnovel.com's paywall. Supply a logged-in session cookie "
+                self._all_locked_message(
+                    locked_count,
+                    sign_in_may_have_lapsed=sign_in_may_have_lapsed,
+                    stopped_asking=stopped_asking,
+                )
+            )
+        if sign_in_may_have_lapsed and locked_count:
+            logger.warning(
+                "webnovel.com showed book %s to this download as it does to someone "
+                "signed out, although a Webnovel cookie is saved, and the account "
+                "could read none of its locked chapters: the saved sign-in may have run out.",
+                book_id,
+            )
+        return story
+
+    def _all_locked_message(self, locked_count: int, *, sign_in_may_have_lapsed: bool, stopped_asking: bool) -> str:
+        """Why a download that found only locked chapters got none, and what would get them, for whoever is signed in or not."""
+        paywalled = f"All {locked_count:,} requested chapters are locked behind webnovel.com's paywall."
+        if not self.has_auth:
+            return (
+                f"{paywalled} Supply a logged-in session cookie "
                 "(--webnovel-cookie) to fetch chapters you've unlocked, or "
                 "use --chapters to grab the free early chapters."
             )
-        return story
+        if sign_in_may_have_lapsed:
+            return (
+                f"{paywalled} webnovel.com showed the book to this download as it "
+                "does to someone signed out, so the saved Webnovel sign-in may have "
+                "run out. If it has, sign in to webnovel.com in a browser and save "
+                "its cookie again (Webnovel.com cookie in Preferences, or "
+                "--webnovel-cookie) to fetch the chapters the account has unlocked."
+            )
+        if stopped_asking:
+            return (
+                f"{paywalled} The signed-in account could read none of the first "
+                f"{LOCKED_ANSWERS_BEFORE_GIVING_UP}, so the rest weren't asked about."
+            )
+        return f"{paywalled} The signed-in account hasn't unlocked them."
