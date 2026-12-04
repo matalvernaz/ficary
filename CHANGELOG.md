@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 2.21.3 — 2026-12-04
+
+**BookNLP and fastcoref work in the Windows download**
 
 * Remind Me Later puts the update prompt off for a day, where it was
   three days, and a Ficary that stays open checks for a new version
