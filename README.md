@@ -770,6 +770,14 @@ audience:
   animated progress bars, no cursor tricks. Works in any terminal a
   screen reader can read.
 
+## Translations
+
+Ficary can show its windows in another language, chosen in
+Preferences → General. No language comes with it yet, and so far the
+menus, the Add Story window and Preferences are ready to translate. A
+translation is one file made in a text editor, and Ficary checks it
+for you: [TRANSLATING.md](TRANSLATING.md) says how.
+
 ## For developers
 
 ```bash

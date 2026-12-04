@@ -148,3 +148,39 @@ def test_menu_letters_open_menus_from_the_tabs_and_control_letters_still_work(wx
     finally:
         frame._clip_timer.Stop()
         frame.Destroy()
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs a desktop")
+def test_a_preferences_tab_names_alt_letter_does_nothing(wx_app):
+    """Alt and the letter of another Preferences tab's name ("L&ibrary") leaves the tab and the cursor where they were, and a letter a tab's name shares with a field on the page goes to the field. Found on the Windows runner (2026-12-04), so ficary/alt_letters.py leaves the tab names out of a page's clashes; if this starts failing, they count."""
+    from ficary.preferences import PreferencesDialog
+    from ficary.prefs import Prefs
+
+    dialog = PreferencesDialog(None, Prefs())
+    try:
+        dialog.Show()
+        dialog.Raise()
+        ctypes.windll.user32.SetForegroundWindow(dialog.GetHandle())
+        pump(0.5)
+        notebook = dialog.notebook
+        field = dialog.name_template_ctrl
+        field.SetFocus()
+        pump(0.3)
+        if wx.Window.FindFocus() is not field:
+            pytest.skip("the test machine's window could not take the cursor")
+        print()
+        print(f"page names as Windows has them: {[notebook.GetPageText(number) for number in range(notebook.GetPageCount())]}")
+
+        seen = press_alt_and("i")
+        focused = seen["focus"]
+        print(f"Alt+I from the General tab's first field: tab {notebook.GetSelection()}, cursor on {type(focused).__name__} {focused.GetName() if focused else None!r}")
+        assert notebook.GetSelection() == 0, "Alt+I switched to the Library tab: tab names' letters work now, so count them in ficary/alt_letters.py"
+        assert focused is field
+
+        seen = press_alt_and("w")
+        focused = seen["focus"]
+        print(f"Alt+W (&Warn before closing on the page, &Watchlist a tab): tab {notebook.GetSelection()}, cursor on {type(focused).__name__} {focused.GetName() if focused else None!r}")
+        assert notebook.GetSelection() == 0
+        assert focused is dialog.confirm_close_ctrl
+    finally:
+        dialog.Destroy()

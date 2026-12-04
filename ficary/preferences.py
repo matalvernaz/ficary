@@ -36,6 +36,8 @@ from wx.lib import scrolledpanel
 from . import attribution as _attribution_module
 from . import prefs as _p
 from .library import template as _library_template
+from . import translation
+from .translation import _, N_, ngettext
 
 
 logger = logging.getLogger(__name__)
@@ -44,7 +46,7 @@ logger = logging.getLogger(__name__)
 _FORMAT_CHOICES = ["epub", "html", "txt", "audio"]
 
 # Under the Library tab's path template.
-_TEMPLATE_HINT = (
+_TEMPLATE_HINT = N_(
     "Placeholders: {fandom} {title} {author} {ext} {rating} {status}. "
     "Forward slashes separate path components."
 )
@@ -54,8 +56,8 @@ _TEMPLATE_HINT = (
 # wx.Choice displays (index maps back to the value on save).
 _HTML_STYLE_VALUES = ["modern", "classic"]
 _HTML_STYLE_LABELS = [
-    "Modern — heading and metadata table",
-    "Classic — plain legacy-downloader layout",
+    N_("Modern — heading and metadata table"),
+    N_("Classic — plain legacy-downloader layout"),
 ]
 
 # Per-chapter note blocks (AO3 Chapter Summary / Notes / End Notes).
@@ -63,9 +65,9 @@ _HTML_STYLE_LABELS = [
 # as the HTML-layout choice above.
 _CHAPTER_NOTES_VALUES = ["keep", "collapse", "omit"]
 _CHAPTER_NOTES_LABELS = [
-    "Keep them in the chapter",
-    "Collapse them (HTML output only)",
-    "Leave them out entirely",
+    N_("Keep them in the chapter"),
+    N_("Collapse them (HTML output only)"),
+    N_("Leave them out entirely"),
 ]
 _LOG_LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR"]
 
@@ -76,31 +78,31 @@ _LOG_LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR"]
 # 15 min is site-abusive for even modest watchlists), not the
 # safety floor.
 _WATCH_INTERVAL_PRESETS: list[tuple[int, str]] = [
-    (15 * 60, "15 minutes"),
-    (30 * 60, "30 minutes"),
-    (60 * 60, "1 hour"),
-    (2 * 60 * 60, "2 hours"),
-    (4 * 60 * 60, "4 hours"),
-    (8 * 60 * 60, "8 hours"),
-    (12 * 60 * 60, "12 hours"),
-    (24 * 60 * 60, "24 hours"),
+    (15 * 60, N_("15 minutes")),
+    (30 * 60, N_("30 minutes")),
+    (60 * 60, N_("1 hour")),
+    (2 * 60 * 60, N_("2 hours")),
+    (4 * 60 * 60, N_("4 hours")),
+    (8 * 60 * 60, N_("8 hours")),
+    (12 * 60 * 60, N_("12 hours")),
+    (24 * 60 * 60, N_("24 hours")),
 ]
 _DEFAULT_WATCH_PRESET_INDEX = next(
     i for i, (secs, _label) in enumerate(_WATCH_INTERVAL_PRESETS)
     if secs == 60 * 60
 )
 
-_PUSHOVER_HELP = (
+_PUSHOVER_HELP = N_(
     "Pushover delivers watchlist alerts to your phone. Create an "
     "application at https://pushover.net/apps/build to get an API "
     "token; your user key is shown on your Pushover dashboard. Leave "
     "both blank to disable."
 )
-_DISCORD_HELP = (
+_DISCORD_HELP = N_(
     "Discord webhook URL — server channel settings → Integrations → "
     "Webhooks → New Webhook. Leave blank to disable."
 )
-_EMAIL_HELP = (
+_EMAIL_HELP = N_(
     "Recipient address for watchlist email alerts. Uses the same SMTP "
     "credentials as 'Send to Kindle' (configured via CLI "
     "--send-to-kindle). Leave blank to disable."
@@ -149,6 +151,26 @@ class _ScrollingPage(scrolledpanel.ScrolledPanel):
         self.SetMinSize((best.width, -1))
 
 
+def _language_choices(saved: str) -> list[tuple[str, str]]:
+    """The Language box's entries as (setting, what it says): the computer's language first, then by name every language with a file and English, each in its own name, so a person can find theirs whatever Ficary is showing. A saved language whose file has gone is kept, so OK doesn't change it."""
+    computer_code = translation.resolve("")[0]
+    choices = [(
+        "",
+        # Translators: the first entry of Preferences' Language box. {language} is the language it gives, in that language's own name ("Français").
+        _("The computer's language ({language})").format(language=translation.language_name(computer_code)),
+    )]
+    codes = [translation.ENGLISH, *translation.available_languages()]
+    named = []
+    for code in codes:
+        # Translators: an entry of Preferences' Language box: a language's own name and its code ("Français, fr"). Put the code first if that reads better in your language.
+        named.append((code, _("{language}, {code}").format(language=translation.language_name(code), code=code)))
+    if saved and saved not in codes:
+        # Translators: an entry of Preferences' Language box, for the language chosen before when its file has since gone.
+        named.append((saved, _("{language}, {code}: its file is missing").format(language=translation.language_name(saved), code=saved)))
+    named.sort(key=lambda choice: choice[1].casefold())
+    return choices + named
+
+
 class PreferencesDialog(wx.Dialog):
     """Tabbed preferences dialog. Opens non-modally friendly (standard
     modal dialog with OK/Cancel). The owning MainFrame is responsible
@@ -158,12 +180,15 @@ class PreferencesDialog(wx.Dialog):
     def __init__(self, parent, prefs, main_frame=None, *, page=None):
         """``page`` names a tab to open on ("library", for Library > Library Settings); the first tab otherwise."""
         super().__init__(
-            parent, title="Preferences",
+            parent, title=_("Preferences"),
             size=(640, 520),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self.prefs = prefs
         self.main_frame = main_frame
+        # The code of the language OK changed Ficary to, when it differs
+        # from the one in use: the main window then offers a restart.
+        self.new_language: str | None = None
         # Bumped per Fetch libraries click so a slow reply from a server
         # the user has since changed cannot repopulate the controls.
         self._abs_fetch_generation = 0
@@ -182,22 +207,22 @@ class PreferencesDialog(wx.Dialog):
         sizer = wx.BoxSizer(wx.VERTICAL)
 
         self.notebook = wx.Notebook(panel)
-        self.notebook.AddPage(self._build_general_tab(), "&General")
+        self.notebook.AddPage(self._build_general_tab(), _("&General"))
         # What the Library window set until it went (2026-12-01).
         self._library_page_number = self.notebook.GetPageCount()
-        self.notebook.AddPage(self._build_library_tab(), "L&ibrary")
-        self.notebook.AddPage(self._build_downloads_tab(), "&Downloads")
-        self.notebook.AddPage(self._build_audiobook_tab(), "&Audiobook")
-        self.notebook.AddPage(self._build_audiobookshelf_tab(), "Audio&bookshelf")
-        self.notebook.AddPage(self._build_notifications_tab(), "&Notifications")
-        self.notebook.AddPage(self._build_watchlist_tab(), "&Watchlist")
-        self.notebook.AddPage(self._build_logging_tab(), "&Logging")
+        self.notebook.AddPage(self._build_library_tab(), _("L&ibrary"))
+        self.notebook.AddPage(self._build_downloads_tab(), _("&Downloads"))
+        self.notebook.AddPage(self._build_audiobook_tab(), _("&Audiobook"))
+        self.notebook.AddPage(self._build_audiobookshelf_tab(), _("Audio&bookshelf"))
+        self.notebook.AddPage(self._build_notifications_tab(), _("&Notifications"))
+        self.notebook.AddPage(self._build_watchlist_tab(), _("&Watchlist"))
+        self.notebook.AddPage(self._build_logging_tab(), _("&Logging"))
         sizer.Add(self.notebook, 1, wx.EXPAND | wx.ALL, 8)
 
         btn_row = wx.StdDialogButtonSizer()
-        ok_btn = wx.Button(panel, wx.ID_OK, "&OK")
+        ok_btn = wx.Button(panel, wx.ID_OK, _("&OK"))
         ok_btn.SetDefault()
-        cancel_btn = wx.Button(panel, wx.ID_CANCEL, "&Cancel")
+        cancel_btn = wx.Button(panel, wx.ID_CANCEL, _("&Cancel"))
         btn_row.AddButton(ok_btn)
         btn_row.AddButton(cancel_btn)
         btn_row.Realize()
@@ -245,72 +270,89 @@ class PreferencesDialog(wx.Dialog):
         panel = _ScrollingPage(self.notebook)
         sizer = wx.BoxSizer(wx.VERTICAL)
 
+        # Alt+E: the other letters of "language" are the tabs' or this
+        # page's.
+        language_choices = _language_choices(self.prefs.get(_p.KEY_INTERFACE_LANGUAGE) or "")
+        self._language_settings = [setting for setting, label in language_choices]
+        row, self.language_ctrl = self._labeled_row(
+            panel, _("Languag&e:"),
+            lambda parent: wx.Choice(parent, choices=[label for setting, label in language_choices]),
+        )
+        self.language_ctrl.SetName(_("Language"))
+        sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
         self._add_help_text(
             sizer, panel,
-            "Downloads are saved to your library folder and sorted into "
+            # Translators: {folder} is where language files go on this computer.
+            _("A new language shows from the next time Ficary starts. To add "
+            "a language, put its file (fr.po for French) in {folder}").format(folder=translation.user_folder()),
+        )
+
+        self._add_help_text(
+            sizer, panel,
+            _("Downloads are saved to your library folder and sorted into "
             "fandom subfolders. Set it on the Library tab, along with the "
-            "optional separate adult-library folder.",
+            "optional separate adult-library folder."),
         )
 
         # Filename template
         row, self.name_template_ctrl = self._labeled_row(
-            panel, "Default &filename template:", wx.TextCtrl,
+            panel, _("Default &filename template:"), wx.TextCtrl,
         )
-        self.name_template_ctrl.SetName("Default filename template")
+        self.name_template_ctrl.SetName(_("Default filename template"))
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
         self._add_help_text(
             sizer, panel,
-            "Placeholders: {title}, {author}, {fandom}. Extension is "
-            "appended automatically based on the chosen format.",
+            _("Placeholders: {title}, {author}, {fandom}. Extension is "
+            "appended automatically based on the chosen format."),
         )
 
         sizer.AddSpacer(8)
 
         self.check_updates_ctrl = wx.CheckBox(
-            panel, label="Check for &updates automatically on launch",
+            panel, label=_("Check for &updates automatically on launch"),
         )
         self.check_updates_ctrl.SetName(
-            "Check for updates automatically on launch"
+            _("Check for updates automatically on launch")
         )
         sizer.Add(self.check_updates_ctrl, 0, wx.ALL, 6)
 
         # Alt+H: the other letters of "library" and "chapters" are taken
         # on this page or by the tabs.
         self.check_stories_ctrl = wx.CheckBox(
-            panel, label="Check the library for new c&hapters on launch",
+            panel, label=_("Check the library for new c&hapters on launch"),
         )
         self.check_stories_ctrl.SetName(
-            "Check the library for new chapters on launch"
+            _("Check the library for new chapters on launch")
         )
         self.check_stories_ctrl.SetToolTip(
-            "When Ficary opens, ask each site how many chapters the stories "
+            _("When Ficary opens, ask each site how many chapters the stories "
             "not checked in the last day now have, and say in the status "
             "pane how many have new chapters. Nothing is downloaded; "
-            "Library > Download New Chapters does that."
+            "Library > Download New Chapters does that.")
         )
         sizer.Add(self.check_stories_ctrl, 0, wx.ALL, 6)
 
         self.announce_ctrl = wx.CheckBox(
-            panel, label="Have your screen &reader say when a download finishes",
+            panel, label=_("Have your screen &reader say when a download finishes"),
         )
         self.announce_ctrl.SetName(
-            "Have your screen reader say when a download finishes"
+            _("Have your screen reader say when a download finishes")
         )
         self.announce_ctrl.SetToolTip(
-            "Your screen reader says when a download, a library update or "
+            _("Your screen reader says when a download, a library update or "
             "an audiobook finishes, and when the check at launch finds "
             "new chapters, wherever you are working. It also says what "
             "was done to a story from the library list: that its path was "
             "copied, that it was deleted. Only ever through a "
-            "screen reader, never the computer's own voice."
+            "screen reader, never the computer's own voice.")
         )
         sizer.Add(self.announce_ctrl, 0, wx.ALL, 6)
 
         self.confirm_close_ctrl = wx.CheckBox(
-            panel, label="&Warn before closing during an active download",
+            panel, label=_("&Warn before closing during an active download"),
         )
         self.confirm_close_ctrl.SetName(
-            "Warn before closing during an active download"
+            _("Warn before closing during an active download")
         )
         sizer.Add(self.confirm_close_ctrl, 0, wx.ALL, 6)
 
@@ -323,37 +365,37 @@ class PreferencesDialog(wx.Dialog):
         sizer = wx.BoxSizer(wx.VERTICAL)
 
         row, self.format_ctrl = self._labeled_row(
-            panel, "Default &format:",
+            panel, _("Default &format:"),
             lambda p: wx.Choice(p, choices=_FORMAT_CHOICES),
         )
-        self.format_ctrl.SetName("Default format")
+        self.format_ctrl.SetName(_("Default format"))
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
 
         row, self.html_style_ctrl = self._labeled_row(
-            panel, "Default &HTML layout:",
-            lambda p: wx.Choice(p, choices=_HTML_STYLE_LABELS),
+            panel, _("Default &HTML layout:"),
+            lambda p: wx.Choice(p, choices=[_(label) for label in _HTML_STYLE_LABELS]),
             help_text=(
-                "Applies to HTML output only. 'Classic' reproduces the "
+                _("Applies to HTML output only. 'Classic' reproduces the "
                 "plain title page and bare page title of legacy fanfic "
-                "downloaders; chapter text is identical either way."
+                "downloaders; chapter text is identical either way.")
             ),
         )
-        self.html_style_ctrl.SetName("Default HTML layout")
+        self.html_style_ctrl.SetName(_("Default HTML layout"))
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
 
         row, self.chapter_notes_ctrl = self._labeled_row(
-            panel, "AO3 chapter &notes (summaries, notes, end notes):",
-            lambda p: wx.Choice(p, choices=_CHAPTER_NOTES_LABELS),
+            panel, _("AO3 chapter &notes (summaries, notes, end notes):"),
+            lambda p: wx.Choice(p, choices=[_(label) for label in _CHAPTER_NOTES_LABELS]),
             help_text=(
-                "AO3 attaches structured note blocks to chapters — authors "
+                _("AO3 attaches structured note blocks to chapters — authors "
                 "use them for warnings, glossaries, and footnotes, but also "
                 "for chatter. 'Collapse' tucks each block behind a collapsed "
                 "disclosure in HTML output (EPUB/TXT/audio keep them "
                 "inline). 'Leave them out' removes them everywhere, "
-                "including audiobook narration."
+                "including audiobook narration.")
             ),
         )
-        self.chapter_notes_ctrl.SetName("AO3 chapter notes handling")
+        self.chapter_notes_ctrl.SetName(_("AO3 chapter notes handling"))
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
 
         sizer.AddSpacer(8)
@@ -361,64 +403,64 @@ class PreferencesDialog(wx.Dialog):
         self.hr_stars_ctrl = wx.CheckBox(
             panel,
             label=(
-                "Mark scene &breaks clearly by default "
-                "(* * * in text, a silence pause in audiobooks)"
+                _("Mark scene &breaks clearly by default "
+                "(* * * in text, a silence pause in audiobooks)")
             ),
         )
         self.hr_stars_ctrl.SetName(
-            "Mark scene breaks clearly by default — asterisks in text "
-            "output, silence pause in audiobook output"
+            _("Mark scene breaks clearly by default — asterisks in text "
+            "output, silence pause in audiobook output")
         )
         sizer.Add(self.hr_stars_ctrl, 0, wx.ALL, 6)
 
         self.strip_notes_ctrl = wx.CheckBox(
-            panel, label="&Strip author's notes (A/N paragraphs) by default",
+            panel, label=_("&Strip author's notes (A/N paragraphs) by default"),
         )
         self.strip_notes_ctrl.SetName(
-            "Strip author's notes by default"
+            _("Strip author's notes by default")
         )
         sizer.Add(self.strip_notes_ctrl, 0, wx.ALL, 6)
 
         self.fichub_ctrl = wx.CheckBox(
             panel,
-            label="Fast fanfiction.net download via Fic&Hub (may lag latest chapters)",
+            label=_("Fast fanfiction.net download via Fic&Hub (may lag latest chapters)"),
         )
         self.fichub_ctrl.SetName(
-            "Fast fanfiction.net download via FicHub. Pulls the bulk of a "
+            _("Fast fanfiction.net download via FicHub. Pulls the bulk of a "
             "fic in one request instead of the slow per-chapter crawl, then "
             "tops up any newer chapters. May lag the source by a few "
             "chapters; ignored for updates; falls back to a normal download "
-            "if FicHub doesn't have the fic."
+            "if FicHub doesn't have the fic.")
         )
         sizer.Add(self.fichub_ctrl, 0, wx.ALL, 6)
 
         self.merge_series_ctrl = wx.CheckBox(
             panel,
-            label="Com&bine a series into one book (instead of one file per part)",
+            label=_("Com&bine a series into one book (instead of one file per part)"),
         )
         self.merge_series_ctrl.SetName(
-            "Combine a series into one book instead of one file per part. "
-            "Applies to AO3 and Literotica series URLs."
+            _("Combine a series into one book instead of one file per part. "
+            "Applies to AO3 and Literotica series URLs.")
         )
         sizer.Add(self.merge_series_ctrl, 0, wx.ALL, 6)
 
         self.cf_solve_ctrl = wx.CheckBox(
             panel,
-            label="Use the Cloudflare so&lver when a download is blocked (opens a browser)",
+            label=_("Use the Cloudflare so&lver when a download is blocked (opens a browser)"),
         )
         self.cf_solve_ctrl.SetName(
-            "When a site serves a Cloudflare challenge that blocks the "
+            _("When a site serves a Cloudflare challenge that blocks the "
             "download (such as AO3 'shields up'), open a real Chromium "
             "window to clear it, then reuse the result for 24 hours. "
             "First install it with the Optional Features button below "
-            "('Cloudflare challenge solver'), then fully restart ficary."
+            "('Cloudflare challenge solver'), then fully restart ficary.")
         )
         sizer.Add(self.cf_solve_ctrl, 0, wx.ALL, 6)
 
-        feat_btn = wx.Button(panel, label="O&ptional Features...")
+        feat_btn = wx.Button(panel, label=_("O&ptional Features..."))
         feat_btn.SetName(
-            "Optional Features — install the Cloudflare solver, EPUB, "
-            "audiobook, and other add-ons"
+            _("Optional Features — install the Cloudflare solver, EPUB, "
+            "audiobook, and other add-ons")
         )
         feat_btn.Bind(wx.EVT_BUTTON, self._on_open_optional_features)
         sizer.Add(feat_btn, 0, wx.LEFT | wx.BOTTOM, 6)
@@ -439,82 +481,82 @@ class PreferencesDialog(wx.Dialog):
             return wx.TextCtrl(p)
 
         row, self.webnovel_cookie_ctrl = self._labeled_row(
-            panel, "Webno&vel.com cookie:", _cookie,
+            panel, _("Webno&vel.com cookie:"), _cookie,
             help_text=(
-                "Paste a logged-in browser Cookie header to download "
+                _("Paste a logged-in browser Cookie header to download "
                 "chapters you have unlocked; leave blank for free chapters "
-                "only. Stored locally; coins are never spent."
+                "only. Stored locally; coins are never spent.")
             ),
         )
-        self.webnovel_cookie_ctrl.SetName("Webnovel.com cookie")
+        self.webnovel_cookie_ctrl.SetName(_("Webnovel.com cookie"))
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
 
         row, self.ao3_cookie_ctrl = self._labeled_row(
-            panel, "A&O3 cookie:", _cookie,
+            panel, _("A&O3 cookie:"), _cookie,
             help_text=(
-                "Paste a logged-in browser Cookie header to download "
+                _("Paste a logged-in browser Cookie header to download "
                 "restricted works and your private bookmarks / "
                 "marked-for-later; leave blank for anonymous access. "
-                "Stored locally."
+                "Stored locally.")
             ),
         )
-        self.ao3_cookie_ctrl.SetName("AO3 cookie")
+        self.ao3_cookie_ctrl.SetName(_("AO3 cookie"))
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
 
         row, self.ao3_user_agent_ctrl = self._labeled_row(
-            panel, "AO3 User-A&gent:", _plain,
+            panel, _("AO3 User-A&gent:"), _plain,
             help_text=(
-                "The browser User-Agent that goes with the AO3 cookie "
+                _("The browser User-Agent that goes with the AO3 cookie "
                 "above. Only needed when AO3 has Cloudflare 'shields up' "
                 "and blocks downloads: copy your browser's User-Agent and "
                 "its cf_clearance cookie from the same session so the "
-                "cookie validates. Leave blank otherwise."
+                "cookie validates. Leave blank otherwise.")
             ),
         )
-        self.ao3_user_agent_ctrl.SetName("AO3 User-Agent")
+        self.ao3_user_agent_ctrl.SetName(_("AO3 User-Agent"))
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
 
         row, self.scribblehub_cookie_ctrl = self._labeled_row(
-            panel, "Scr&ibbleHub cookie:", _cookie,
+            panel, _("Scr&ibbleHub cookie:"), _cookie,
             help_text=(
-                "Paste a browser Cookie header to get past Cloudflare and, "
+                _("Paste a browser Cookie header to get past Cloudflare and, "
                 "when logged in, download members-only and mature chapters; "
                 "leave blank to rely on the Cloudflare solver. Stored "
-                "locally."
+                "locally.")
             ),
         )
-        self.scribblehub_cookie_ctrl.SetName("ScribbleHub cookie")
+        self.scribblehub_cookie_ctrl.SetName(_("ScribbleHub cookie"))
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
 
         row, self.subscribestar_cookie_ctrl = self._labeled_row(
-            panel, "S&ubscribeStar cookie:", _cookie,
+            panel, _("S&ubscribeStar cookie:"), _cookie,
             help_text=(
-                "Paste a logged-in browser Cookie header to download a "
+                _("Paste a logged-in browser Cookie header to download a "
                 "creator's posts (the feed is subscriber-only, so this is "
-                "required). Stored locally."
+                "required). Stored locally.")
             ),
         )
-        self.subscribestar_cookie_ctrl.SetName("SubscribeStar cookie")
+        self.subscribestar_cookie_ctrl.SetName(_("SubscribeStar cookie"))
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
 
         row, self.storiesonline_cookie_ctrl = self._labeled_row(
-            panel, "S&toriesOnline cookie:", _cookie,
+            panel, _("S&toriesOnline cookie:"), _cookie,
             help_text=(
-                "Paste a Cookie header from a browser signed in to "
+                _("Paste a Cookie header from a browser signed in to "
                 "StoriesOnline (a free account is enough) to download whole "
                 "stories; without it the site shows only the start of one. "
-                "Stored locally."
+                "Stored locally.")
             ),
         )
-        self.storiesonline_cookie_ctrl.SetName("StoriesOnline cookie")
+        self.storiesonline_cookie_ctrl.SetName(_("StoriesOnline cookie"))
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
 
         self._add_help_text(
             sizer, panel,
-            "These set the defaults that load on launch. Format, filename, "
+            _("These set the defaults that load on launch. Format, filename, "
             "and Save-to still live on the main window; FicHub, Combine "
             "series, and the site cookies moved here since they're set "
-            "once and left alone.",
+            "once and left alone."),
         )
 
         panel.SetSizer(sizer)
@@ -526,48 +568,48 @@ class PreferencesDialog(wx.Dialog):
         sizer = wx.BoxSizer(wx.VERTICAL)
 
         row, self.speech_rate_ctrl = self._labeled_row(
-            panel, "Default speech &rate (%):",
+            panel, _("Default speech &rate (%):"),
             lambda p: wx.SpinCtrl(p, min=-50, max=100, initial=0, size=(90, -1)),
             help_text=(
-                "Integer percent delta applied to every TTS call. "
-                "-20 is 20% slower, +30 is 30% faster."
+                _("Integer percent delta applied to every TTS call. "
+                "-20 is 20% slower, +30 is 30% faster.")
             ),
         )
-        self.speech_rate_ctrl.SetName("Default speech rate percent")
+        self.speech_rate_ctrl.SetName(_("Default speech rate percent"))
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
         self._add_help_text(
             sizer, panel,
-            "Integer percent delta applied to every TTS call. "
-            "-20 is 20% slower, +30 is 30% faster.",
+            _("Integer percent delta applied to every TTS call. "
+            "-20 is 20% slower, +30 is 30% faster."),
         )
 
         sizer.AddSpacer(8)
 
         self._attribution_choices = list(_attribution_module.available())
         display_labels = [
-            _attribution_module.BACKENDS[b]["display"]
+            _(_attribution_module.BACKENDS[b]["display"])
             for b in self._attribution_choices
         ]
         row, self.attribution_ctrl = self._labeled_row(
-            panel, "Default &attribution backend:",
+            panel, _("Default &attribution backend:"),
             lambda p: wx.Choice(p, choices=display_labels),
         )
-        self.attribution_ctrl.SetName("Default attribution backend")
+        self.attribution_ctrl.SetName(_("Default attribution backend"))
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
 
         row, self.attribution_size_ctrl = self._labeled_row(
-            panel, "Default model &size (BookNLP only):", wx.TextCtrl,
+            panel, _("Default model &size (BookNLP only):"), wx.TextCtrl,
         )
         self.attribution_size_ctrl.SetName(
-            "Default attribution model size (blank = default)"
+            _("Default attribution model size (blank = default)")
         )
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
         self._add_help_text(
             sizer, panel,
-            "Leave blank to use the backend's default. BookNLP accepts "
+            _("Leave blank to use the backend's default. BookNLP accepts "
             "'small' or 'big'; other backends ignore this field. "
             "When a backend isn't installed, audiobook renders fall "
-            "back to the builtin attributor automatically.",
+            "back to the builtin attributor automatically."),
         )
 
         panel.SetSizer(sizer)
@@ -580,50 +622,50 @@ class PreferencesDialog(wx.Dialog):
 
         self._add_help_text(
             sizer, panel,
-            "Upload finished audiobooks (M4B) to an Audiobookshelf "
+            _("Upload finished audiobooks (M4B) to an Audiobookshelf "
             "server. The token is a plain API key from your ABS user "
             "page — stored as-is, like the other credentials here. "
             "Fill in the server and token, then Fetch libraries to pick "
-            "a target.",
+            "a target."),
         )
 
         row, self.abs_url_ctrl = self._labeled_row(
-            panel, "Server &URL:", wx.TextCtrl,
+            panel, _("Server &URL:"), wx.TextCtrl,
         )
-        self.abs_url_ctrl.SetName("Audiobookshelf server URL")
+        self.abs_url_ctrl.SetName(_("Audiobookshelf server URL"))
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
 
         row, self.abs_token_ctrl = self._labeled_row(
-            panel, "API &token:",
+            panel, _("API &token:"),
             lambda p: wx.TextCtrl(p, style=wx.TE_PASSWORD),
         )
-        self.abs_token_ctrl.SetName("Audiobookshelf API token")
+        self.abs_token_ctrl.SetName(_("Audiobookshelf API token"))
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
 
-        self.abs_fetch_btn = wx.Button(panel, label="&Fetch libraries")
-        self.abs_fetch_btn.SetName("Fetch Audiobookshelf libraries")
+        self.abs_fetch_btn = wx.Button(panel, label=_("&Fetch libraries"))
+        self.abs_fetch_btn.SetName(_("Fetch Audiobookshelf libraries"))
         self.abs_fetch_btn.Bind(wx.EVT_BUTTON, self._on_abs_fetch_libraries)
         sizer.Add(self.abs_fetch_btn, 0, wx.ALL, 6)
 
         self._abs_library_ids: list[str] = []
         row, self.abs_library_ctrl = self._labeled_row(
-            panel, "&Library:", lambda p: wx.Choice(p, choices=[]),
+            panel, _("&Library:"), lambda p: wx.Choice(p, choices=[]),
         )
-        self.abs_library_ctrl.SetName("Audiobookshelf library")
+        self.abs_library_ctrl.SetName(_("Audiobookshelf library"))
         self.abs_library_ctrl.Bind(wx.EVT_CHOICE, self._on_abs_library_pick)
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
 
         self._abs_folder_ids: list[str] = []
         row, self.abs_folder_ctrl = self._labeled_row(
-            panel, "F&older:", lambda p: wx.Choice(p, choices=[]),
+            panel, _("F&older:"), lambda p: wx.Choice(p, choices=[]),
         )
-        self.abs_folder_ctrl.SetName("Audiobookshelf folder")
+        self.abs_folder_ctrl.SetName(_("Audiobookshelf folder"))
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
         # Cache of the last fetch so a library pick can repopulate folders
         # without another network call.
         self._abs_libraries: list[dict] = []
         self.abs_status = wx.StaticText(panel, label="")
-        self.abs_status.SetName("Audiobookshelf status")
+        self.abs_status.SetName(_("Audiobookshelf status"))
         sizer.Add(self.abs_status, 0, wx.EXPAND | wx.ALL, 6)
 
         panel.SetSizer(sizer)
@@ -646,7 +688,7 @@ class PreferencesDialog(wx.Dialog):
         self._abs_fetch_generation += 1
         generation = self._abs_fetch_generation
         self.abs_fetch_btn.Disable()
-        self.abs_status.SetLabel("Contacting the server...")
+        self.abs_status.SetLabel(_("Contacting the server..."))
         threading.Thread(
             target=self._abs_fetch_worker, args=(draft, generation),
             daemon=True, name="ficary-abs-fetch",
@@ -664,7 +706,7 @@ class PreferencesDialog(wx.Dialog):
         except Exception as exc:
             wx.CallAfter(
                 self._on_abs_fetch_failed, generation,
-                f"Couldn't reach the server: {exc}",
+                _("Couldn't reach the server: {error}").format(error=exc),
             )
             return
         wx.CallAfter(self._on_abs_fetch_done, generation, libraries)
@@ -687,12 +729,13 @@ class PreferencesDialog(wx.Dialog):
         self.abs_fetch_btn.Enable()
         self._abs_libraries = libraries
         self._abs_library_ids = [lib["id"] for lib in libraries]
-        self.abs_library_ctrl.Set([lib["name"] for lib in libraries] or ["(none)"])
+        self.abs_library_ctrl.Set([lib["name"] for lib in libraries] or [_("(none)")])
         if libraries:
             self.abs_library_ctrl.SetSelection(0)
             self._on_abs_library_pick(None)
+        count = len(libraries)
         self.abs_status.SetLabel(
-            f"Found {len(libraries)} library(ies)."
+            ngettext("Found {count} library.", "Found {count} libraries.", count).format(count=count)
         )
 
     def _on_abs_library_pick(self, event):
@@ -702,7 +745,7 @@ class PreferencesDialog(wx.Dialog):
         folders = self._abs_libraries[idx].get("folders", [])
         self._abs_folder_ids = [f["id"] for f in folders]
         self.abs_folder_ctrl.Set(
-            [f["fullPath"] or f["id"] for f in folders] or ["(default)"]
+            [f["fullPath"] or f["id"] for f in folders] or [_("(default)")]
         )
         if folders:
             self.abs_folder_ctrl.SetSelection(0)
@@ -713,10 +756,10 @@ class PreferencesDialog(wx.Dialog):
 
         self._add_help_text(
             sizer, panel,
-            "Credentials used by the watchlist to alert you about new "
+            _("Credentials used by the watchlist to alert you about new "
             "chapters, new works from followed authors, and new "
             "matches for saved searches. Leave a channel blank to "
-            "disable it.",
+            "disable it."),
         )
 
         # Labels carry the service name as a prefix so a screen
@@ -729,37 +772,37 @@ class PreferencesDialog(wx.Dialog):
         sizer.AddSpacer(6)
 
         row, self.pushover_token_ctrl = self._labeled_row(
-            panel, "Pushover API &token:", wx.TextCtrl,
-            help_text=_PUSHOVER_HELP,
+            panel, _("Pushover API &token:"), wx.TextCtrl,
+            help_text=_(_PUSHOVER_HELP),
         )
-        self.pushover_token_ctrl.SetName("Pushover API token")
+        self.pushover_token_ctrl.SetName(_("Pushover API token"))
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
 
         row, self.pushover_user_ctrl = self._labeled_row(
-            panel, "Pushover user &key:", wx.TextCtrl,
-            help_text=_PUSHOVER_HELP,
+            panel, _("Pushover user &key:"), wx.TextCtrl,
+            help_text=_(_PUSHOVER_HELP),
         )
-        self.pushover_user_ctrl.SetName("Pushover user key")
+        self.pushover_user_ctrl.SetName(_("Pushover user key"))
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
-        self._add_help_text(sizer, panel, _PUSHOVER_HELP)
+        self._add_help_text(sizer, panel, _(_PUSHOVER_HELP))
 
         sizer.AddSpacer(8)
         row, self.discord_webhook_ctrl = self._labeled_row(
-            panel, "Discord &webhook URL:", wx.TextCtrl,
-            help_text=_DISCORD_HELP,
+            panel, _("Discord &webhook URL:"), wx.TextCtrl,
+            help_text=_(_DISCORD_HELP),
         )
-        self.discord_webhook_ctrl.SetName("Discord webhook URL")
+        self.discord_webhook_ctrl.SetName(_("Discord webhook URL"))
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
-        self._add_help_text(sizer, panel, _DISCORD_HELP)
+        self._add_help_text(sizer, panel, _(_DISCORD_HELP))
 
         sizer.AddSpacer(8)
         row, self.notify_email_ctrl = self._labeled_row(
-            panel, "Notification &email address:", wx.TextCtrl,
-            help_text=_EMAIL_HELP,
+            panel, _("Notification &email address:"), wx.TextCtrl,
+            help_text=_(_EMAIL_HELP),
         )
-        self.notify_email_ctrl.SetName("Notification email address")
+        self.notify_email_ctrl.SetName(_("Notification email address"))
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
-        self._add_help_text(sizer, panel, _EMAIL_HELP)
+        self._add_help_text(sizer, panel, _(_EMAIL_HELP))
 
         panel.SetSizer(sizer)
         panel.setup_scrolling()
@@ -772,95 +815,95 @@ class PreferencesDialog(wx.Dialog):
 
         self._add_help_text(
             sizer, panel,
-            "Where your stories are kept, and how their files are named "
+            _("Where your stories are kept, and how their files are named "
             "and foldered. Import Existing Folder, Check All Stories for "
             "Updates, Reorganize Library and the rest are on the Library "
-            "menu.",
+            "menu."),
         )
 
         # Each label is made before its box and the box before its button:
         # Windows names a box after the label made just before it.
         row, self.library_path_ctrl = self._labeled_row(
-            panel, "Library &folder:", lambda p: wx.TextCtrl(p),
+            panel, _("Library &folder:"), lambda p: wx.TextCtrl(p),
             help_text=(
-                "The main folder Ficary keeps your stories in. New "
-                "downloads are filed into fandom subfolders here."
+                _("The main folder Ficary keeps your stories in. New "
+                "downloads are filed into fandom subfolders here.")
             ),
         )
-        self.library_path_ctrl.SetName("Library folder")
-        browse = wx.Button(panel, label="&Browse...")
-        browse.SetName("Browse for the library folder")
-        browse.SetHelpText("Pick the library folder with a folder chooser.")
+        self.library_path_ctrl.SetName(_("Library folder"))
+        browse = wx.Button(panel, label=_("&Browse..."))
+        browse.SetName(_("Browse for the library folder"))
+        browse.SetHelpText(_("Pick the library folder with a folder chooser."))
         browse.Bind(
             wx.EVT_BUTTON,
-            lambda event: self._choose_folder_into(self.library_path_ctrl, "Choose library folder"),
+            lambda event: self._choose_folder_into(self.library_path_ctrl, _("Choose library folder")),
         )
         row.Add(browse, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 6)
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
 
         row, self.library_adult_path_ctrl = self._labeled_row(
-            panel, "A&dult library folder (optional):", lambda p: wx.TextCtrl(p),
+            panel, _("A&dult library folder (optional):"), lambda p: wx.TextCtrl(p),
             help_text=(
-                "Optional separate location for adult-only downloads "
+                _("Optional separate location for adult-only downloads "
                 "(Literotica, AFF, etc.). When set, those stories are saved "
                 "here instead of an Adult subfolder inside your main "
                 "library, and the story list shows or hides them on their "
-                "own. Leave blank to keep them under <library>/Adult."
+                "own. Leave blank to keep them under <library>/Adult.")
             ),
         )
-        self.library_adult_path_ctrl.SetName("Adult library folder")
-        adult_browse = wx.Button(panel, label="Bro&wse...")
-        adult_browse.SetName("Browse for the adult library folder")
-        adult_browse.SetHelpText("Pick the separate adult-library folder with a folder chooser.")
+        self.library_adult_path_ctrl.SetName(_("Adult library folder"))
+        adult_browse = wx.Button(panel, label=_("Bro&wse..."))
+        adult_browse.SetName(_("Browse for the adult library folder"))
+        adult_browse.SetHelpText(_("Pick the separate adult-library folder with a folder chooser."))
         adult_browse.Bind(
             wx.EVT_BUTTON,
-            lambda event: self._choose_folder_into(self.library_adult_path_ctrl, "Choose separate adult-library folder"),
+            lambda event: self._choose_folder_into(self.library_adult_path_ctrl, _("Choose separate adult-library folder")),
         )
         row.Add(adult_browse, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 6)
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
 
         row, self.library_template_ctrl = self._labeled_row(
-            panel, "Path &template:", lambda p: wx.TextCtrl(p),
+            panel, _("Path &template:"), lambda p: wx.TextCtrl(p),
             help_text=(
-                "How files are named and foldered inside the library, using "
+                _("How files are named and foldered inside the library, using "
                 "fields like {fandom}, {title}, {author}, and {ext}. Use "
-                "Reset to restore the default."
+                "Reset to restore the default.")
             ),
         )
-        self.library_template_ctrl.SetName("Path template")
-        reset = wx.Button(panel, label="&Reset")
-        reset.SetName("Reset the path template")
-        reset.SetHelpText("Restore the default path template.")
+        self.library_template_ctrl.SetName(_("Path template"))
+        reset = wx.Button(panel, label=_("&Reset"))
+        reset.SetName(_("Reset the path template"))
+        reset.SetHelpText(_("Restore the default path template."))
         reset.Bind(wx.EVT_BUTTON, lambda event: self.library_template_ctrl.SetValue(_library_template.DEFAULT_TEMPLATE))
         row.Add(reset, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 6)
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
-        self._add_help_text(sizer, panel, _TEMPLATE_HINT)
+        self._add_help_text(sizer, panel, _(_TEMPLATE_HINT))
 
         row, self.library_misc_ctrl = self._labeled_row(
-            panel, "&Miscellaneous folder name:", lambda p: wx.TextCtrl(p),
+            panel, _("&Miscellaneous folder name:"), lambda p: wx.TextCtrl(p),
             help_text=(
-                "Folder name for stories whose fandom can't be determined, "
-                "or crossovers that span several fandoms. Defaults to Misc."
+                _("Folder name for stories whose fandom can't be determined, "
+                "or crossovers that span several fandoms. Defaults to Misc.")
             ),
         )
-        self.library_misc_ctrl.SetName("Miscellaneous folder name")
+        self.library_misc_ctrl.SetName(_("Miscellaneous folder name"))
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
 
         # A whole number of days; 9999 (about 27 years) is past the point
         # where anyone would want a story checked.
         row, self.library_abandoned_ctrl = self._labeled_row(
-            panel, "Mark WIPs as &abandoned after (days; 0 = off):",
+            panel, _("Mark WIPs as &abandoned after (days; 0 = off):"),
             lambda p: wx.SpinCtrl(p, min=0, max=9999, initial=0),
             help_text=(
-                "When Import Existing Folder runs, unfinished stories whose "
+                _("When Import Existing Folder runs, unfinished stories whose "
                 "file hasn't changed in this many days are marked abandoned "
                 "and skipped in later update checks. Set 0 to turn this "
                 "off. Around 730 (two years) is a reasonable starting point. "
                 "Library > Manage Abandoned Stories (Ctrl+Shift+A) brings "
-                "them back."
+                "them back.")
             ),
         )
-        self.library_abandoned_ctrl.SetName("Abandoned-after threshold in days")
+        self.library_abandoned_ctrl.SetName(_("Abandoned-after threshold in days"))
         sizer.Add(row, 0, wx.ALL, 6)
 
         panel.SetSizer(sizer)
@@ -882,34 +925,34 @@ class PreferencesDialog(wx.Dialog):
 
         self._add_help_text(
             sizer, panel,
-            "When enabled, ficary polls every watch on a schedule while "
+            _("When enabled, ficary polls every watch on a schedule while "
             "the app is open and sends notifications for new chapters, "
             "new author works, and new search matches. Credentials come "
             "from the Notifications tab. Manage the list of watches "
-            "from Watchlist → Manage watchlist (Ctrl+W).",
+            "from Watchlist → Manage watchlist (Ctrl+W)."),
         )
 
         self.watch_autopoll_ctrl = wx.CheckBox(
             panel,
-            label="&Automatically poll the watchlist while ficary is open",
+            label=_("&Automatically poll the watchlist while ficary is open"),
         )
         self.watch_autopoll_ctrl.SetName(
-            "Automatically poll the watchlist in the background"
+            _("Automatically poll the watchlist in the background")
         )
         sizer.Add(self.watch_autopoll_ctrl, 0, wx.ALL, 6)
 
-        interval_labels = [label for _secs, label in _WATCH_INTERVAL_PRESETS]
+        interval_labels = [_(label) for _secs, label in _WATCH_INTERVAL_PRESETS]
         row, self.watch_interval_ctrl = self._labeled_row(
-            panel, "Poll &interval:",
+            panel, _("Poll &interval:"),
             lambda p: wx.Choice(p, choices=interval_labels),
         )
-        self.watch_interval_ctrl.SetName("Poll interval")
+        self.watch_interval_ctrl.SetName(_("Poll interval"))
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
         self._add_help_text(
             sizer, panel,
-            "The interval is also capped internally at 5 minutes — "
+            _("The interval is also capped internally at 5 minutes — "
             "faster polling risks tripping FFN's captcha on moderately "
-            "sized watchlists.",
+            "sized watchlists."),
         )
 
         panel.SetSizer(sizer)
@@ -921,41 +964,41 @@ class PreferencesDialog(wx.Dialog):
         sizer = wx.BoxSizer(wx.VERTICAL)
 
         row, self.log_level_ctrl = self._labeled_row(
-            panel, "&Log level:",
+            panel, _("&Log level:"),
             lambda p: wx.Choice(p, choices=_LOG_LEVELS),
         )
-        self.log_level_ctrl.SetName("Log level")
+        self.log_level_ctrl.SetName(_("Log level"))
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
 
         self.log_to_file_ctrl = wx.CheckBox(
-            panel, label="&Save log to file",
+            panel, label=_("&Save log to file"),
         )
-        self.log_to_file_ctrl.SetName("Save log to file")
+        self.log_to_file_ctrl.SetName(_("Save log to file"))
         sizer.Add(self.log_to_file_ctrl, 0, wx.ALL, 6)
         self._add_help_text(
             sizer, panel,
-            "Rotating file (1 MB × 3 backups). Use 'Open log folder' "
-            "from the View menu to reveal it.",
+            _("Rotating file (1 MB × 3 backups). Use 'Open log folder' "
+            "from the View menu to reveal it."),
         )
 
         log_dir_row = wx.BoxSizer(wx.HORIZONTAL)
         log_dir_row.Add(
-            wx.StaticText(panel, label="Log &folder:"),
+            wx.StaticText(panel, label=_("Log &folder:")),
             0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6,
         )
         self.log_dir_ctrl = wx.TextCtrl(panel)
-        self.log_dir_ctrl.SetName("Log folder")
+        self.log_dir_ctrl.SetName(_("Log folder"))
         log_dir_row.Add(self.log_dir_ctrl, 1, wx.RIGHT, 4)
-        log_browse_btn = wx.Button(panel, label="Br&owse...")
+        log_browse_btn = wx.Button(panel, label=_("Br&owse..."))
         log_browse_btn.Bind(wx.EVT_BUTTON, self._on_browse_log_dir)
         log_dir_row.Add(log_browse_btn, 0)
         sizer.Add(log_dir_row, 0, wx.EXPAND | wx.ALL, 6)
         self._add_help_text(
             sizer, panel,
-            "Where to write the log file. Leave blank for the default "
+            _("Where to write the log file. Leave blank for the default "
             "(<portable>/logs). Point it at a synced or shared folder to "
             "make logs easy to hand off. Applied when you click OK; a bad "
-            "or unwritable path falls back to the default.",
+            "or unwritable path falls back to the default."),
         )
 
         panel.SetSizer(sizer)
@@ -982,6 +1025,10 @@ class PreferencesDialog(wx.Dialog):
         self.library_abandoned_ctrl.SetValue(max(0, days))
 
         # General
+        saved_language = self.prefs.get(_p.KEY_INTERFACE_LANGUAGE) or ""
+        self.language_ctrl.SetSelection(
+            self._language_settings.index(saved_language) if saved_language in self._language_settings else 0
+        )
         self.name_template_ctrl.SetValue(
             self.prefs.get(_p.KEY_NAME_TEMPLATE) or ""
         )
@@ -1059,11 +1106,11 @@ class PreferencesDialog(wx.Dialog):
         saved_folder = self.prefs.get(_p.KEY_ABS_FOLDER_ID) or ""
         if saved_lib:
             self._abs_library_ids = [saved_lib]
-            self.abs_library_ctrl.Set([f"(saved: {saved_lib})"])
+            self.abs_library_ctrl.Set([_("(saved: {library})").format(library=saved_lib)])
             self.abs_library_ctrl.SetSelection(0)
         if saved_folder:
             self._abs_folder_ids = [saved_folder]
-            self.abs_folder_ctrl.Set([f"(saved: {saved_folder})"])
+            self.abs_folder_ctrl.Set([_("(saved: {folder})").format(folder=saved_folder)])
             self.abs_folder_ctrl.SetSelection(0)
 
         # Notifications
@@ -1113,7 +1160,7 @@ class PreferencesDialog(wx.Dialog):
 
     def _on_browse_log_dir(self, event):
         dlg = wx.DirDialog(
-            self, "Choose log folder",
+            self, _("Choose log folder"),
             defaultPath=self.log_dir_ctrl.GetValue() or "",
         )
         if dlg.ShowModal() == wx.ID_OK:
@@ -1142,6 +1189,15 @@ class PreferencesDialog(wx.Dialog):
         close would overwrite the pref with the stale form value.
         """
         # General
+        language_index = self.language_ctrl.GetSelection()
+        if language_index >= 0:
+            saved_language = self.prefs.get(_p.KEY_INTERFACE_LANGUAGE) or ""
+            chosen_language = self._language_settings[language_index]
+            self.prefs.set(_p.KEY_INTERFACE_LANGUAGE, chosen_language)
+            if chosen_language != saved_language:
+                code = translation.resolve(chosen_language)[0]
+                if code != translation.current_language():
+                    self.new_language = code
         self.prefs.set(_p.KEY_NAME_TEMPLATE, self.name_template_ctrl.GetValue())
         self.prefs.set_bool(
             _p.KEY_CHECK_UPDATES, self.check_updates_ctrl.GetValue(),

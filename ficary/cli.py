@@ -4324,6 +4324,26 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Print the version and exit",
     )
     parser.add_argument(
+        "--make-translation",
+        metavar="CODE",
+        help=(
+            "Make a language file for translating Ficary (CODE is a language "
+            "code: fr, de, pt_BR), in the languages folder of Ficary's "
+            "settings folder, or bring an existing one up to date with this "
+            "version's strings, keeping every translation. Then check it. "
+            "TRANSLATING.md says more."
+        ),
+    )
+    parser.add_argument(
+        "--check-translation",
+        metavar="CODE_OR_FILE",
+        help=(
+            "Check a language file (a language code, or the path of a .po "
+            "file): what is left in English and why, Alt letters lost or "
+            "doubled, and two labels on one screen with the same Alt letter"
+        ),
+    )
+    parser.add_argument(
         "--check-reader-audio",
         action="store_true",
         help=(
@@ -6508,6 +6528,43 @@ _MODIFIERS_AND_THEIR_COMMANDS = (
 )
 
 
+def _quiet_unless_verbose(verbose: bool) -> None:
+    """Show only warnings while a translation command runs: building the windows for the Alt-letter check logs what the window does as it opens, which would bury the report."""
+    if not verbose:
+        logging.getLogger().setLevel(logging.WARNING)
+
+
+def _handle_make_translation(target: str, verbose: bool) -> int:
+    """--make-translation: make or refresh the language file, then check it."""
+    from . import translation_check
+
+    _quiet_unless_verbose(verbose)
+    path, message = translation_check.make_translation(target)
+    print(message)
+    if path is None:
+        return translation_check.EXIT_NO_FILE
+    report, why = translation_check.check(str(path))
+    if report is None:
+        print(why)
+        return translation_check.EXIT_NO_FILE
+    print()
+    print(translation_check.report_text(report))
+    return report.exit_status
+
+
+def _handle_check_translation(target: str, verbose: bool) -> int:
+    """--check-translation: say what in a language file needs fixing."""
+    from . import translation_check
+
+    _quiet_unless_verbose(verbose)
+    report, why = translation_check.check(target)
+    if report is None:
+        print(why)
+        return translation_check.EXIT_NO_FILE
+    print(translation_check.report_text(report))
+    return report.exit_status
+
+
 def main(argv: list[str] | None = None) -> None:
     """CLI entry point. Parses args and dispatches to a handler."""
     parser = _build_parser()
@@ -6515,6 +6572,10 @@ def main(argv: list[str] | None = None) -> None:
 
     _configure_console_logging(args.verbose)
 
+    if getattr(args, "make_translation", None):
+        sys.exit(_handle_make_translation(args.make_translation, args.verbose))
+    if getattr(args, "check_translation", None):
+        sys.exit(_handle_check_translation(args.check_translation, args.verbose))
     if getattr(args, "check_reader_audio", False):
         sys.exit(_handle_check_reader_audio())
     if getattr(args, "check_announcements", False):

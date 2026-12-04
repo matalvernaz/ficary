@@ -49,6 +49,18 @@ def isolate_ficary_data(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def english_after_each_test():
+    """Put Ficary's words back into English after every test.
+
+    The language in use lives in ficary.translation for the whole process, so a test that switched to another language would otherwise leave every later test's windows in it.
+    """
+    yield
+    from ficary import translation
+
+    translation.use_english()
+
+
+@pytest.fixture(autouse=True)
 def isolate_chapter_audio_cache(tmp_path, monkeypatch):
     """Keep every test's audiobook chapter cache in a per-test temp folder.
 

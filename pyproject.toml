@@ -12,6 +12,11 @@ build-backend = "setuptools.build_meta"
 include = ["ficary*"]
 namespaces = false
 
+# The translation template and the languages that come with Ficary,
+# which ficary/translation.py reads from the package's locale folder.
+[tool.setuptools.package-data]
+ficary = ["locale/*.pot", "locale/*.po"]
+
 [project]
 name = "ficary"
 version = "2.21.3"
@@ -26,6 +31,8 @@ dependencies = [
     "beautifulsoup4>=4.12",
     # lxml 6.0.x carries CVE-2026-41066; 6.1.0 ships the fix.
     "lxml>=6.1.0",
+    # Reads translators' .po language files as they are, with no compile step (ficary/translation.py).
+    "polib>=1.2",
 ]
 
 [project.optional-dependencies]

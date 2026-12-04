@@ -1407,8 +1407,19 @@ def exit_for_helper(grace_s: float = EXIT_GRACE_S) -> None:
     sys.exit(0)
 
 
-def restart() -> None:
+def command_that_started_ficary() -> list[str]:
+    """The command line that started this Ficary, to start it again: the program alone for a built Ficary, and from source the same Python with the same arguments (``-m ficary``, a script), where the program alone would be a bare Python."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable] + sys.argv[1:]
+    return [sys.executable] + list(sys.orig_argv[1:])
+
+
+def restart(command: list[str] | None = None) -> None:
     """Relaunch the current executable with the original args and exit.
+
+    ``command`` is what to start instead, its program first: the language
+    change starts :func:`command_that_started_ficary`, which also works
+    from source.
 
     On Windows the child is spawned DETACHED so it doesn't inherit the
     parent's console, handles, or process group. PyInstaller onefile
@@ -1424,7 +1435,7 @@ def restart() -> None:
     On POSIX we use ``os.execv``, which replaces the current process
     image in place — same PID, no race, nothing to detach.
     """
-    args = [sys.executable] + sys.argv[1:]
+    args = list(command) if command else [sys.executable] + sys.argv[1:]
 
     if sys.platform.startswith("win"):
         # DETACHED_PROCESS (0x8) — no console inheritance.
@@ -1454,4 +1465,4 @@ def restart() -> None:
 
     sys.stdout.flush()
     sys.stderr.flush()
-    os.execv(sys.executable, args)
+    os.execv(args[0], args)

@@ -27,6 +27,7 @@ import sys
 from typing import Iterable, List
 
 from . import legacy as _legacy
+from .translation import N_
 
 
 def _is_frozen() -> bool:
@@ -299,7 +300,7 @@ BACKENDS = {
     "builtin": {
         "pip_name": None,  # built-in; nothing to install
         "import_name": None,
-        "display": "Built-in regex (fast, no download)",
+        "display": N_("Built-in regex (fast, no download)"),
         "size_hint": "0 MB",
         "description": (
             "The default parser. No extra models or downloads. "
@@ -311,7 +312,7 @@ BACKENDS = {
     "fastcoref": {
         "pip_name": "fastcoref",
         "import_name": "fastcoref",
-        "display": "fastcoref (coref refinement, ~90 MB)",
+        "display": N_("fastcoref (coref refinement, ~90 MB)"),
         "size_hint": "~90 MB",
         "description": (
             "Runs fast neural coreference over the full text and "
@@ -324,7 +325,7 @@ BACKENDS = {
     "booknlp": {
         "pip_name": "booknlp",
         "import_name": "booknlp",
-        "display": "BookNLP (full attribution)",
+        "display": N_("BookNLP (full attribution)"),
         "size_hint": "~150 MB small / ~1 GB big",
         "description": (
             "Replaces our attribution with BookNLP's quote + coref "
@@ -333,7 +334,7 @@ BACKENDS = {
         ),
         "sizes": {
             "small": {
-                "display": "Small (faster, ~150 MB)",
+                "display": N_("Small (faster, ~150 MB)"),
                 "size_hint": "~150 MB",
                 "description": (
                     "Distilled models — several minutes per novel "
@@ -341,7 +342,7 @@ BACKENDS = {
                 ),
             },
             "big": {
-                "display": "Big (most accurate, ~1 GB)",
+                "display": N_("Big (most accurate, ~1 GB)"),
                 "size_hint": "~1 GB",
                 "description": (
                     "Full-size BERT-base models — slower (~15 min "
@@ -355,7 +356,7 @@ BACKENDS = {
     "llm": {
         "pip_name": None,  # uses urllib + a remote/local HTTP API
         "import_name": None,
-        "display": "AI (Ollama / OpenAI / Anthropic)",
+        "display": N_("AI (Ollama / OpenAI / Anthropic)"),
         "size_hint": "API",
         "description": (
             "Sends each chapter to an AI language model and asks it "

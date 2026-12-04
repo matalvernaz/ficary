@@ -21,6 +21,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional
 
+from . import translation
+from .translation import _, N_
+
 
 @dataclass(frozen=True)
 class _DownloadParams:
@@ -123,8 +126,9 @@ def _job_intent(params, update_path=None) -> str:
 
 # The Add Story window's Stop button. "St&op": Alt+S is already Save
 # to, and Alt+P Update Existing File.
-STOP_BUTTON_LABEL = "St&op"
-STOP_MENU_LABEL = "&Stop downloads\tCtrl+."
+STOP_BUTTON_LABEL = N_("St&op")
+STOP_MENU_LABEL = N_("&Stop downloads")
+STOP_MENU_SHORTCUT = "Ctrl+."
 
 
 def _widened(current: int, wanted: int, screen: int) -> int:
@@ -372,7 +376,7 @@ from .sites import site_display_name
 from . import activity
 from .gui_status_bar import HINT as STATUS_BAR_HINT, add_activity_status_bar
 from .merge import source_display_name
-from .library.scanner import IMPORT_EXISTING_FOLDER, LIBRARY_SETTINGS_MENU_LABEL
+from .library.scanner import IMPORT_EXISTING_FOLDER
 from .gui_dialogs import (
     OptionalFeaturesDialog,
     StoryPickerDialog,
@@ -579,11 +583,11 @@ class _UpdateProgressDialog(wx.Dialog):
 
 
 class MainFrame(wx.Frame):
-    def __init__(self):
+    def __init__(self, *, quiet: bool = False):
+        """The main window. ``quiet`` builds it without starting anything (no update check, no check for new chapters, no watchlist poll, no first-run questions), in the language already in use rather than the settings' one: ficary --check-translation builds it that way, hidden, to read its labels."""
         from . import __version__
         super().__init__(
             None,
-            title=f"Ficary {__version__} - Fanfiction Downloader & Reader",
             # Taller default now that the library list is the centre of
             # the window rather than a separate browser dialog.
             size=(900, 820),
@@ -592,8 +596,15 @@ class MainFrame(wx.Frame):
         self._early_warnings = _EarlyWarnings()
         logging.getLogger().addHandler(self._early_warnings)
         weakref.finalize(self, logging.getLogger().removeHandler, self._early_warnings)
-        from .prefs import Prefs
+        from .prefs import KEY_INTERFACE_LANGUAGE, Prefs
         self.prefs = Prefs()
+        if not quiet:
+            # The language is chosen here, before the first word of the
+            # window and after the warnings are held, so what is wrong
+            # with a language file shows in the status pane.
+            translation.use_language(self.prefs.get(KEY_INTERFACE_LANGUAGE) or "")
+        # Translators: the main window's title. {version} is Ficary's version number.
+        self.SetTitle(_("Ficary {version} - Fanfiction Downloader & Reader").format(version=__version__))
         # The library's long jobs (import, updates, reorganize, review),
         # which were the Library window's.
         from .library.jobs import LibraryJobs
@@ -676,15 +687,18 @@ class MainFrame(wx.Frame):
         self._log_lock = threading.Lock()
         self._told_about_status_bar = False
         self._build_ui()
-        self._load_prefs()
+        self._load_prefs(configure_logging=not quiet)
         self._show_early_warnings()
         self.Bind(wx.EVT_CLOSE, self._on_close)
         # 820 pixels tall ran under the taskbar of a 768-pixel laptop
         # screen, status bar and all.
         fit_on_screen(self)
         self.Centre()
-        self._start_update_check()
+        if not quiet:
+            self._start_update_check()
         self._start_update_recheck()
+        if quiet:
+            return
         self._start_story_check_at_launch()
         # Open with the cursor where it opened before the tabs: in the
         # story list's search box, not on the tab strip, which comes
@@ -697,6 +711,13 @@ class MainFrame(wx.Frame):
         # popping up during the paint cycle looks like a crash.
         wx.CallAfter(self._library_questions_at_start)
         self._start_watchlist_poller()
+
+    def stop_timers(self) -> None:
+        """Stop the window's timers, for a window built quiet and destroyed without closing (ficary/translation_check.py)."""
+        for name in ("_log_timer", "_clip_timer", "_update_timer"):
+            timer = getattr(self, name, None)
+            if timer is not None:
+                timer.Stop()
 
     def _build_ui(self):
         root = wx.Panel(self)
@@ -714,7 +735,7 @@ class MainFrame(wx.Frame):
         # they all keep working because the widgets outlive the window
         # being dismissed.
         self.add_story_frame = wx.Frame(
-            self, title="Add Story",
+            self, title=_("Add Story"),
             style=wx.DEFAULT_FRAME_STYLE & ~(wx.MINIMIZE_BOX | wx.MAXIMIZE_BOX),
         )
         form = wx.Panel(self.add_story_frame)
@@ -726,24 +747,24 @@ class MainFrame(wx.Frame):
         # ── Shared options (format / filename / output folder) ─
         opts = wx.BoxSizer(wx.HORIZONTAL)
 
-        opts.Add(wx.StaticText(form, label="&Format:"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+        opts.Add(wx.StaticText(form, label=_("&Format:")), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
         self.format_ctrl = wx.Choice(form, choices=["epub", "html", "txt", "audio"])
         self.format_ctrl.SetSelection(0)
-        self.format_ctrl.SetName("Format")
+        self.format_ctrl.SetName(_("Format"))
         set_help(
             self.format_ctrl,
-            "Output format: EPUB or HTML e-book, plain text, or a chaptered "
-            "M4B audiobook. Choosing audio reveals the voice options.",
+            _("Output format: EPUB or HTML e-book, plain text, or a chaptered "
+            "M4B audiobook. Choosing audio reveals the voice options."),
         )
         opts.Add(self.format_ctrl, 0, wx.RIGHT, 16)
 
-        opts.Add(wx.StaticText(form, label="File&name template:"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+        opts.Add(wx.StaticText(form, label=_("File&name template:")), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
         self.name_ctrl = wx.TextCtrl(form, value="{title} - {author}", size=(200, -1))
-        self.name_ctrl.SetName("Filename template")
+        self.name_ctrl.SetName(_("Filename template"))
         set_help(
             self.name_ctrl,
-            "How the saved file is named, using fields like {title} and "
-            "{author}. The format's extension is added automatically.",
+            _("How the saved file is named, using fields like {title} and "
+            "{author}. The format's extension is added automatically."),
         )
         opts.Add(self.name_ctrl, 1)
 
@@ -758,28 +779,28 @@ class MainFrame(wx.Frame):
         self.hr_stars_ctrl = wx.CheckBox(
             form,
             label=(
-                "Mark scene &breaks clearly "
-                "(* * * in text, a silence pause in audiobooks)"
+                _("Mark scene &breaks clearly "
+                "(* * * in text, a silence pause in audiobooks)")
             ),
         )
         self.hr_stars_ctrl.SetName(
-            "Mark scene breaks clearly — asterisks in text output, "
-            "silence pause in audiobook output"
+            _("Mark scene breaks clearly — asterisks in text output, "
+            "silence pause in audiobook output")
         )
         set_help(
             self.hr_stars_ctrl,
-            "Make scene breaks obvious: a * * * line in text and e-book "
-            "output, and a short silence in audiobooks.",
+            _("Make scene breaks obvious: a * * * line in text and e-book "
+            "output, and a short silence in audiobooks."),
         )
         opts2.Add(self.hr_stars_ctrl, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 16)
         self.strip_notes_ctrl = wx.CheckBox(
-            form, label="Strip &author's notes (A/N paragraphs)"
+            form, label=_("Strip &author's notes (A/N paragraphs)")
         )
-        self.strip_notes_ctrl.SetName("Strip author's notes")
+        self.strip_notes_ctrl.SetName(_("Strip author's notes"))
         set_help(
             self.strip_notes_ctrl,
-            "Remove author's-note paragraphs (A/N, beta thanks, review "
-            "shout-outs) from the story text before saving.",
+            _("Remove author's-note paragraphs (A/N, beta thanks, review "
+            "shout-outs) from the story text before saving."),
         )
         opts2.Add(self.strip_notes_ctrl, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 16)
 
@@ -788,16 +809,16 @@ class MainFrame(wx.Frame):
         # user can run a paid-API LLM on HTML/EPUB exports without
         # inheriting the audiobook narrator path.
         self.llm_strip_notes_ctrl = wx.CheckBox(
-            form, label="Use AI to catch missed A/N (s&lower)"
+            form, label=_("Use AI to catch missed A/N (s&lower)")
         )
-        self.llm_strip_notes_ctrl.SetName("Use AI to catch missed author's notes")
+        self.llm_strip_notes_ctrl.SetName(_("Use AI to catch missed author's notes"))
         self.llm_strip_notes_ctrl.SetToolTip(
-            "Run the configured AI model over each chapter after the regex "
+            _("Run the configured AI model over each chapter after the regex "
             "pass. Catches notes the regex misses but adds one "
             "round-trip per chapter — local Ollama is free but slow, "
             "paid APIs charge per token. Results are cached per story "
             "so re-exports don't re-spend. Click 'AI settings…' to "
-            "pick the provider/model."
+            "pick the provider/model.")
         )
         opts2.Add(self.llm_strip_notes_ctrl, 0, wx.ALIGN_CENTER_VERTICAL)
 
@@ -812,13 +833,13 @@ class MainFrame(wx.Frame):
         # works for every export format — the user has to be able
         # to reach the dialog from HTML/EPUB/TXT mode too.
         self.llm_settings_main_btn = wx.Button(
-            form, label="AI settin&gs…",
+            form, label=_("AI settin&gs…"),
         )
-        self.llm_settings_main_btn.SetName("Open AI settings")
+        self.llm_settings_main_btn.SetName(_("Open AI settings"))
         self.llm_settings_main_btn.SetToolTip(
-            "Configure the AI model used by the A/N option to the "
+            _("Configure the AI model used by the A/N option to the "
             "left (and by audiobook speaker detection when "
-            "Format is audio and Attribution is AI)."
+            "Format is audio and Attribution is AI).")
         )
         self.llm_settings_main_btn.Bind(wx.EVT_BUTTON, self._on_llm_settings)
         opts2.Add(
@@ -841,7 +862,7 @@ class MainFrame(wx.Frame):
         audio_actions = wx.BoxSizer(wx.HORIZONTAL)
 
         audio_settings.Add(
-            wx.StaticText(self.audio_panel, label="Speech &rate:"),
+            wx.StaticText(self.audio_panel, label=_("Speech &rate:")),
             0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4,
         )
         # Its own size: a fixed 70 pixels left no room for the plus and
@@ -849,68 +870,68 @@ class MainFrame(wx.Frame):
         self.speech_rate_ctrl = wx.SpinCtrl(
             self.audio_panel, min=-50, max=100, initial=0,
         )
-        self.speech_rate_ctrl.SetName("Speech rate percent")
+        self.speech_rate_ctrl.SetName(_("Speech rate percent"))
         self.speech_rate_ctrl.SetToolTip(
-            "Integer percent delta applied to every TTS call. "
-            "Example: -20 for 20% slower, +30 for 30% faster."
+            _("Integer percent delta applied to every TTS call. "
+            "Example: -20 for 20% slower, +30 for 30% faster.")
         )
         audio_settings.Add(self.speech_rate_ctrl, 0, wx.RIGHT, 4)
         audio_settings.Add(
-            wx.StaticText(self.audio_panel, label="% "),
+            wx.StaticText(self.audio_panel, label=_("% ")),
             0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 16,
         )
 
         audio_settings.Add(
-            wx.StaticText(self.audio_panel, label="&Attribution:"),
+            wx.StaticText(self.audio_panel, label=_("&Attribution:")),
             0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4,
         )
         # Friendly display labels — the backend key is the lowercase
         # first token so they round-trip cleanly.
         self._attribution_choices = list(_attribution_module.available())
         display_labels = [
-            _attribution_module.BACKENDS[b]["display"]
+            _(_attribution_module.BACKENDS[b]["display"])
             for b in self._attribution_choices
         ]
         self.attribution_ctrl = wx.Choice(self.audio_panel, choices=display_labels)
         self.attribution_ctrl.SetSelection(0)
-        self.attribution_ctrl.SetName("Attribution backend")
+        self.attribution_ctrl.SetName(_("Attribution backend"))
         set_help(
             self.attribution_ctrl,
-            "How ficary decides who's speaking each line, to give "
+            _("How ficary decides who's speaking each line, to give "
             "characters their own voices: Built-in (fast, no download), "
             "fastcoref or BookNLP (neural models), or AI (most accurate, "
-            "needs a local or remote model).",
+            "needs a local or remote model)."),
         )
         self.attribution_ctrl.Bind(wx.EVT_CHOICE, self._on_attribution_change)
         audio_settings.Add(self.attribution_ctrl, 0, wx.RIGHT, 4)
 
         # Secondary dropdown for backends with size variants (BookNLP).
         # Paired with a caption StaticText so both can be hidden together.
-        self.size_label = wx.StaticText(self.audio_panel, label="Si&ze:")
+        self.size_label = wx.StaticText(self.audio_panel, label=_("Si&ze:"))
         audio_settings.Add(self.size_label, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
         self.attribution_size_ctrl = wx.Choice(self.audio_panel, choices=[])
-        self.attribution_size_ctrl.SetName("Attribution model size")
+        self.attribution_size_ctrl.SetName(_("Attribution model size"))
         set_help(
             self.attribution_size_ctrl,
-            "Model size for backends that offer variants (BookNLP): the "
+            _("Model size for backends that offer variants (BookNLP): the "
             "small model is faster and lighter, the big model is more "
-            "accurate but a larger download.",
+            "accurate but a larger download."),
         )
         self.attribution_size_ctrl.Bind(wx.EVT_CHOICE, self._on_size_change)
         audio_settings.Add(self.attribution_size_ctrl, 0, wx.RIGHT, 8)
 
         self.attribution_status = wx.StaticText(self.audio_panel, label="")
-        self.attribution_status.SetName("Attribution status")
+        self.attribution_status.SetName(_("Attribution status"))
         audio_settings.Add(self.attribution_status, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
 
         self.attribution_install_btn = wx.Button(
-            self.audio_panel, label="&Install...",
+            self.audio_panel, label=_("&Install..."),
         )
-        self.attribution_install_btn.SetName("Install attribution model")
+        self.attribution_install_btn.SetName(_("Install attribution model"))
         set_help(
             self.attribution_install_btn,
-            "Download and install the model files the selected attribution "
-            "backend needs. Enabled when the backend isn't installed yet.",
+            _("Download and install the model files the selected attribution "
+            "backend needs. Enabled when the backend isn't installed yet."),
         )
         self.attribution_install_btn.Bind(wx.EVT_BUTTON, self._on_install_attribution)
         audio_actions.Add(self.attribution_install_btn, 0, wx.RIGHT, 4)
@@ -920,13 +941,13 @@ class MainFrame(wx.Frame):
         # selected so the audio toolbar stays uncluttered for everyone
         # using the heuristic / neural backends.
         self.llm_settings_btn = wx.Button(
-            self.audio_panel, label="AI &settings...",
+            self.audio_panel, label=_("AI &settings..."),
         )
-        self.llm_settings_btn.SetName("AI settings")
+        self.llm_settings_btn.SetName(_("AI settings"))
         set_help(
             self.llm_settings_btn,
-            "Set the AI provider, model, API key and endpoint used by AI "
-            "speaker detection.",
+            _("Set the AI provider, model, API key and endpoint used by AI "
+            "speaker detection."),
         )
         self.llm_settings_btn.Bind(wx.EVT_BUTTON, self._on_llm_settings)
         audio_actions.Add(self.llm_settings_btn, 0, wx.RIGHT, 4)
@@ -936,14 +957,14 @@ class MainFrame(wx.Frame):
         # voices to the synthesis pool, and a button to install Piper /
         # download voices on first use.
         self.tts_providers_btn = wx.Button(
-            self.audio_panel, label="&TTS providers...",
+            self.audio_panel, label=_("&TTS providers..."),
         )
-        self.tts_providers_btn.SetName("Manage TTS providers")
+        self.tts_providers_btn.SetName(_("Manage TTS providers"))
         set_help(
             self.tts_providers_btn,
-            "Choose which text-to-speech providers supply narrator and "
+            _("Choose which text-to-speech providers supply narrator and "
             "character voices (Microsoft Edge online voices, offline "
-            "Piper voices), and install Piper.",
+            "Piper voices), and install Piper."),
         )
         self.tts_providers_btn.Bind(wx.EVT_BUTTON, self._on_tts_providers)
         audio_actions.Add(self.tts_providers_btn, 0, wx.RIGHT, 4)
@@ -953,12 +974,12 @@ class MainFrame(wx.Frame):
         # choice sticks across sessions.
         from .prefs import KEY_ABS_AUTO_SEND
         self.abs_send_ctrl = wx.CheckBox(
-            self.audio_panel, label="Send to &Audiobookshelf")
-        self.abs_send_ctrl.SetName("Upload finished audiobook to Audiobookshelf")
+            self.audio_panel, label=_("Send to &Audiobookshelf"))
+        self.abs_send_ctrl.SetName(_("Upload finished audiobook to Audiobookshelf"))
         set_help(
             self.abs_send_ctrl,
-            "After the audiobook is built, upload it to the Audiobookshelf "
-            "server configured in Preferences → Audiobookshelf.",
+            _("After the audiobook is built, upload it to the Audiobookshelf "
+            "server configured in Preferences → Audiobookshelf."),
         )
         self.abs_send_ctrl.SetValue(self.prefs.get_bool(KEY_ABS_AUTO_SEND))
         self.abs_send_ctrl.Bind(
@@ -982,7 +1003,7 @@ class MainFrame(wx.Frame):
         self._refresh_attribution_status()
 
         out_sizer = wx.BoxSizer(wx.HORIZONTAL)
-        out_sizer.Add(wx.StaticText(form, label="&Save to:"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+        out_sizer.Add(wx.StaticText(form, label=_("&Save to:")), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
         # No hardcoded default: an empty Save-to plus no configured
         # library forces the "choose your library folder" prompt on the
         # first download (see _require_save_target). The old
@@ -990,16 +1011,16 @@ class MainFrame(wx.Frame):
         # portable app folder on frozen Windows builds, where
         # ``portable.setup_env`` redirects HOME to the exe dir.
         self.output_ctrl = wx.TextCtrl(form)
-        self.output_ctrl.SetName("Save to folder")
+        self.output_ctrl.SetName(_("Save to folder"))
         set_help(
             self.output_ctrl,
-            "Folder the finished file is saved to. If you've set a library "
-            "folder, downloads are sorted into it automatically instead.",
+            _("Folder the finished file is saved to. If you've set a library "
+            "folder, downloads are sorted into it automatically instead."),
         )
         out_sizer.Add(self.output_ctrl, 1, wx.RIGHT, 4)
 
-        browse_btn = wx.Button(form, label="&Browse...")
-        set_help(browse_btn, "Pick the save-to folder with a folder chooser.")
+        browse_btn = wx.Button(form, label=_("&Browse..."))
+        set_help(browse_btn, _("Pick the save-to folder with a folder chooser."))
         browse_btn.Bind(wx.EVT_BUTTON, self._on_browse)
         out_sizer.Add(browse_btn, 0)
 
@@ -1038,16 +1059,16 @@ class MainFrame(wx.Frame):
         # list via _refresh_library_panel once the file is auto-indexed.
         from .library.browser import LibraryPanel
         self.notebook = wx.Notebook(root)
-        self.notebook.SetName("Ficary's tabs")
+        self.notebook.SetName(_("Ficary's tabs"))
         self.library_panel = LibraryPanel(self.notebook, self, self.prefs)
-        self.notebook.AddPage(self.library_panel, "Library")
+        self.notebook.AddPage(self.library_panel, _("Library"))
         self.search_area = SearchArea(self.notebook, self, on_site_shown=self._on_search_site_shown)
-        self.notebook.AddPage(self.search_area, "Search")
+        self.notebook.AddPage(self.search_area, _("Search"))
         # The Watchlist tab's panel is made into this the first time the
         # tab shows (see _show_watchlist_tab).
         self._watchlist_holder = wx.Panel(self.notebook)
         self._watchlist_holder.SetSizer(wx.BoxSizer(wx.VERTICAL))
-        self.notebook.AddPage(self._watchlist_holder, "Watchlist")
+        self.notebook.AddPage(self._watchlist_holder, _("Watchlist"))
         for page in (self.library_panel, self.search_area, self._watchlist_holder):
             page.Bind(wx.EVT_CHILD_FOCUS, lambda event, page=page: self._remember_tab_focus(event, page))
         self.notebook.Bind(wx.EVT_NOTEBOOK_PAGE_CHANGED, self._on_tab_changed)
@@ -1062,7 +1083,7 @@ class MainFrame(wx.Frame):
         self._log_to_file_enabled = False
 
         root_sizer.Add(
-            wx.StaticText(root, label="S&tatus:"),
+            wx.StaticText(root, label=_("S&tatus:")),
             0, wx.LEFT | wx.TOP | wx.RIGHT, pad,
         )
 
@@ -1073,11 +1094,11 @@ class MainFrame(wx.Frame):
             style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_DONTWRAP,
             size=(-1, 130),
         )
-        self.log_ctrl.SetName("Status log")
+        self.log_ctrl.SetName(_("Status log"))
         set_help(
             self.log_ctrl,
-            "Live progress and messages for the current job — download "
-            "progress, chapter counts, and any errors. Read-only.",
+            _("Live progress and messages for the current job — download "
+            "progress, chapter counts, and any errors. Read-only."),
         )
         root_sizer.Add(self.log_ctrl, 0, wx.EXPAND | wx.ALL, pad)
 
@@ -1123,57 +1144,57 @@ class MainFrame(wx.Frame):
 
     def _build_download_controls(self, panel, sizer, pad):
         sizer.Add(
-            wx.StaticText(panel, label="Story &URL or ID:"),
+            wx.StaticText(panel, label=_("Story &URL or ID:")),
             0, wx.LEFT | wx.TOP, pad,
         )
         self.url_ctrl = wx.TextCtrl(panel, style=wx.TE_PROCESS_ENTER)
-        self.url_ctrl.SetName("Story URL or ID")
+        self.url_ctrl.SetName(_("Story URL or ID"))
         set_help(
             self.url_ctrl,
-            "Paste a story link from any supported site, or a bare "
+            _("Paste a story link from any supported site, or a bare "
             "FanFiction.net story id. Press Enter to download. ficary works "
-            "out which site the link belongs to.",
+            "out which site the link belongs to."),
         )
         self.url_ctrl.Bind(wx.EVT_TEXT_ENTER, self._on_download)
         sizer.Add(self.url_ctrl, 0, wx.EXPAND | wx.ALL, pad)
 
         btn_sizer = wx.BoxSizer(wx.HORIZONTAL)
 
-        self.dl_btn = wx.Button(panel, label="&Download")
+        self.dl_btn = wx.Button(panel, label=_("&Download"))
         self.dl_btn.SetDefault()
         set_help(
             self.dl_btn,
-            "Download the story in the URL box using the format and options "
-            "above (Ctrl+D).",
+            _("Download the story in the URL box using the format and options "
+            "above (Ctrl+D)."),
         )
         self.dl_btn.Bind(wx.EVT_BUTTON, self._on_download)
         btn_sizer.Add(self.dl_btn, 0, wx.RIGHT, 8)
 
-        self.update_btn = wx.Button(panel, label="U&pdate Existing File...")
+        self.update_btn = wx.Button(panel, label=_("U&pdate Existing File..."))
         set_help(
             self.update_btn,
-            "Pick a story file you've already downloaded and fetch any new "
-            "chapters into it.",
+            _("Pick a story file you've already downloaded and fetch any new "
+            "chapters into it."),
         )
         self.update_btn.Bind(wx.EVT_BUTTON, self._on_update)
         btn_sizer.Add(self.update_btn, 0, wx.RIGHT, 8)
 
-        self.watch_btn = wx.ToggleButton(panel, label="&Watch Clipboard")
-        self.watch_btn.SetName("Watch Clipboard toggle")
+        self.watch_btn = wx.ToggleButton(panel, label=_("&Watch Clipboard"))
+        self.watch_btn.SetName(_("Watch Clipboard toggle"))
         set_help(
             self.watch_btn,
-            "When on, ficary watches the clipboard and offers to download "
-            "any supported story link you copy (Ctrl+W).",
+            _("When on, ficary watches the clipboard and offers to download "
+            "any supported story link you copy (Ctrl+W)."),
         )
         self.watch_btn.Bind(wx.EVT_TOGGLEBUTTON, self._on_watch_toggle)
         btn_sizer.Add(self.watch_btn, 0, wx.RIGHT, 8)
 
-        self.voices_btn = wx.Button(panel, label="Preview &Voices...")
-        self.voices_btn.SetName("Preview character voices")
+        self.voices_btn = wx.Button(panel, label=_("Preview &Voices..."))
+        self.voices_btn.SetName(_("Preview character voices"))
         set_help(
             self.voices_btn,
-            "Hear a sample of the narrator and character voices before "
-            "rendering a full audiobook.",
+            _("Hear a sample of the narrator and character voices before "
+            "rendering a full audiobook."),
         )
         self.voices_btn.Bind(wx.EVT_BUTTON, self._on_preview_voices)
         btn_sizer.Add(self.voices_btn, 0, wx.RIGHT, 8)
@@ -1191,15 +1212,15 @@ class MainFrame(wx.Frame):
         # disabled the shared button while it was still running.
         self._render_cancels = []
         self._render_cancel_lock = threading.Lock()
-        self.cancel_render_btn = wx.Button(panel, label=STOP_BUTTON_LABEL)
-        self.cancel_render_btn.SetName("Stop downloads and audiobooks in progress")
+        self.cancel_render_btn = wx.Button(panel, label=_(STOP_BUTTON_LABEL))
+        self.cancel_render_btn.SetName(_("Stop downloads and audiobooks in progress"))
         set_help(
             self.cancel_render_btn,
-            "Stop every download and audiobook in progress. A story stops "
+            _("Stop every download and audiobook in progress. A story stops "
             "at the end of the chapter it is on and an audiobook after the "
             "piece it is speaking, so no half-written files are left. "
             "Chapters already fetched are kept, so trying again carries on "
-            "from there. File > Stop downloads (Ctrl+.) does the same.",
+            "from there. File > Stop downloads (Ctrl+.) does the same."),
         )
         self.cancel_render_btn.Bind(wx.EVT_BUTTON, self._on_stop)
         btn_sizer.Add(self.cancel_render_btn, 0)
@@ -1784,29 +1805,29 @@ class MainFrame(wx.Frame):
         # the button locked and surface that state to the screen reader
         # rather than re-enabling it on every dropdown change.
         if backend in self._installing_attribution:
-            _announce_label(self.attribution_status, "(installing...)")
+            _announce_label(self.attribution_status, _("(installing...)"))
             self.attribution_install_btn.Enable(False)
-            self.attribution_install_btn.SetLabel("&Install...")
+            self.attribution_install_btn.SetLabel(_("&Install..."))
             return
         if backend == "builtin":
-            _announce_label(self.attribution_status, "(built-in)")
+            _announce_label(self.attribution_status, _("(built-in)"))
             self.attribution_install_btn.Enable(False)
-            self.attribution_install_btn.SetLabel("&Install...")
+            self.attribution_install_btn.SetLabel(_("&Install..."))
             return
         reason = self._attribution_module.install_unsupported_reason(backend)
         if reason:
-            _announce_label(self.attribution_status, "(install unsupported)")
+            _announce_label(self.attribution_status, _("(install unsupported)"))
             self.attribution_install_btn.Enable(False)
-            self.attribution_install_btn.SetLabel("&Install...")
+            self.attribution_install_btn.SetLabel(_("&Install..."))
             return
         if self._attribution_module.is_installed(backend):
-            _announce_label(self.attribution_status, "(installed)")
+            _announce_label(self.attribution_status, _("(installed)"))
             self.attribution_install_btn.Enable(True)
-            self.attribution_install_btn.SetLabel("Re&install...")
+            self.attribution_install_btn.SetLabel(_("Re&install..."))
         else:
-            _announce_label(self.attribution_status, "(not installed)")
+            _announce_label(self.attribution_status, _("(not installed)"))
             self.attribution_install_btn.Enable(True)
-            self.attribution_install_btn.SetLabel("&Install...")
+            self.attribution_install_btn.SetLabel(_("&Install..."))
 
     def _llm_status_label(self):
         """One-line summary of the LLM config — ``provider/model`` when
@@ -1817,7 +1838,7 @@ class MainFrame(wx.Frame):
         provider = (self.prefs.get(_p.KEY_LLM_PROVIDER) or "").strip()
         model = (self.prefs.get(_p.KEY_LLM_MODEL) or "").strip()
         if not provider or not model:
-            return "(needs setup)"
+            return _("(needs setup)")
         return f"({provider} / {model})"
 
     def _on_llm_settings(self, event):
@@ -1921,7 +1942,7 @@ class MainFrame(wx.Frame):
             return
 
         keys = list(sizes.keys())
-        labels = [sizes[k]["display"] for k in keys]
+        labels = [_(sizes[k]["display"]) for k in keys]
         self._size_keys_shown = keys
         self.attribution_size_ctrl.Set(labels)
         default = preferred if preferred in keys else self._attribution_module.default_size(backend)
@@ -1984,7 +2005,7 @@ class MainFrame(wx.Frame):
 
         self._log(f"\nInstalling {backend} in the background...")
         self.attribution_install_btn.Enable(False)
-        _announce_label(self.attribution_status, "(installing...)")
+        _announce_label(self.attribution_status, _("(installing...)"))
         self._installing_attribution.add(backend)
 
         def run():
@@ -2031,7 +2052,7 @@ class MainFrame(wx.Frame):
 
     # ── Prefs ────────────────────────────────────────────────
 
-    def _load_prefs(self):
+    def _load_prefs(self, *, configure_logging: bool = True):
         from . import prefs as _p
 
         tmpl = self.prefs.get(_p.KEY_NAME_TEMPLATE)
@@ -2084,16 +2105,21 @@ class MainFrame(wx.Frame):
         if level in _LOG_LEVELS:
             self._log_level_idx = _LOG_LEVELS.index(level)
         self._log_to_file_enabled = self.prefs.get_bool(_p.KEY_LOG_TO_FILE)
-        self._apply_logging_config()
-        # One-time startup banner so a shared log always states which
-        # build (and Python) produced it — version/Python ambiguity has
-        # turned remote debugging into guesswork more than once.
-        from . import __version__ as _ver
-        logger.info(
-            "ficary %s starting (Python %s, %s)",
-            _ver, sys.version.split()[0],
-            "frozen" if getattr(sys, "frozen", False) else "source",
-        )
+        # A window built quiet leaves the logging of the program that
+        # built it alone: ficary --check-translation builds two, and
+        # they set the level back to the settings' and printed the
+        # banner above its report.
+        if configure_logging:
+            self._apply_logging_config()
+            # One-time startup banner so a shared log always states which
+            # build (and Python) produced it — version/Python ambiguity has
+            # turned remote debugging into guesswork more than once.
+            from . import __version__ as _ver
+            logger.info(
+                "ficary %s starting (Python %s, %s)",
+                _ver, sys.version.split()[0],
+                "frozen" if getattr(sys, "frozen", False) else "source",
+            )
         # Sync the View-menu radio/check items to match the restored state.
         for lvl_name, item in getattr(self, "_log_level_items", {}).items():
             item.Check(lvl_name == _LOG_LEVELS[self._log_level_idx])
@@ -3752,12 +3778,12 @@ class MainFrame(wx.Frame):
             self._last_clip = self._get_clipboard()
             self._clip_timer.Start(2000)
             self._log("Watching clipboard. Copy a fanfiction URL to auto-download.")
-            self.watch_btn.SetLabel("Stop &Watching")
+            self.watch_btn.SetLabel(_("Stop &Watching"))
         else:
             self._watching = False
             self._clip_timer.Stop()
             self._log("Clipboard watch stopped.")
-            self.watch_btn.SetLabel("&Watch Clipboard")
+            self.watch_btn.SetLabel(_("&Watch Clipboard"))
 
     def _get_clipboard(self):
         # Wrap the whole read: on Linux/Wayland a flaky clipboard
@@ -5351,11 +5377,11 @@ class MainFrame(wx.Frame):
         # looking for a Literotica tag. The accelerators shift up by
         # one so the menu stays contiguous; Wattpad moves to Ctrl+4,
         # Erotic Story Search takes Ctrl+5.
-        ("Ctrl+1", "ffn", "Search &FFN"),
-        ("Ctrl+2", "ao3", "Search &AO3"),
-        ("Ctrl+3", "royalroad", "Search &Royal Road"),
-        ("Ctrl+4", "wattpad", "Search &Wattpad"),
-        ("Ctrl+5", "erotica", "&Erotic Story Search (all sites, incl. Literotica)"),
+        ("Ctrl+1", "ffn", N_("Search &FFN")),
+        ("Ctrl+2", "ao3", N_("Search &AO3")),
+        ("Ctrl+3", "royalroad", N_("Search &Royal Road")),
+        ("Ctrl+4", "wattpad", N_("Search &Wattpad")),
+        ("Ctrl+5", "erotica", N_("&Erotic Story Search (all sites, incl. Literotica)")),
     )
 
     def _build_menu_bar(self):
@@ -5363,8 +5389,8 @@ class MainFrame(wx.Frame):
 
         file_menu = wx.Menu()
         add_story_item = file_menu.Append(
-            wx.ID_ANY, "&Add Story...\tCtrl+D",
-            "Open the Add Story window to download a story into the library.",
+            wx.ID_ANY, _("&Add Story...") + "\tCtrl+D",
+            _("Open the Add Story window to download a story into the library."),
         )
         self.Bind(wx.EVT_MENU, self._on_add_story, add_story_item)
         file_menu.AppendSeparator()
@@ -5373,73 +5399,74 @@ class MainFrame(wx.Frame):
         # The manual single-file update moves to Ctrl+Shift+F, and the
         # force-refetch variant to Ctrl+Shift+R (Refetch).
         update_item = file_menu.Append(
-            wx.ID_ANY, "&Update File...\tCtrl+Shift+F",
+            wx.ID_ANY, _("&Update File...") + "\tCtrl+Shift+F",
         )
         self.Bind(wx.EVT_MENU, self._on_update, update_item)
         update_fresh_item = file_menu.Append(
             wx.ID_ANY,
-            "Update File with &Fresh Copy...\tCtrl+Shift+R",
+            _("Update File with &Fresh Copy...") + "\tCtrl+Shift+R",
         )
         self.Bind(
             wx.EVT_MENU, self._on_update_refetch_all, update_fresh_item,
         )
         file_menu.AppendSeparator()
         add_from_list_item = file_menu.Append(
-            wx.ID_ANY, "Add from &URL list...\tCtrl+Shift+L",
+            wx.ID_ANY, _("Add from &URL list...") + "\tCtrl+Shift+L",
         )
         self.Bind(
             wx.EVT_MENU, self._on_add_from_url_list, add_from_list_item,
         )
         # Ctrl+. is also the reader's Stop reading.
         stop_item = file_menu.Append(
-            wx.ID_ANY, STOP_MENU_LABEL,
-            "Stop every download and audiobook in progress. Chapters "
-            "already fetched are kept.",
+            wx.ID_ANY, _(STOP_MENU_LABEL) + "\t" + STOP_MENU_SHORTCUT,
+            _("Stop every download and audiobook in progress. Chapters "
+            "already fetched are kept."),
         )
         self.Bind(wx.EVT_MENU, self._on_stop, stop_item)
         file_menu.AppendSeparator()
         self._confirm_close_item = file_menu.AppendCheckItem(
-            wx.ID_ANY, "&Warn before closing during downloads",
+            wx.ID_ANY, _("&Warn before closing during downloads"),
         )
         self.Bind(
             wx.EVT_MENU, self._on_confirm_close_menu,
             self._confirm_close_item,
         )
         file_menu.AppendSeparator()
-        exit_item = file_menu.Append(wx.ID_EXIT, "E&xit")
+        # The help is wx's own for Exit, given here so it can be translated.
+        exit_item = file_menu.Append(wx.ID_EXIT, _("E&xit"), _("Quit this program"))
         self.Bind(wx.EVT_MENU, lambda e: self.Close(), exit_item)
-        bar.Append(file_menu, "&File")
+        bar.Append(file_menu, _("&File"))
 
         edit_menu = wx.Menu()
         prefs_item = edit_menu.Append(
-            wx.ID_PREFERENCES, "&Preferences...\tCtrl+,",
+            wx.ID_PREFERENCES, _("&Preferences...") + "\tCtrl+,",
         )
         self.Bind(wx.EVT_MENU, self._on_preferences_menu, prefs_item)
         edit_menu.AppendSeparator()
         features_item = edit_menu.Append(
-            wx.ID_ANY, "Optional &Features...",
+            wx.ID_ANY, _("Optional &Features..."),
         )
         self.Bind(wx.EVT_MENU, self._on_optional_features_menu, features_item)
-        bar.Append(edit_menu, "&Edit")
+        bar.Append(edit_menu, _("&Edit"))
 
         search_menu = wx.Menu()
         for accel, site_key, label in self._SEARCH_MENU_ITEMS:
-            item = search_menu.Append(wx.ID_ANY, f"{label}\t{accel}")
+            item = search_menu.Append(wx.ID_ANY, _(label) + "\t" + accel)
             # Closure captures site_key, not the loop variable.
             self.Bind(
                 wx.EVT_MENU,
                 lambda evt, k=site_key: self._open_search(k),
                 item,
             )
-        bar.Append(search_menu, "&Search")
+        bar.Append(search_menu, _("&Search"))
 
         library_menu = wx.Menu()
         # Every Alt letter in this menu is its own: L I R N U O P G V A S.
         # "Library..." (Ctrl+L) opened the Library window here; its jobs
         # are the items below and its settings are Library Settings.
         story_list_item = library_menu.Append(
-            wx.ID_ANY, "Go to Story &List\tCtrl+L",
-            "Put the cursor on the list of your stories.",
+            wx.ID_ANY, _("Go to Story &List") + "\tCtrl+L",
+            _("Put the cursor on the list of your stories."),
         )
         self.Bind(wx.EVT_MENU, self._on_go_to_story_list, story_list_item)
         library_menu.AppendSeparator()
@@ -5448,10 +5475,11 @@ class MainFrame(wx.Frame):
         # into this one it only put the cursor back on the list.
         # Was the Library window's Scan Library button only.
         import_item = library_menu.Append(
-            wx.ID_ANY, f"&{IMPORT_EXISTING_FOLDER}...",
-            "Read every story file in your library folder into the library, "
+            # The same words as IMPORT_EXISTING_FOLDER, which messages name it by.
+            wx.ID_ANY, _("&Import Existing Folder..."),
+            _("Read every story file in your library folder into the library, "
             "including ones Ficary did not download. Stories already "
-            "listed stay listed.",
+            "listed stay listed."),
         )
         self.Bind(wx.EVT_MENU, self._on_import_existing_folder, import_item)
         # Was a button under the story list. It is about the whole
@@ -5459,9 +5487,9 @@ class MainFrame(wx.Frame):
         # to the other command that reads the folders, and each one's
         # help line says how it differs from the other.
         rescan_item = library_menu.Append(
-            wx.ID_ANY, "&Rescan Library Folders",
-            "Read the library folders again, and take off the list any "
-            "story whose file is no longer there.",
+            wx.ID_ANY, _("&Rescan Library Folders"),
+            _("Read the library folders again, and take off the list any "
+            "story whose file is no longer there."),
         )
         self.Bind(wx.EVT_MENU, self._on_rescan_library_menu, rescan_item)
         library_menu.AppendSeparator()
@@ -5469,25 +5497,25 @@ class MainFrame(wx.Frame):
         # what is already known to be waiting (found at launch), the
         # other asks the sites about every story first.
         download_new_item = library_menu.Append(
-            wx.ID_ANY, "Download &New Chapters\tCtrl+Shift+N",
-            "Download the stories already known to have new chapters, "
-            "without asking the sites about any other story.",
+            wx.ID_ANY, _("Download &New Chapters") + "\tCtrl+Shift+N",
+            _("Download the stories already known to have new chapters, "
+            "without asking the sites about any other story."),
         )
         self.Bind(wx.EVT_MENU, self._on_download_new_chapters, download_new_item)
         check_updates_item = library_menu.Append(
-            wx.ID_ANY, "Check All Stories for &Updates\tCtrl+U",
-            "Ask the sites about every story in the library for new "
-            "chapters, and download any it finds.",
+            wx.ID_ANY, _("Check All Stories for &Updates") + "\tCtrl+U",
+            _("Ask the sites about every story in the library for new "
+            "chapters, and download any it finds."),
         )
         self.Bind(
             wx.EVT_MENU, self._on_check_library_updates, check_updates_item,
         )
         # The Library window's two check boxes beside its update button.
         check_options_item = library_menu.Append(
-            wx.ID_ANY, "Check for Updates with &Options...",
-            "Check every story for new chapters, choosing first whether to "
+            wx.ID_ANY, _("Check for Updates with &Options..."),
+            _("Check every story for new chapters, choosing first whether to "
             "ask about recently checked and finished stories too, and "
-            "whether to download every chapter again.",
+            "whether to download every chapter again."),
         )
         self.Bind(
             wx.EVT_MENU, self._on_check_updates_with_options, check_options_item,
@@ -5495,9 +5523,9 @@ class MainFrame(wx.Frame):
         # Was the Library window's Cancel Update: stops the update and
         # nothing else, where Stop downloads stops everything.
         self._stop_library_update_item = library_menu.Append(
-            wx.ID_ANY, "Sto&p Library Update",
-            "Stop the library update that is running. Other downloads "
-            "carry on.",
+            wx.ID_ANY, _("Sto&p Library Update"),
+            _("Stop the library update that is running. Other downloads "
+            "carry on."),
         )
         self.Bind(
             wx.EVT_MENU, self._on_stop_library_update,
@@ -5509,65 +5537,66 @@ class MainFrame(wx.Frame):
         )
         library_menu.AppendSeparator()
         reorganize_item = library_menu.Append(
-            wx.ID_ANY, "Reor&ganize Library...",
-            "Move existing files to match the path template and sorting "
-            "rules, after showing the planned moves.",
+            wx.ID_ANY, _("Reor&ganize Library..."),
+            _("Move existing files to match the path template and sorting "
+            "rules, after showing the planned moves."),
         )
         self.Bind(wx.EVT_MENU, self._on_reorganize_library, reorganize_item)
         review_item = library_menu.Append(
-            wx.ID_ANY, "Re&view Ambiguous Files...",
-            "Review the files Ficary couldn't identify, and give each its "
-            "story's details by hand.",
+            wx.ID_ANY, _("Re&view Ambiguous Files..."),
+            _("Review the files Ficary couldn't identify, and give each its "
+            "story's details by hand."),
         )
         self.Bind(wx.EVT_MENU, self._on_review_ambiguous, review_item)
         manage_abandoned_item = library_menu.Append(
-            wx.ID_ANY, "Manage &Abandoned Stories...\tCtrl+Shift+A",
-            "Review, revive, or bulk-clear stories marked as abandoned "
-            "work-in-progress.",
+            wx.ID_ANY, _("Manage &Abandoned Stories...") + "\tCtrl+Shift+A",
+            _("Review, revive, or bulk-clear stories marked as abandoned "
+            "work-in-progress."),
         )
         self.Bind(
             wx.EVT_MENU, self._on_manage_abandoned_menu, manage_abandoned_item,
         )
         library_menu.AppendSeparator()
         settings_item = library_menu.Append(
-            wx.ID_ANY, f"{LIBRARY_SETTINGS_MENU_LABEL}...",
-            "The library folder, the separate adult library folder, how "
+            # The same words as LIBRARY_SETTINGS_MENU_LABEL, which messages name it by.
+            wx.ID_ANY, _("Library &Settings..."),
+            _("The library folder, the separate adult library folder, how "
             "files are named and foldered, and when unfinished stories "
-            "count as abandoned: the Library tab of Preferences.",
+            "count as abandoned: the Library tab of Preferences."),
         )
         self.Bind(wx.EVT_MENU, self._on_library_settings, settings_item)
-        bar.Append(library_menu, "&Library")
+        bar.Append(library_menu, _("&Library"))
 
         reader_menu = wx.Menu()
         reader_item = reader_menu.Append(
-            wx.ID_ANY, "&Open reader...\tCtrl+R",
+            wx.ID_ANY, _("&Open reader...") + "\tCtrl+R",
         )
         self.Bind(wx.EVT_MENU, self._on_reader_menu, reader_item)
         soundscape_item = reader_menu.Append(
-            wx.ID_ANY, "&Soundscape editor...",
+            wx.ID_ANY, _("&Soundscape editor..."),
         )
         self.Bind(wx.EVT_MENU, self._on_soundscape_editor, soundscape_item)
-        bar.Append(reader_menu, "&Reader")
+        bar.Append(reader_menu, _("&Reader"))
 
         watchlist_menu = wx.Menu()
         watchlist_item = watchlist_menu.Append(
-            wx.ID_ANY, "&Manage Watchlist\tCtrl+W",
-            "The Watchlist tab.",
+            wx.ID_ANY, _("&Manage Watchlist") + "\tCtrl+W",
+            _("The Watchlist tab."),
         )
         self.Bind(wx.EVT_MENU, self._on_watchlist_menu, watchlist_item)
         run_watches_item = watchlist_menu.Append(
-            wx.ID_ANY, "&Run All Watches Now\tCtrl+Shift+W",
-            "Poll every enabled watch now, from any tab.",
+            wx.ID_ANY, _("&Run All Watches Now") + "\tCtrl+Shift+W",
+            _("Poll every enabled watch now, from any tab."),
         )
         self.Bind(wx.EVT_MENU, self._on_run_all_watches, run_watches_item)
-        bar.Append(watchlist_menu, "&Watchlist")
+        bar.Append(watchlist_menu, _("&Watchlist"))
 
         view_menu = wx.Menu()
         # The tabs, from anywhere in the window: Ctrl+Tab works only
         # from inside one.
-        next_tab_item = view_menu.Append(wx.ID_ANY, "&Next Tab\tCtrl+PgDn")
+        next_tab_item = view_menu.Append(wx.ID_ANY, _("&Next Tab") + "\tCtrl+PgDn")
         self.Bind(wx.EVT_MENU, self._on_next_tab, next_tab_item)
-        previous_tab_item = view_menu.Append(wx.ID_ANY, "&Previous Tab\tCtrl+PgUp")
+        previous_tab_item = view_menu.Append(wx.ID_ANY, _("&Previous Tab") + "\tCtrl+PgUp")
         self.Bind(wx.EVT_MENU, self._on_previous_tab, previous_tab_item)
         view_menu.AppendSeparator()
         log_submenu = wx.Menu()
@@ -5580,27 +5609,28 @@ class MainFrame(wx.Frame):
                 lambda evt, name=lvl: self._on_log_level_menu(name),
                 item,
             )
-        view_menu.AppendSubMenu(log_submenu, "Log &Level")
+        view_menu.AppendSubMenu(log_submenu, _("Log &Level"))
         self._log_to_file_item = view_menu.AppendCheckItem(
-            wx.ID_ANY, "&Save log to file",
+            wx.ID_ANY, _("&Save log to file"),
         )
         self.Bind(wx.EVT_MENU, self._on_log_to_file_menu, self._log_to_file_item)
         view_menu.AppendSeparator()
-        open_log = view_menu.Append(wx.ID_ANY, "&Open log folder")
+        open_log = view_menu.Append(wx.ID_ANY, _("&Open log folder"))
         self.Bind(wx.EVT_MENU, self._on_open_log_folder, open_log)
-        bar.Append(view_menu, "&View")
+        bar.Append(view_menu, _("&View"))
 
         help_menu = wx.Menu()
-        manual_item = help_menu.Append(wx.ID_HELP, "Read the &Manual\tF1")
+        manual_item = help_menu.Append(wx.ID_HELP, _("Read the &Manual") + "\tF1")
         self.Bind(wx.EVT_MENU, self._on_open_manual, manual_item)
         check_item = help_menu.Append(
-            wx.ID_ANY, "&Check for App Updates...\tCtrl+Shift+U",
+            wx.ID_ANY, _("&Check for App Updates...") + "\tCtrl+Shift+U",
         )
         self.Bind(wx.EVT_MENU, self._on_check_updates_menu, check_item)
         help_menu.AppendSeparator()
-        about_item = help_menu.Append(wx.ID_ABOUT, "&About Ficary")
+        # The help is wx's own for About, given here so it can be translated.
+        about_item = help_menu.Append(wx.ID_ABOUT, _("&About Ficary"), _("Show about dialog"))
         self.Bind(wx.EVT_MENU, self._on_about, about_item)
-        bar.Append(help_menu, "&Help")
+        bar.Append(help_menu, _("&Help"))
 
         self.SetMenuBar(bar)
 
@@ -5640,6 +5670,7 @@ class MainFrame(wx.Frame):
         dlg = PreferencesDialog(self, self.prefs, main_frame=self, page=page)
         try:
             dlg.ShowModal()
+            new_language = dlg.new_language
         finally:
             dlg.Destroy()
         # The story list shows the library folders' stories: a folder
@@ -5647,6 +5678,31 @@ class MainFrame(wx.Frame):
         # the list when it closed.
         if [self.prefs.get(key, "") or "" for key in (_p.KEY_LIBRARY_PATH, _p.KEY_LIBRARY_ADULT_PATH)] != library_folders:
             self._refresh_library_panel()
+        if new_language:
+            self._offer_restart_for_language(new_language)
+
+    def _offer_restart_for_language(self, code: str) -> None:
+        """Ask whether to restart Ficary now its language is ``code``, which only shows from a start. Restart now closes the window the usual way, so a running download is asked about first, and Ficary starts again once it has closed (main())."""
+        global _start_again_after_close
+        dialog = wx.MessageDialog(
+            self,
+            # Translators: asked after the language is changed in Preferences. {language} is the new language's own name ("Français").
+            _("Ficary will be in {language} from the next time it starts. Restart it now?").format(language=translation.language_name(code)),
+            _("Language"),
+            style=wx.YES_NO | wx.YES_DEFAULT | wx.ICON_QUESTION,
+        )
+        dialog.SetYesNoLabels(_("&Restart now"), _("&Later"))
+        try:
+            answer = dialog.ShowModal()
+        finally:
+            dialog.Destroy()
+        if answer != wx.ID_YES:
+            return
+        _start_again_after_close = True
+        if not self.Close():
+            # Asked about a running job, the answer was to keep it: the
+            # window stays open, and the new language waits for a start.
+            _start_again_after_close = False
 
     def _on_optional_features_menu(self, event):
         dlg = OptionalFeaturesDialog(self)
@@ -5962,8 +6018,16 @@ class MainFrame(wx.Frame):
         webbrowser.open("https://github.com/matalvernaz/ficary#readme")
 
 
+# Whether Ficary starts again once its window has closed: Restart now,
+# after the language was changed in Preferences.
+_start_again_after_close = False
+
+
 def main():
     app = wx.App()
     frame = MainFrame()
     frame.Show()
     app.MainLoop()
+    if _start_again_after_close:
+        from . import self_update
+        self_update.restart(self_update.command_that_started_ficary())

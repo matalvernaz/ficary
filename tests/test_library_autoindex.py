@@ -232,8 +232,10 @@ def test_the_pointer_to_the_library_folder_names_things_that_exist():
     preferences = (package / "preferences.py").read_text(encoding="utf-8")
     # The menu bar's "Library" menu, its "Library Settings..." item, and
     # the labelled box on the Preferences tab that item opens.
-    assert 'bar.Append(library_menu, "&Library")' in main_window
-    assert 'f"{LIBRARY_SETTINGS_MENU_LABEL}..."' in main_window
+    assert 'bar.Append(library_menu, _("&Library"))' in main_window
+    # The item's words are written out for translators, so they're held to the name messages use.
+    assert f'_("{scanner.LIBRARY_SETTINGS_MENU_LABEL}...")' in main_window
+    assert f'_("&{scanner.IMPORT_EXISTING_FOLDER}...")' in main_window
     assert scanner.LIBRARY_SETTINGS_MENU_LABEL.replace("&", "") == "Library Settings"
     assert '"Library &folder:"' in preferences
     assert 'page == "library"' in preferences
@@ -253,4 +255,5 @@ def test_the_piper_failure_message_points_at_something_that_exists():
     assert "View" not in message
     assert "Status log" in message
     main_window = (Path(gui_dialogs.__file__).resolve().parent / "gui.py").read_text(encoding="utf-8")
-    assert 'self.log_ctrl.SetName("Status log")' in main_window
+    # Wrapped for translators since 2026-12-04; the message names the English.
+    assert 'self.log_ctrl.SetName(_("Status log"))' in main_window

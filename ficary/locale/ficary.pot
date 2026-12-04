@@ -1,0 +1,1478 @@
+# Ficary's own words, for translating into another language.
+# Made by tools/translation_template.py from the code; don't edit it by hand.
+# TRANSLATING.md says how to make a language file from it.
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: Ficary\n"
+"Report-Msgid-Bugs-To: https://github.com/matalvernaz/ficary/issues\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
+
+#: ficary/attribution.py:303
+msgid "Built-in regex (fast, no download)"
+msgstr ""
+
+#: ficary/attribution.py:315
+msgid "fastcoref (coref refinement, ~90 MB)"
+msgstr ""
+
+#: ficary/attribution.py:328
+msgid "BookNLP (full attribution)"
+msgstr ""
+
+#: ficary/attribution.py:337
+msgid "Small (faster, ~150 MB)"
+msgstr ""
+
+#: ficary/attribution.py:345
+msgid "Big (most accurate, ~1 GB)"
+msgstr ""
+
+#: ficary/attribution.py:359
+msgid "AI (Ollama / OpenAI / Anthropic)"
+msgstr ""
+
+#: ficary/gui.py:129
+msgid "St&op"
+msgstr ""
+
+#: ficary/gui.py:130
+msgid "&Stop downloads"
+msgstr ""
+
+#. the main window's title. {version} is Ficary's version number.
+#: ficary/gui.py:607
+#, python-brace-format
+msgid "Ficary {version} - Fanfiction Downloader & Reader"
+msgstr ""
+
+#: ficary/gui.py:738
+msgid "Add Story"
+msgstr ""
+
+#: ficary/gui.py:750
+msgid "&Format:"
+msgstr ""
+
+#: ficary/gui.py:753
+msgid "Format"
+msgstr ""
+
+#: ficary/gui.py:756
+msgid ""
+"Output format: EPUB or HTML e-book, plain text, or a chaptered M4B "
+"audiobook. Choosing audio reveals the voice options."
+msgstr ""
+
+#: ficary/gui.py:761
+msgid "File&name template:"
+msgstr ""
+
+#: ficary/gui.py:763
+msgid "Filename template"
+msgstr ""
+
+#: ficary/gui.py:766
+#, python-brace-format
+msgid ""
+"How the saved file is named, using fields like {title} and {author}. The "
+"format's extension is added automatically."
+msgstr ""
+
+#: ficary/gui.py:782
+msgid ""
+"Mark scene &breaks clearly (* * * in text, a silence pause in audiobooks)"
+msgstr ""
+
+#: ficary/gui.py:787
+msgid ""
+"Mark scene breaks clearly — asterisks in text output, silence pause in "
+"audiobook output"
+msgstr ""
+
+#: ficary/gui.py:792
+msgid ""
+"Make scene breaks obvious: a * * * line in text and e-book output, and a "
+"short silence in audiobooks."
+msgstr ""
+
+#: ficary/gui.py:797
+msgid "Strip &author's notes (A/N paragraphs)"
+msgstr ""
+
+#: ficary/gui.py:799
+msgid "Strip author's notes"
+msgstr ""
+
+#: ficary/gui.py:802
+msgid ""
+"Remove author's-note paragraphs (A/N, beta thanks, review shout-outs) from "
+"the story text before saving."
+msgstr ""
+
+#: ficary/gui.py:812
+msgid "Use AI to catch missed A/N (s&lower)"
+msgstr ""
+
+#: ficary/gui.py:814
+msgid "Use AI to catch missed author's notes"
+msgstr ""
+
+#: ficary/gui.py:816
+msgid ""
+"Run the configured AI model over each chapter after the regex pass. Catches "
+"notes the regex misses but adds one round-trip per chapter — local Ollama is"
+" free but slow, paid APIs charge per token. Results are cached per story so "
+"re-exports don't re-spend. Click 'AI settings…' to pick the provider/model."
+msgstr ""
+
+#: ficary/gui.py:836
+msgid "AI settin&gs…"
+msgstr ""
+
+#: ficary/gui.py:838
+msgid "Open AI settings"
+msgstr ""
+
+#: ficary/gui.py:840
+msgid ""
+"Configure the AI model used by the A/N option to the left (and by audiobook "
+"speaker detection when Format is audio and Attribution is AI)."
+msgstr ""
+
+#: ficary/gui.py:865
+msgid "Speech &rate:"
+msgstr ""
+
+#: ficary/gui.py:873
+msgid "Speech rate percent"
+msgstr ""
+
+#: ficary/gui.py:875
+msgid ""
+"Integer percent delta applied to every TTS call. Example: -20 for 20% "
+"slower, +30 for 30% faster."
+msgstr ""
+
+#: ficary/gui.py:880
+msgid "% "
+msgstr ""
+
+#: ficary/gui.py:885
+msgid "&Attribution:"
+msgstr ""
+
+#: ficary/gui.py:897
+msgid "Attribution backend"
+msgstr ""
+
+#: ficary/gui.py:900
+msgid ""
+"How ficary decides who's speaking each line, to give characters their own "
+"voices: Built-in (fast, no download), fastcoref or BookNLP (neural models), "
+"or AI (most accurate, needs a local or remote model)."
+msgstr ""
+
+#: ficary/gui.py:910
+msgid "Si&ze:"
+msgstr ""
+
+#: ficary/gui.py:913
+msgid "Attribution model size"
+msgstr ""
+
+#: ficary/gui.py:916
+msgid ""
+"Model size for backends that offer variants (BookNLP): the small model is "
+"faster and lighter, the big model is more accurate but a larger download."
+msgstr ""
+
+#: ficary/gui.py:924
+msgid "Attribution status"
+msgstr ""
+
+#: ficary/gui.py:928 ficary/gui.py:1810 ficary/gui.py:1815 ficary/gui.py:1821
+#: ficary/gui.py:1830
+msgid "&Install..."
+msgstr ""
+
+#: ficary/gui.py:930
+msgid "Install attribution model"
+msgstr ""
+
+#: ficary/gui.py:933
+msgid ""
+"Download and install the model files the selected attribution backend needs."
+" Enabled when the backend isn't installed yet."
+msgstr ""
+
+#: ficary/gui.py:944
+msgid "AI &settings..."
+msgstr ""
+
+#: ficary/gui.py:946
+msgid "AI settings"
+msgstr ""
+
+#: ficary/gui.py:949
+msgid ""
+"Set the AI provider, model, API key and endpoint used by AI speaker "
+"detection."
+msgstr ""
+
+#: ficary/gui.py:960
+msgid "&TTS providers..."
+msgstr ""
+
+#: ficary/gui.py:962
+msgid "Manage TTS providers"
+msgstr ""
+
+#: ficary/gui.py:965
+msgid ""
+"Choose which text-to-speech providers supply narrator and character voices "
+"(Microsoft Edge online voices, offline Piper voices), and install Piper."
+msgstr ""
+
+#: ficary/gui.py:977
+msgid "Send to &Audiobookshelf"
+msgstr ""
+
+#: ficary/gui.py:978
+msgid "Upload finished audiobook to Audiobookshelf"
+msgstr ""
+
+#: ficary/gui.py:981
+msgid ""
+"After the audiobook is built, upload it to the Audiobookshelf server "
+"configured in Preferences → Audiobookshelf."
+msgstr ""
+
+#: ficary/gui.py:1006
+msgid "&Save to:"
+msgstr ""
+
+#: ficary/gui.py:1014
+msgid "Save to folder"
+msgstr ""
+
+#: ficary/gui.py:1017
+msgid ""
+"Folder the finished file is saved to. If you've set a library folder, "
+"downloads are sorted into it automatically instead."
+msgstr ""
+
+#: ficary/gui.py:1022 ficary/preferences.py:834
+msgid "&Browse..."
+msgstr ""
+
+#: ficary/gui.py:1023
+msgid "Pick the save-to folder with a folder chooser."
+msgstr ""
+
+#: ficary/gui.py:1062
+msgid "Ficary's tabs"
+msgstr ""
+
+#: ficary/gui.py:1064
+msgid "Library"
+msgstr ""
+
+#: ficary/gui.py:1066
+msgid "Search"
+msgstr ""
+
+#: ficary/gui.py:1071
+msgid "Watchlist"
+msgstr ""
+
+#: ficary/gui.py:1086
+msgid "S&tatus:"
+msgstr ""
+
+#: ficary/gui.py:1097
+msgid "Status log"
+msgstr ""
+
+#: ficary/gui.py:1100
+msgid ""
+"Live progress and messages for the current job — download progress, chapter "
+"counts, and any errors. Read-only."
+msgstr ""
+
+#: ficary/gui.py:1147
+msgid "Story &URL or ID:"
+msgstr ""
+
+#: ficary/gui.py:1151
+msgid "Story URL or ID"
+msgstr ""
+
+#: ficary/gui.py:1154
+msgid ""
+"Paste a story link from any supported site, or a bare FanFiction.net story "
+"id. Press Enter to download. ficary works out which site the link belongs "
+"to."
+msgstr ""
+
+#: ficary/gui.py:1163
+msgid "&Download"
+msgstr ""
+
+#: ficary/gui.py:1167
+msgid ""
+"Download the story in the URL box using the format and options above "
+"(Ctrl+D)."
+msgstr ""
+
+#: ficary/gui.py:1173
+msgid "U&pdate Existing File..."
+msgstr ""
+
+#: ficary/gui.py:1176
+msgid ""
+"Pick a story file you've already downloaded and fetch any new chapters into "
+"it."
+msgstr ""
+
+#: ficary/gui.py:1182 ficary/gui.py:3786
+msgid "&Watch Clipboard"
+msgstr ""
+
+#: ficary/gui.py:1183
+msgid "Watch Clipboard toggle"
+msgstr ""
+
+#: ficary/gui.py:1186
+msgid ""
+"When on, ficary watches the clipboard and offers to download any supported "
+"story link you copy (Ctrl+W)."
+msgstr ""
+
+#: ficary/gui.py:1192
+msgid "Preview &Voices..."
+msgstr ""
+
+#: ficary/gui.py:1193
+msgid "Preview character voices"
+msgstr ""
+
+#: ficary/gui.py:1196
+msgid ""
+"Hear a sample of the narrator and character voices before rendering a full "
+"audiobook."
+msgstr ""
+
+#: ficary/gui.py:1216
+msgid "Stop downloads and audiobooks in progress"
+msgstr ""
+
+#: ficary/gui.py:1219
+msgid ""
+"Stop every download and audiobook in progress. A story stops at the end of "
+"the chapter it is on and an audiobook after the piece it is speaking, so no "
+"half-written files are left. Chapters already fetched are kept, so trying "
+"again carries on from there. File > Stop downloads (Ctrl+.) does the same."
+msgstr ""
+
+#: ficary/gui.py:1808 ficary/gui.py:2008
+msgid "(installing...)"
+msgstr ""
+
+#: ficary/gui.py:1813
+msgid "(built-in)"
+msgstr ""
+
+#: ficary/gui.py:1819
+msgid "(install unsupported)"
+msgstr ""
+
+#: ficary/gui.py:1824
+msgid "(installed)"
+msgstr ""
+
+#: ficary/gui.py:1826
+msgid "Re&install..."
+msgstr ""
+
+#: ficary/gui.py:1828
+msgid "(not installed)"
+msgstr ""
+
+#: ficary/gui.py:1841
+msgid "(needs setup)"
+msgstr ""
+
+#: ficary/gui.py:3781
+msgid "Stop &Watching"
+msgstr ""
+
+#: ficary/gui.py:5380
+msgid "Search &FFN"
+msgstr ""
+
+#: ficary/gui.py:5381
+msgid "Search &AO3"
+msgstr ""
+
+#: ficary/gui.py:5382
+msgid "Search &Royal Road"
+msgstr ""
+
+#: ficary/gui.py:5383
+msgid "Search &Wattpad"
+msgstr ""
+
+#: ficary/gui.py:5384
+msgid "&Erotic Story Search (all sites, incl. Literotica)"
+msgstr ""
+
+#: ficary/gui.py:5392
+msgid "&Add Story..."
+msgstr ""
+
+#: ficary/gui.py:5393
+msgid "Open the Add Story window to download a story into the library."
+msgstr ""
+
+#: ficary/gui.py:5402
+msgid "&Update File..."
+msgstr ""
+
+#: ficary/gui.py:5407
+msgid "Update File with &Fresh Copy..."
+msgstr ""
+
+#: ficary/gui.py:5414
+msgid "Add from &URL list..."
+msgstr ""
+
+#: ficary/gui.py:5422
+msgid ""
+"Stop every download and audiobook in progress. Chapters already fetched are "
+"kept."
+msgstr ""
+
+#: ficary/gui.py:5428
+msgid "&Warn before closing during downloads"
+msgstr ""
+
+#: ficary/gui.py:5436
+msgid "E&xit"
+msgstr ""
+
+#: ficary/gui.py:5436
+msgid "Quit this program"
+msgstr ""
+
+#: ficary/gui.py:5438
+msgid "&File"
+msgstr ""
+
+#: ficary/gui.py:5442
+msgid "&Preferences..."
+msgstr ""
+
+#: ficary/gui.py:5447
+msgid "Optional &Features..."
+msgstr ""
+
+#: ficary/gui.py:5450
+msgid "&Edit"
+msgstr ""
+
+#: ficary/gui.py:5461
+msgid "&Search"
+msgstr ""
+
+#: ficary/gui.py:5468
+msgid "Go to Story &List"
+msgstr ""
+
+#: ficary/gui.py:5469
+msgid "Put the cursor on the list of your stories."
+msgstr ""
+
+#: ficary/gui.py:5479
+msgid "&Import Existing Folder..."
+msgstr ""
+
+#: ficary/gui.py:5480
+msgid ""
+"Read every story file in your library folder into the library, including "
+"ones Ficary did not download. Stories already listed stay listed."
+msgstr ""
+
+#: ficary/gui.py:5490
+msgid "&Rescan Library Folders"
+msgstr ""
+
+#: ficary/gui.py:5491
+msgid ""
+"Read the library folders again, and take off the list any story whose file "
+"is no longer there."
+msgstr ""
+
+#: ficary/gui.py:5500
+msgid "Download &New Chapters"
+msgstr ""
+
+#: ficary/gui.py:5501
+msgid ""
+"Download the stories already known to have new chapters, without asking the "
+"sites about any other story."
+msgstr ""
+
+#: ficary/gui.py:5506
+msgid "Check All Stories for &Updates"
+msgstr ""
+
+#: ficary/gui.py:5507
+msgid ""
+"Ask the sites about every story in the library for new chapters, and "
+"download any it finds."
+msgstr ""
+
+#: ficary/gui.py:5515
+msgid "Check for Updates with &Options..."
+msgstr ""
+
+#: ficary/gui.py:5516
+msgid ""
+"Check every story for new chapters, choosing first whether to ask about "
+"recently checked and finished stories too, and whether to download every "
+"chapter again."
+msgstr ""
+
+#: ficary/gui.py:5526
+msgid "Sto&p Library Update"
+msgstr ""
+
+#: ficary/gui.py:5527
+msgid "Stop the library update that is running. Other downloads carry on."
+msgstr ""
+
+#: ficary/gui.py:5540
+msgid "Reor&ganize Library..."
+msgstr ""
+
+#: ficary/gui.py:5541
+msgid ""
+"Move existing files to match the path template and sorting rules, after "
+"showing the planned moves."
+msgstr ""
+
+#: ficary/gui.py:5546
+msgid "Re&view Ambiguous Files..."
+msgstr ""
+
+#: ficary/gui.py:5547
+msgid ""
+"Review the files Ficary couldn't identify, and give each its story's details"
+" by hand."
+msgstr ""
+
+#: ficary/gui.py:5552
+msgid "Manage &Abandoned Stories..."
+msgstr ""
+
+#: ficary/gui.py:5553
+msgid ""
+"Review, revive, or bulk-clear stories marked as abandoned work-in-progress."
+msgstr ""
+
+#: ficary/gui.py:5562
+msgid "Library &Settings..."
+msgstr ""
+
+#: ficary/gui.py:5563
+msgid ""
+"The library folder, the separate adult library folder, how files are named "
+"and foldered, and when unfinished stories count as abandoned: the Library "
+"tab of Preferences."
+msgstr ""
+
+#: ficary/gui.py:5568
+msgid "&Library"
+msgstr ""
+
+#: ficary/gui.py:5572
+msgid "&Open reader..."
+msgstr ""
+
+#: ficary/gui.py:5576
+msgid "&Soundscape editor..."
+msgstr ""
+
+#: ficary/gui.py:5579
+msgid "&Reader"
+msgstr ""
+
+#: ficary/gui.py:5583
+msgid "&Manage Watchlist"
+msgstr ""
+
+#: ficary/gui.py:5584
+msgid "The Watchlist tab."
+msgstr ""
+
+#: ficary/gui.py:5588
+msgid "&Run All Watches Now"
+msgstr ""
+
+#: ficary/gui.py:5589
+msgid "Poll every enabled watch now, from any tab."
+msgstr ""
+
+#: ficary/gui.py:5592 ficary/preferences.py:218
+msgid "&Watchlist"
+msgstr ""
+
+#: ficary/gui.py:5597
+msgid "&Next Tab"
+msgstr ""
+
+#: ficary/gui.py:5599
+msgid "&Previous Tab"
+msgstr ""
+
+#: ficary/gui.py:5612
+msgid "Log &Level"
+msgstr ""
+
+#: ficary/gui.py:5614 ficary/preferences.py:974
+msgid "&Save log to file"
+msgstr ""
+
+#: ficary/gui.py:5618
+msgid "&Open log folder"
+msgstr ""
+
+#: ficary/gui.py:5620
+msgid "&View"
+msgstr ""
+
+#: ficary/gui.py:5623
+msgid "Read the &Manual"
+msgstr ""
+
+#: ficary/gui.py:5626
+msgid "&Check for App Updates..."
+msgstr ""
+
+#: ficary/gui.py:5631
+msgid "&About Ficary"
+msgstr ""
+
+#: ficary/gui.py:5631
+msgid "Show about dialog"
+msgstr ""
+
+#: ficary/gui.py:5633
+msgid "&Help"
+msgstr ""
+
+#. asked after the language is changed in Preferences. {language} is the new
+#. language's own name ("Français").
+#: ficary/gui.py:5690
+#, python-brace-format
+msgid ""
+"Ficary will be in {language} from the next time it starts. Restart it now?"
+msgstr ""
+
+#: ficary/gui.py:5691 ficary/preferences.py:281
+msgid "Language"
+msgstr ""
+
+#: ficary/gui.py:5694
+msgid "&Restart now"
+msgstr ""
+
+#: ficary/gui.py:5694
+msgid "&Later"
+msgstr ""
+
+#: ficary/preferences.py:49
+#, python-brace-format
+msgid ""
+"Placeholders: {fandom} {title} {author} {ext} {rating} {status}. Forward "
+"slashes separate path components."
+msgstr ""
+
+#: ficary/preferences.py:59
+msgid "Modern — heading and metadata table"
+msgstr ""
+
+#: ficary/preferences.py:60
+msgid "Classic — plain legacy-downloader layout"
+msgstr ""
+
+#: ficary/preferences.py:68
+msgid "Keep them in the chapter"
+msgstr ""
+
+#: ficary/preferences.py:69
+msgid "Collapse them (HTML output only)"
+msgstr ""
+
+#: ficary/preferences.py:70
+msgid "Leave them out entirely"
+msgstr ""
+
+#: ficary/preferences.py:81
+msgid "15 minutes"
+msgstr ""
+
+#: ficary/preferences.py:82
+msgid "30 minutes"
+msgstr ""
+
+#: ficary/preferences.py:83
+msgid "1 hour"
+msgstr ""
+
+#: ficary/preferences.py:84
+msgid "2 hours"
+msgstr ""
+
+#: ficary/preferences.py:85
+msgid "4 hours"
+msgstr ""
+
+#: ficary/preferences.py:86
+msgid "8 hours"
+msgstr ""
+
+#: ficary/preferences.py:87
+msgid "12 hours"
+msgstr ""
+
+#: ficary/preferences.py:88
+msgid "24 hours"
+msgstr ""
+
+#: ficary/preferences.py:95
+msgid ""
+"Pushover delivers watchlist alerts to your phone. Create an application at "
+"https://pushover.net/apps/build to get an API token; your user key is shown "
+"on your Pushover dashboard. Leave both blank to disable."
+msgstr ""
+
+#: ficary/preferences.py:101
+msgid ""
+"Discord webhook URL — server channel settings → Integrations → Webhooks → "
+"New Webhook. Leave blank to disable."
+msgstr ""
+
+#: ficary/preferences.py:105
+msgid ""
+"Recipient address for watchlist email alerts. Uses the same SMTP credentials"
+" as 'Send to Kindle' (configured via CLI --send-to-kindle). Leave blank to "
+"disable."
+msgstr ""
+
+#. the first entry of Preferences' Language box. {language} is the language it
+#. gives, in that language's own name ("Français").
+#: ficary/preferences.py:160
+#, python-brace-format
+msgid "The computer's language ({language})"
+msgstr ""
+
+#. an entry of Preferences' Language box: a language's own name and its code
+#. ("Français, fr"). Put the code first if that reads better in your language.
+#: ficary/preferences.py:166
+#, python-brace-format
+msgid "{language}, {code}"
+msgstr ""
+
+#. an entry of Preferences' Language box, for the language chosen before when
+#. its file has since gone.
+#: ficary/preferences.py:169
+#, python-brace-format
+msgid "{language}, {code}: its file is missing"
+msgstr ""
+
+#: ficary/preferences.py:183
+msgid "Preferences"
+msgstr ""
+
+#: ficary/preferences.py:210
+msgid "&General"
+msgstr ""
+
+#: ficary/preferences.py:213
+msgid "L&ibrary"
+msgstr ""
+
+#: ficary/preferences.py:214
+msgid "&Downloads"
+msgstr ""
+
+#: ficary/preferences.py:215
+msgid "&Audiobook"
+msgstr ""
+
+#: ficary/preferences.py:216
+msgid "Audio&bookshelf"
+msgstr ""
+
+#: ficary/preferences.py:217
+msgid "&Notifications"
+msgstr ""
+
+#: ficary/preferences.py:219
+msgid "&Logging"
+msgstr ""
+
+#: ficary/preferences.py:223
+msgid "&OK"
+msgstr ""
+
+#: ficary/preferences.py:225
+msgid "&Cancel"
+msgstr ""
+
+#: ficary/preferences.py:278
+msgid "Languag&e:"
+msgstr ""
+
+#. {folder} is where language files go on this computer.
+#: ficary/preferences.py:286
+#, python-brace-format
+msgid ""
+"A new language shows from the next time Ficary starts. To add a language, "
+"put its file (fr.po for French) in {folder}"
+msgstr ""
+
+#: ficary/preferences.py:292
+msgid ""
+"Downloads are saved to your library folder and sorted into fandom "
+"subfolders. Set it on the Library tab, along with the optional separate "
+"adult-library folder."
+msgstr ""
+
+#: ficary/preferences.py:299
+msgid "Default &filename template:"
+msgstr ""
+
+#: ficary/preferences.py:301
+msgid "Default filename template"
+msgstr ""
+
+#: ficary/preferences.py:305
+#, python-brace-format
+msgid ""
+"Placeholders: {title}, {author}, {fandom}. Extension is appended "
+"automatically based on the chosen format."
+msgstr ""
+
+#: ficary/preferences.py:312
+msgid "Check for &updates automatically on launch"
+msgstr ""
+
+#: ficary/preferences.py:315
+msgid "Check for updates automatically on launch"
+msgstr ""
+
+#: ficary/preferences.py:322
+msgid "Check the library for new c&hapters on launch"
+msgstr ""
+
+#: ficary/preferences.py:325
+msgid "Check the library for new chapters on launch"
+msgstr ""
+
+#: ficary/preferences.py:328
+msgid ""
+"When Ficary opens, ask each site how many chapters the stories not checked "
+"in the last day now have, and say in the status pane how many have new "
+"chapters. Nothing is downloaded; Library > Download New Chapters does that."
+msgstr ""
+
+#: ficary/preferences.py:336
+msgid "Have your screen &reader say when a download finishes"
+msgstr ""
+
+#: ficary/preferences.py:339
+msgid "Have your screen reader say when a download finishes"
+msgstr ""
+
+#: ficary/preferences.py:342
+msgid ""
+"Your screen reader says when a download, a library update or an audiobook "
+"finishes, and when the check at launch finds new chapters, wherever you are "
+"working. It also says what was done to a story from the library list: that "
+"its path was copied, that it was deleted. Only ever through a screen reader,"
+" never the computer's own voice."
+msgstr ""
+
+#: ficary/preferences.py:352
+msgid "&Warn before closing during an active download"
+msgstr ""
+
+#: ficary/preferences.py:355
+msgid "Warn before closing during an active download"
+msgstr ""
+
+#: ficary/preferences.py:368
+msgid "Default &format:"
+msgstr ""
+
+#: ficary/preferences.py:371
+msgid "Default format"
+msgstr ""
+
+#: ficary/preferences.py:375
+msgid "Default &HTML layout:"
+msgstr ""
+
+#: ficary/preferences.py:378
+msgid ""
+"Applies to HTML output only. 'Classic' reproduces the plain title page and "
+"bare page title of legacy fanfic downloaders; chapter text is identical "
+"either way."
+msgstr ""
+
+#: ficary/preferences.py:383
+msgid "Default HTML layout"
+msgstr ""
+
+#: ficary/preferences.py:387
+msgid "AO3 chapter &notes (summaries, notes, end notes):"
+msgstr ""
+
+#: ficary/preferences.py:390
+msgid ""
+"AO3 attaches structured note blocks to chapters — authors use them for "
+"warnings, glossaries, and footnotes, but also for chatter. 'Collapse' tucks "
+"each block behind a collapsed disclosure in HTML output (EPUB/TXT/audio keep"
+" them inline). 'Leave them out' removes them everywhere, including audiobook"
+" narration."
+msgstr ""
+
+#: ficary/preferences.py:398
+msgid "AO3 chapter notes handling"
+msgstr ""
+
+#: ficary/preferences.py:406
+msgid ""
+"Mark scene &breaks clearly by default (* * * in text, a silence pause in "
+"audiobooks)"
+msgstr ""
+
+#: ficary/preferences.py:411
+msgid ""
+"Mark scene breaks clearly by default — asterisks in text output, silence "
+"pause in audiobook output"
+msgstr ""
+
+#: ficary/preferences.py:417
+msgid "&Strip author's notes (A/N paragraphs) by default"
+msgstr ""
+
+#: ficary/preferences.py:420
+msgid "Strip author's notes by default"
+msgstr ""
+
+#: ficary/preferences.py:426
+msgid "Fast fanfiction.net download via Fic&Hub (may lag latest chapters)"
+msgstr ""
+
+#: ficary/preferences.py:429
+msgid ""
+"Fast fanfiction.net download via FicHub. Pulls the bulk of a fic in one "
+"request instead of the slow per-chapter crawl, then tops up any newer "
+"chapters. May lag the source by a few chapters; ignored for updates; falls "
+"back to a normal download if FicHub doesn't have the fic."
+msgstr ""
+
+#: ficary/preferences.py:439
+msgid "Com&bine a series into one book (instead of one file per part)"
+msgstr ""
+
+#: ficary/preferences.py:442
+msgid ""
+"Combine a series into one book instead of one file per part. Applies to AO3 "
+"and Literotica series URLs."
+msgstr ""
+
+#: ficary/preferences.py:449
+msgid ""
+"Use the Cloudflare so&lver when a download is blocked (opens a browser)"
+msgstr ""
+
+#: ficary/preferences.py:452
+msgid ""
+"When a site serves a Cloudflare challenge that blocks the download (such as "
+"AO3 'shields up'), open a real Chromium window to clear it, then reuse the "
+"result for 24 hours. First install it with the Optional Features button "
+"below ('Cloudflare challenge solver'), then fully restart ficary."
+msgstr ""
+
+#: ficary/preferences.py:460
+msgid "O&ptional Features..."
+msgstr ""
+
+#: ficary/preferences.py:462
+msgid ""
+"Optional Features — install the Cloudflare solver, EPUB, audiobook, and "
+"other add-ons"
+msgstr ""
+
+#: ficary/preferences.py:484
+msgid "Webno&vel.com cookie:"
+msgstr ""
+
+#: ficary/preferences.py:486
+msgid ""
+"Paste a logged-in browser Cookie header to download chapters you have "
+"unlocked; leave blank for free chapters only. Stored locally; coins are "
+"never spent."
+msgstr ""
+
+#: ficary/preferences.py:491
+msgid "Webnovel.com cookie"
+msgstr ""
+
+#: ficary/preferences.py:495
+msgid "A&O3 cookie:"
+msgstr ""
+
+#: ficary/preferences.py:497
+msgid ""
+"Paste a logged-in browser Cookie header to download restricted works and "
+"your private bookmarks / marked-for-later; leave blank for anonymous access."
+" Stored locally."
+msgstr ""
+
+#: ficary/preferences.py:503
+msgid "AO3 cookie"
+msgstr ""
+
+#: ficary/preferences.py:507
+msgid "AO3 User-A&gent:"
+msgstr ""
+
+#: ficary/preferences.py:509
+msgid ""
+"The browser User-Agent that goes with the AO3 cookie above. Only needed when"
+" AO3 has Cloudflare 'shields up' and blocks downloads: copy your browser's "
+"User-Agent and its cf_clearance cookie from the same session so the cookie "
+"validates. Leave blank otherwise."
+msgstr ""
+
+#: ficary/preferences.py:516
+msgid "AO3 User-Agent"
+msgstr ""
+
+#: ficary/preferences.py:520
+msgid "Scr&ibbleHub cookie:"
+msgstr ""
+
+#: ficary/preferences.py:522
+msgid ""
+"Paste a browser Cookie header to get past Cloudflare and, when logged in, "
+"download members-only and mature chapters; leave blank to rely on the "
+"Cloudflare solver. Stored locally."
+msgstr ""
+
+#: ficary/preferences.py:528
+msgid "ScribbleHub cookie"
+msgstr ""
+
+#: ficary/preferences.py:532
+msgid "S&ubscribeStar cookie:"
+msgstr ""
+
+#: ficary/preferences.py:534
+msgid ""
+"Paste a logged-in browser Cookie header to download a creator's posts (the "
+"feed is subscriber-only, so this is required). Stored locally."
+msgstr ""
+
+#: ficary/preferences.py:539
+msgid "SubscribeStar cookie"
+msgstr ""
+
+#: ficary/preferences.py:543
+msgid "S&toriesOnline cookie:"
+msgstr ""
+
+#: ficary/preferences.py:545
+msgid ""
+"Paste a Cookie header from a browser signed in to StoriesOnline (a free "
+"account is enough) to download whole stories; without it the site shows only"
+" the start of one. Stored locally."
+msgstr ""
+
+#: ficary/preferences.py:551
+msgid "StoriesOnline cookie"
+msgstr ""
+
+#: ficary/preferences.py:556
+msgid ""
+"These set the defaults that load on launch. Format, filename, and Save-to "
+"still live on the main window; FicHub, Combine series, and the site cookies "
+"moved here since they're set once and left alone."
+msgstr ""
+
+#: ficary/preferences.py:571
+msgid "Default speech &rate (%):"
+msgstr ""
+
+#: ficary/preferences.py:574 ficary/preferences.py:582
+msgid ""
+"Integer percent delta applied to every TTS call. -20 is 20% slower, +30 is "
+"30% faster."
+msgstr ""
+
+#: ficary/preferences.py:578
+msgid "Default speech rate percent"
+msgstr ""
+
+#: ficary/preferences.py:594
+msgid "Default &attribution backend:"
+msgstr ""
+
+#: ficary/preferences.py:597
+msgid "Default attribution backend"
+msgstr ""
+
+#: ficary/preferences.py:601
+msgid "Default model &size (BookNLP only):"
+msgstr ""
+
+#: ficary/preferences.py:604
+msgid "Default attribution model size (blank = default)"
+msgstr ""
+
+#: ficary/preferences.py:609
+msgid ""
+"Leave blank to use the backend's default. BookNLP accepts 'small' or 'big'; "
+"other backends ignore this field. When a backend isn't installed, audiobook "
+"renders fall back to the builtin attributor automatically."
+msgstr ""
+
+#: ficary/preferences.py:625
+msgid ""
+"Upload finished audiobooks (M4B) to an Audiobookshelf server. The token is a"
+" plain API key from your ABS user page — stored as-is, like the other "
+"credentials here. Fill in the server and token, then Fetch libraries to pick"
+" a target."
+msgstr ""
+
+#: ficary/preferences.py:633
+msgid "Server &URL:"
+msgstr ""
+
+#: ficary/preferences.py:635
+msgid "Audiobookshelf server URL"
+msgstr ""
+
+#: ficary/preferences.py:639
+msgid "API &token:"
+msgstr ""
+
+#: ficary/preferences.py:642
+msgid "Audiobookshelf API token"
+msgstr ""
+
+#: ficary/preferences.py:645
+msgid "&Fetch libraries"
+msgstr ""
+
+#: ficary/preferences.py:646
+msgid "Fetch Audiobookshelf libraries"
+msgstr ""
+
+#: ficary/preferences.py:652
+msgid "&Library:"
+msgstr ""
+
+#: ficary/preferences.py:654
+msgid "Audiobookshelf library"
+msgstr ""
+
+#: ficary/preferences.py:660
+msgid "F&older:"
+msgstr ""
+
+#: ficary/preferences.py:662
+msgid "Audiobookshelf folder"
+msgstr ""
+
+#: ficary/preferences.py:668
+msgid "Audiobookshelf status"
+msgstr ""
+
+#: ficary/preferences.py:691
+msgid "Contacting the server..."
+msgstr ""
+
+#: ficary/preferences.py:709
+#, python-brace-format
+msgid "Couldn't reach the server: {error}"
+msgstr ""
+
+#: ficary/preferences.py:732
+msgid "(none)"
+msgstr ""
+
+#: ficary/preferences.py:738
+#, python-brace-format
+msgid "Found {count} library."
+msgid_plural "Found {count} libraries."
+msgstr[0] ""
+msgstr[1] ""
+
+#: ficary/preferences.py:748
+msgid "(default)"
+msgstr ""
+
+#: ficary/preferences.py:759
+msgid ""
+"Credentials used by the watchlist to alert you about new chapters, new works"
+" from followed authors, and new matches for saved searches. Leave a channel "
+"blank to disable it."
+msgstr ""
+
+#: ficary/preferences.py:775
+msgid "Pushover API &token:"
+msgstr ""
+
+#: ficary/preferences.py:778
+msgid "Pushover API token"
+msgstr ""
+
+#: ficary/preferences.py:782
+msgid "Pushover user &key:"
+msgstr ""
+
+#: ficary/preferences.py:785
+msgid "Pushover user key"
+msgstr ""
+
+#: ficary/preferences.py:791
+msgid "Discord &webhook URL:"
+msgstr ""
+
+#: ficary/preferences.py:794
+msgid "Discord webhook URL"
+msgstr ""
+
+#: ficary/preferences.py:800
+msgid "Notification &email address:"
+msgstr ""
+
+#: ficary/preferences.py:803
+msgid "Notification email address"
+msgstr ""
+
+#: ficary/preferences.py:818
+msgid ""
+"Where your stories are kept, and how their files are named and foldered. "
+"Import Existing Folder, Check All Stories for Updates, Reorganize Library "
+"and the rest are on the Library menu."
+msgstr ""
+
+#: ficary/preferences.py:827
+msgid "Library &folder:"
+msgstr ""
+
+#: ficary/preferences.py:829
+msgid ""
+"The main folder Ficary keeps your stories in. New downloads are filed into "
+"fandom subfolders here."
+msgstr ""
+
+#: ficary/preferences.py:833
+msgid "Library folder"
+msgstr ""
+
+#: ficary/preferences.py:835
+msgid "Browse for the library folder"
+msgstr ""
+
+#: ficary/preferences.py:836
+msgid "Pick the library folder with a folder chooser."
+msgstr ""
+
+#: ficary/preferences.py:839
+msgid "Choose library folder"
+msgstr ""
+
+#: ficary/preferences.py:845
+msgid "A&dult library folder (optional):"
+msgstr ""
+
+#: ficary/preferences.py:847
+msgid ""
+"Optional separate location for adult-only downloads (Literotica, AFF, etc.)."
+" When set, those stories are saved here instead of an Adult subfolder inside"
+" your main library, and the story list shows or hides them on their own. "
+"Leave blank to keep them under <library>/Adult."
+msgstr ""
+
+#: ficary/preferences.py:854
+msgid "Adult library folder"
+msgstr ""
+
+#: ficary/preferences.py:855
+msgid "Bro&wse..."
+msgstr ""
+
+#: ficary/preferences.py:856
+msgid "Browse for the adult library folder"
+msgstr ""
+
+#: ficary/preferences.py:857
+msgid "Pick the separate adult-library folder with a folder chooser."
+msgstr ""
+
+#: ficary/preferences.py:860
+msgid "Choose separate adult-library folder"
+msgstr ""
+
+#: ficary/preferences.py:866
+msgid "Path &template:"
+msgstr ""
+
+#: ficary/preferences.py:868
+#, python-brace-format
+msgid ""
+"How files are named and foldered inside the library, using fields like "
+"{fandom}, {title}, {author}, and {ext}. Use Reset to restore the default."
+msgstr ""
+
+#: ficary/preferences.py:873
+msgid "Path template"
+msgstr ""
+
+#: ficary/preferences.py:874
+msgid "&Reset"
+msgstr ""
+
+#: ficary/preferences.py:875
+msgid "Reset the path template"
+msgstr ""
+
+#: ficary/preferences.py:876
+msgid "Restore the default path template."
+msgstr ""
+
+#: ficary/preferences.py:883
+msgid "&Miscellaneous folder name:"
+msgstr ""
+
+#: ficary/preferences.py:885
+msgid ""
+"Folder name for stories whose fandom can't be determined, or crossovers that"
+" span several fandoms. Defaults to Misc."
+msgstr ""
+
+#: ficary/preferences.py:889
+msgid "Miscellaneous folder name"
+msgstr ""
+
+#: ficary/preferences.py:895
+msgid "Mark WIPs as &abandoned after (days; 0 = off):"
+msgstr ""
+
+#: ficary/preferences.py:898
+msgid ""
+"When Import Existing Folder runs, unfinished stories whose file hasn't "
+"changed in this many days are marked abandoned and skipped in later update "
+"checks. Set 0 to turn this off. Around 730 (two years) is a reasonable "
+"starting point. Library > Manage Abandoned Stories (Ctrl+Shift+A) brings "
+"them back."
+msgstr ""
+
+#: ficary/preferences.py:906
+msgid "Abandoned-after threshold in days"
+msgstr ""
+
+#: ficary/preferences.py:928
+msgid ""
+"When enabled, ficary polls every watch on a schedule while the app is open "
+"and sends notifications for new chapters, new author works, and new search "
+"matches. Credentials come from the Notifications tab. Manage the list of "
+"watches from Watchlist → Manage watchlist (Ctrl+W)."
+msgstr ""
+
+#: ficary/preferences.py:937
+msgid "&Automatically poll the watchlist while ficary is open"
+msgstr ""
+
+#: ficary/preferences.py:940
+msgid "Automatically poll the watchlist in the background"
+msgstr ""
+
+#: ficary/preferences.py:946
+msgid "Poll &interval:"
+msgstr ""
+
+#: ficary/preferences.py:949
+msgid "Poll interval"
+msgstr ""
+
+#: ficary/preferences.py:953
+msgid ""
+"The interval is also capped internally at 5 minutes — faster polling risks "
+"tripping FFN's captcha on moderately sized watchlists."
+msgstr ""
+
+#: ficary/preferences.py:967
+msgid "&Log level:"
+msgstr ""
+
+#: ficary/preferences.py:970
+msgid "Log level"
+msgstr ""
+
+#: ficary/preferences.py:976
+msgid "Save log to file"
+msgstr ""
+
+#: ficary/preferences.py:980
+msgid ""
+"Rotating file (1 MB × 3 backups). Use 'Open log folder' from the View menu "
+"to reveal it."
+msgstr ""
+
+#: ficary/preferences.py:986
+msgid "Log &folder:"
+msgstr ""
+
+#: ficary/preferences.py:990
+msgid "Log folder"
+msgstr ""
+
+#: ficary/preferences.py:992
+msgid "Br&owse..."
+msgstr ""
+
+#: ficary/preferences.py:998
+msgid ""
+"Where to write the log file. Leave blank for the default (<portable>/logs). "
+"Point it at a synced or shared folder to make logs easy to hand off. Applied"
+" when you click OK; a bad or unwritable path falls back to the default."
+msgstr ""
+
+#: ficary/preferences.py:1109
+#, python-brace-format
+msgid "(saved: {library})"
+msgstr ""
+
+#: ficary/preferences.py:1113
+#, python-brace-format
+msgid "(saved: {folder})"
+msgstr ""
+
+#: ficary/preferences.py:1163
+msgid "Choose log folder"
+msgstr ""
+

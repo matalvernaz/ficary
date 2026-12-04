@@ -166,6 +166,10 @@ KEY_LOG_DIR = "log_dir"
 # (download, audiobook build, search, etc.) is still active. The
 # prompt's "Don't ask again" checkbox flips this pref off.
 KEY_CONFIRM_CANCEL_ON_CLOSE = "confirm_cancel_on_close"
+# The language of Ficary's windows (ficary/translation.py): "" for the
+# computer's, "en" for English, or a language file's code ("fr", "pt_BR").
+# Read when the main window is built, so a change shows from the next start.
+KEY_INTERFACE_LANGUAGE = "interface_language"
 KEY_STORY_PICKER_SORT = "story_picker_sort"
 # Library manager — auto-sort downloads into category subdirs and
 # re-check existing files (including foreign ones from FanFicFare /
@@ -286,6 +290,7 @@ DEFAULTS = {
     KEY_LOG_TO_FILE: False,
     KEY_LOG_DIR: "",
     KEY_CONFIRM_CANCEL_ON_CLOSE: True,
+    KEY_INTERFACE_LANGUAGE: "",
     KEY_LIBRARY_PATH_TEMPLATE: "{fandom}/{title} - {author}.{ext}",
     KEY_LIBRARY_MISC_FOLDER: "Misc",
     KEY_LIBRARY_AMBIGUOUS_PROMPT: True,

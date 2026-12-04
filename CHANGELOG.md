@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased
+
+**Ficary can be translated**
+
+* Ficary's windows can show in another language, chosen in
+  Preferences → General → Language, where the first choice follows
+  the language the computer is set to. A language is one standard
+  gettext .po file in the languages folder of Ficary's settings
+  folder, read as it is: no build step, and nothing needed beyond a
+  text editor. No language comes with Ficary yet. So far the menus,
+  the main window's title and tabs, the Add Story window and
+  Preferences are ready to translate, and the rest follows a part at
+  a time. A new language shows from the next start, and Ficary offers
+  to restart, asking first about anything still running, as closing
+  does.
+* `ficary --make-translation CODE` makes the file to translate, or
+  brings one up to date with a new version's strings, keeping every
+  translation. `ficary --check-translation CODE` says what in a file
+  needs fixing, a line each with its line in the file: strings that
+  would show in English because their translation would break, Alt
+  letters lost or doubled, and two labels on one screen given the
+  same Alt letter, which it finds by opening the windows, hidden, in
+  English and in the translation. TRANSLATING.md says how it all
+  works.
+* A string whose translation would break when shown, such as one with
+  a `{field}` Ficary doesn't fill in, stays in English while the rest
+  of the file is used, and the status pane says how many and how to
+  see which.
+* Preferences' Audiobookshelf tab says "Found 1 library." or "Found 2
+  libraries." where it said "library(ies)".
+
 ## 2.21.3 — 2026-12-04
 
 **BookNLP and fastcoref work in the Windows download**

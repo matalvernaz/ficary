@@ -146,6 +146,7 @@ jobs:
             --add-data "tools/vendor/ffmpeg-LICENSE.txt;." \
             --collect-submodules ficary \
             --add-data "ficary/_cf_worker.py;ficary" \
+            --add-data "ficary/locale;ficary/locale" \
             --hidden-import edge_tts \
             --hidden-import ebooklib \
             --hidden-import curl_cffi \
@@ -221,6 +222,41 @@ jobs:
           }
           Write-Error "prism did not load from the bundle (exit status $status)."
           exit 1
+
+      - name: Check a translation can be checked with the bundle
+        # The translation template is a data file the program reads, not
+        # code PyInstaller follows imports to: without it in the bundle,
+        # --make-translation and --check-translation have nothing to
+        # compare a language file with. A file with one string translated
+        # is checked with the bundle's own program, from outside the
+        # bundle, and the bundle is held to have nothing new in it after.
+        # Windows has a screen, so the windows are built for the Alt
+        # letters too.
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $file = Join-Path $env:RUNNER_TEMP "fr.po"
+          Set-Content -Path $file -Encoding utf8NoBOM -Value @(
+            'msgid ""'
+            'msgstr ""'
+            '"Content-Type: text/plain; charset=UTF-8\n"'
+            '"Plural-Forms: nplurals=2; plural=(n > 1);\n"'
+            ''
+            'msgid "&Format:"'
+            'msgstr "&Format :"'
+          )
+          $before = (Get-ChildItem -Path dist\ficary -Recurse -Force | ForEach-Object FullName | Sort-Object) -join "`n"
+          dist\ficary\ficary.exe --check-translation $file
+          $status = $LASTEXITCODE
+          $after = (Get-ChildItem -Path dist\ficary -Recurse -Force | ForEach-Object FullName | Sort-Object) -join "`n"
+          if ($status -ne 0) {
+            Write-Error "The bundle could not check a language file (exit status $status)."
+            exit 1
+          }
+          if ($before -ne $after) {
+            Write-Error "Checking a language file wrote into the bundle."
+            exit 1
+          }
 
       - name: Run every job Ficary gives ffmpeg, with the bundled pair
         # The bundle's own ffmpeg.exe and ffprobe.exe, not the files in

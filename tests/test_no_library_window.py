@@ -119,6 +119,8 @@ def test_library_settings_opens_preferences_on_its_library_tab(main, monkeypatch
     class Preferences:
         def __init__(self, parent, prefs, main_frame=None, *, page=None):
             opened.append(page)
+            # As the real dialog has it: the language OK changed to, none here.
+            self.new_language = None
 
         def ShowModal(self):
             return wx.ID_CANCEL
@@ -424,6 +426,8 @@ def test_a_library_folder_changed_in_preferences_refreshes_the_story_list(main, 
     class Preferences:
         def __init__(self, parent, prefs, main_frame=None, *, page=None):
             self.prefs = prefs
+            # As the real dialog has it: the language OK changed to, none here.
+            self.new_language = None
 
         def ShowModal(self):
             self.prefs.set(prefs_module.KEY_LIBRARY_PATH, str(tmp_path / "Elsewhere"))

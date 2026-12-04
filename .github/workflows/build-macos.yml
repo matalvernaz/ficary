@@ -143,6 +143,7 @@ jobs:
             --add-data "tools/vendor/macos-arm64/ffmpeg-LICENSE.txt:." \
             --collect-submodules ficary \
             --add-data "ficary/_cf_worker.py:ficary" \
+            --add-data "ficary/locale:ficary/locale" \
             --hidden-import edge_tts \
             --hidden-import ebooklib \
             --hidden-import curl_cffi \
@@ -232,6 +233,28 @@ jobs:
             exit 1
           fi
           echo "prism loaded (exit status $status)."
+
+      - name: Check a translation can be checked with the bundle
+        # The translation template is a data file the program reads, not
+        # code PyInstaller follows imports to: without it in the bundle,
+        # --make-translation and --check-translation have nothing to
+        # compare a language file with. A file with one string translated
+        # is checked with the bundle's own program, from outside the
+        # bundle, and the bundle is held to have nothing new in it after.
+        # A Mac runner has a screen, so the windows are built for the
+        # Alt letters too.
+        timeout-minutes: 5
+        run: |
+          set -e
+          file="$RUNNER_TEMP/fr.po"
+          printf '%s\n' 'msgid ""' 'msgstr ""' '"Content-Type: text/plain; charset=UTF-8\n"' '"Plural-Forms: nplurals=2; plural=(n > 1);\n"' '' 'msgid "&Format:"' 'msgstr "&Format :"' > "$file"
+          before="$(find dist/ficary.app | sort)"
+          dist/ficary.app/Contents/MacOS/ficary --check-translation "$file"
+          after="$(find dist/ficary.app | sort)"
+          if [ "$before" != "$after" ]; then
+            echo "::error::Checking a language file wrote into the bundle."
+            exit 1
+          fi
 
       - name: Package
         # ``ditto`` preserves macOS metadata (extended attributes,
