@@ -19,6 +19,7 @@ Python minor version or wheels built for a different ABI won't load.
 """
 from __future__ import annotations
 
+import importlib.abc
 import logging
 import os
 import shutil
@@ -27,6 +28,7 @@ import subprocess
 import sys
 import urllib.request
 import zipfile
+import zipimport
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -102,6 +104,45 @@ def _embed_stdlib_zip() -> Path:
     return PY_DIR / f"python{vi.major}{vi.minor}.zip"
 
 
+class MissingStandardLibraryFinder(importlib.abc.MetaPathFinder):
+    """Finds a module of a standard library package that the frozen
+    program holds only part of, in the embedded Python's library zip.
+
+    The frozen program carries only the standard library modules
+    Ficary imports. A whole module it lacks (``timeit``) is found in
+    the library zip that activate() puts on sys.path. A module of a
+    package it holds part of is not: Python looks for a package's
+    modules only where it found the package, inside the frozen
+    program, so ``unittest.mock``, which torch imports, was never
+    found, and BookNLP and fastcoref could not load at all.
+
+    Asked last, after every other finder, so it only ever supplies a
+    module that would otherwise be a failed import, and never one the
+    frozen program has.
+    """
+
+    def __init__(self, library_zip: Path):
+        self.library_zip = library_zip
+
+    def find_spec(self, fullname, path=None, target=None):
+        package, _, _ = fullname.rpartition(".")
+        if not package:
+            # A whole module: the library zip on sys.path finds those.
+            return None
+        package_in_zip = str(self.library_zip) + "/" + package.replace(".", "/")
+        try:
+            importer = zipimport.zipimporter(package_in_zip)
+        except zipimport.ZipImportError:
+            # The zip is gone or unreadable: nothing to supply.
+            return None
+        spec = importer.find_spec(fullname)
+        if spec is None or spec.loader is None:
+            # Not there, or only a folder: not a module to supply.
+            return None
+        logger.debug("Supplied %s from the embedded Python's library", fullname)
+        return spec
+
+
 def activate() -> None:
     """Add DEPS_DIR (and the embeddable stdlib) to sys.path so
     neural backends become importable.
@@ -118,7 +159,9 @@ def activate() -> None:
     statically detect as imported — e.g. BookNLP's transitive deps
     import ``timeit`` but ficary doesn't) falls back to the full
     embedded stdlib. Appended at the end so PyInstaller's bundled
-    modules still win for everything it did include.
+    modules still win for everything it did include. A module of a
+    package the bundle holds only part of needs more than the zip on
+    sys.path: MissingStandardLibraryFinder.
     """
     if not DEPS_DIR.exists():
         return
@@ -135,6 +178,9 @@ def activate() -> None:
         path_str = str(stdlib_zip)
         if path_str not in sys.path:
             sys.path.append(path_str)
+        already_there = any(isinstance(finder, MissingStandardLibraryFinder) for finder in sys.meta_path)
+        if not already_there:
+            sys.meta_path.append(MissingStandardLibraryFinder(stdlib_zip))
 
 
 # ── embeddable Python bootstrap ────────────────────────────────────

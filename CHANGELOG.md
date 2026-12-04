@@ -10,7 +10,19 @@
   to the front, so the prompt never opens in the middle of typing, and
   it waits too while a dialog is open or a download or search is
   running. While the prompt is put off, the hourly check asks nothing.
-
+* BookNLP and fastcoref, the add-ons that work out who is speaking in
+  an audiobook, run in the Windows download. Up to 2.21.2 neither ever
+  did there, and the builtin parser stood in with only a line in the
+  log to say so. Four things were in the way, each hidden behind the
+  one before: torch, which both use, needs parts of Python's standard
+  library that the program leaves out; fastcoref could not be
+  installed on a computer without Python's build tools; it then had no
+  English model for spaCy, whose own download of one ends the job it
+  is part of; and the datasets library it reads text through failed
+  when it tried to fingerprint the add-ons' own code. If the spaCy
+  model's download fails, pressing Install again now tries it again,
+  where it used to take a restart. Both add-ons were installed and run
+  in a Windows build of this version.
 ## 2.21.2 — 2026-12-03
 
 **The Windows download is a fifth of its old size**

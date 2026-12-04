@@ -20,6 +20,7 @@ from __future__ import annotations
 import contextlib
 import importlib
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -47,6 +48,17 @@ _EXTRA_ARGS = {
         "--extra-index-url", "https://download.pytorch.org/whl/cpu",
     ],
 }
+
+# Installed into the embedded Python's add-on folder before an add-on,
+# so pip can build a package that comes only as source (see install).
+_BUILD_TOOLS = ["setuptools", "wheel"]
+
+# The spaCy language model BookNLP and fastcoref load. pip does not
+# install it with them, and neither can fetch it inside the Windows
+# program: spaCy's own download looks for pip beside the program, finds
+# none, and ends the thread with SystemExit.
+_SPACY_MODEL = "en_core_web_sm"
+_NEEDS_SPACY_MODEL = frozenset({"booknlp", "fastcoref"})
 
 logger = logging.getLogger(__name__)
 
@@ -486,6 +498,16 @@ def install(backend: str, log_callback=None) -> bool:
             if log_callback:
                 log_callback(f"neural_env unavailable: {exc}")
             return False
+        # The tools pip builds a source-only package with (fastcoref is
+        # one) go in first, where the build can import them. pip would
+        # fetch them for the build itself, but tells the build where
+        # they are through PYTHONPATH, which the embedded Python
+        # ignores, so on a machine without them the build failed.
+        if not neural_env.pip_install(
+            _BUILD_TOOLS,
+            log_callback=log_callback,
+        ):
+            return False
         if not neural_env.pip_install(
             [info["pip_name"]],
             log_callback=log_callback,
@@ -528,18 +550,23 @@ def install(backend: str, log_callback=None) -> bool:
                 log_callback(f"pip install exited with status {rc}")
             return False
 
-    # BookNLP needs spaCy's en_core_web_sm at runtime; pip won't pull
-    # it transitively. Fetch it now so first use doesn't stall or fail.
-    if backend == "booknlp" and not _ensure_spacy_model(
-        "en_core_web_sm", log_callback=log_callback,
-    ):
-        if log_callback:
-            log_callback(
-                "Warning: spaCy model en_core_web_sm could not be "
-                "downloaded — BookNLP will fall back to builtin at run time."
-            )
-        # Don't fail the whole install — first-use also retries the
-        # download, and a retry of this button will try again too.
+    # BookNLP and fastcoref need spaCy's en_core_web_sm at runtime;
+    # pip won't pull it transitively. Fetch it now so first use
+    # doesn't stall or fail.
+    if backend in _NEEDS_SPACY_MODEL:
+        # Someone pressed Install, so the download is tried again even
+        # if it already failed in this session. The mark is there to
+        # keep a render from trying it for every chapter.
+        _spacy_model_checked.discard(_SPACY_MODEL)
+        if not _ensure_spacy_model(_SPACY_MODEL, log_callback=log_callback):
+            if log_callback:
+                log_callback(
+                    f"Warning: spaCy model {_SPACY_MODEL} could not be "
+                    f"downloaded — {backend} will fall back to builtin at run time."
+                )
+            # Don't fail the whole install: pressing Install again tries
+            # the download again, and so does the first render after
+            # Ficary is restarted.
     return True
 
 
@@ -677,7 +704,10 @@ def refine_speakers(
                 character_list=character_list,
                 **llm_config,
             )
-    except Exception as exc:  # the whole point is to never blow up the render
+    # SystemExit too: a library that gives up by calling sys.exit (spaCy
+    # does, when it cannot download a model) would otherwise end the
+    # render's thread, not just this backend.
+    except (Exception, SystemExit) as exc:  # the whole point is to never blow up the render
         # A provider's refusal is said in its own words ("Your credit
         # balance is too low"), not as the raw error body.
         reason = exc.explain() if isinstance(exc, LLMRejected) else exc
@@ -1141,6 +1171,48 @@ def _patch_fastcoref_for_transformers5() -> None:
     _fastcoref_patched = True
 
 
+_dill_patched = False
+
+
+def _let_dill_save_add_ons_by_name() -> None:
+    """Make dill save the add-ons' modules by name in the Windows program.
+
+    fastcoref tokenizes through the datasets library, which fingerprints
+    each step by pickling it with dill, spaCy's language object included.
+    dill saves a module by name only when it looks installed: its file
+    under sys.prefix, an extension module, or site-packages in its path.
+    Any other module it copies whole, every name in it. The Windows
+    program's add-ons live in neural\\deps beside it, which is none of
+    those, so dill copied whole modules, failed at the first thing in
+    them it cannot copy (pyarrow's MonthDayNano), and fastcoref never
+    ran. Counting the add-ons' folder as installed gives dill the answer
+    an ordinary Python install gives it.
+    """
+    global _dill_patched
+    if _dill_patched or not _is_frozen():
+        return
+    _dill_patched = True
+    try:
+        from dill import _dill
+    except ImportError:
+        return
+    decides = getattr(_dill, "_is_builtin_module", None)
+    if decides is None:
+        # A later dill decides some other way: nothing to change.
+        return
+    from . import neural_env
+
+    add_ons_folder = os.path.normcase(os.path.abspath(str(neural_env.NEURAL_ROOT))) + os.sep
+
+    def installed_or_an_add_on(module):
+        module_file = getattr(module, "__file__", None)
+        if module_file and os.path.normcase(os.path.abspath(module_file)).startswith(add_ons_folder):
+            return True
+        return decides(module)
+
+    _dill._is_builtin_module = installed_or_an_add_on
+
+
 def _refine_with_fastcoref(segments, full_text):
     """Use fastcoref's coref clusters to remap pronoun speakers to the
     correct named antecedent.
@@ -1151,9 +1223,20 @@ def _refine_with_fastcoref(segments, full_text):
     original text window), look up its coref cluster, and pick the
     longest non-pronoun mention in that cluster as the speaker name.
     """
+    # fastcoref loads spaCy's model as it starts, and when the model is
+    # missing calls spaCy's own download, which cannot work inside the
+    # Windows program (see _SPACY_MODEL). Fetched the way BookNLP's is.
+    if not _ensure_spacy_model(_SPACY_MODEL):
+        raise RuntimeError(
+            f"spaCy model {_SPACY_MODEL} is not available and the "
+            "automatic download failed — reinstall fastcoref or run "
+            f"`python -m spacy download {_SPACY_MODEL}` manually."
+        )
+
     from fastcoref import FCoref
 
     _patch_fastcoref_for_transformers5()
+    _let_dill_save_add_ons_by_name()
     model = FCoref(device="cpu")
     preds = model.predict(texts=[full_text])
     if not preds:
