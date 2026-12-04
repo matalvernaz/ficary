@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+* Remind Me Later puts the update prompt off for a day, where it was
+  three days, and a Ficary that stays open checks for a new version
+  every hour. The check used to run only when Ficary started, so
+  someone who pressed Remind Me Later and kept it open was never asked
+  again. What the hourly check finds waits until Ficary's window comes
+  to the front, so the prompt never opens in the middle of typing, and
+  it waits too while a dialog is open or a download or search is
+  running. While the prompt is put off, the hourly check asks nothing.
+
 ## 2.21.2 — 2026-12-03
 
 **The Windows download is a fifth of its old size**

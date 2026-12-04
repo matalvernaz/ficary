@@ -70,11 +70,15 @@ KEY_SKIPPED_VERSION = "skipped_update_version"
 # launch, which trains users into reflex-skipping releases.
 KEY_UPDATE_SNOOZED_UNTIL = "update_snoozed_until"
 
-# How long "Remind Me Later" silences the update prompt for. Three
-# days is short enough that a user who genuinely meant "later today"
-# isn't blocked from updating for a week, but long enough that a user
-# launching the app daily isn't asked again the next morning.
-UPDATE_SNOOZE_S = 3 * 24 * 60 * 60
+# How long "Remind Me Later" silences the update prompt for. One day:
+# it was three, and the check only ran at launch, so someone who
+# pressed it and kept Ficary open was never asked again and forgot
+# the update was there.
+UPDATE_SNOOZE_S = 24 * 60 * 60
+# How often a Ficary that stays open asks GitHub again for a new
+# version, so that a release, or a snooze running out, reaches someone
+# who never restarts it. While the prompt is snoozed nothing is asked.
+UPDATE_RECHECK_S = 60 * 60
 KEY_HR_AS_STARS = "hr_as_stars"
 KEY_STRIP_NOTES = "strip_notes"
 # HTML title-page layout: "modern" (styled heading + metadata table)

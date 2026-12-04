@@ -381,6 +381,17 @@ from .gui_dialogs import (
 from .gui_search import SEARCH_SITES, SearchArea
 
 
+def _update_snoozed(prefs) -> bool:
+    """True while "Remind Me Later" is still keeping the update prompt away."""
+    from . import prefs as _p
+
+    try:
+        snoozed_until = float(prefs.get(_p.KEY_UPDATE_SNOOZED_UNTIL, 0) or 0)
+    except (TypeError, ValueError):
+        snoozed_until = 0
+    return bool(snoozed_until) and time.time() < snoozed_until
+
+
 def _show_update_dialog(
     parent,
     *,
@@ -673,6 +684,7 @@ class MainFrame(wx.Frame):
         fit_on_screen(self)
         self.Centre()
         self._start_update_check()
+        self._start_update_recheck()
         self._start_story_check_at_launch()
         # Open with the cursor where it opened before the tabs: in the
         # story list's search box, not on the tab strip, which comes
@@ -2237,7 +2249,7 @@ class MainFrame(wx.Frame):
         event.Skip()
 
     def _on_window_destroy(self, event):
-        """Stop what would outlive the window: both timers, the log
+        """Stop what would outlive the window: its timers, the log
         handlers on the root logger, the download-queue listener and the
         watchlist poller. Runs when the window is really deleted, after
         _on_close on a normal exit (everything here is safe to repeat)
@@ -2248,7 +2260,7 @@ class MainFrame(wx.Frame):
             cancel = getattr(self, "_story_check_cancel", None)
             if cancel is not None:
                 cancel.set()
-            for name in ("_log_timer", "_clip_timer"):
+            for name in ("_log_timer", "_clip_timer", "_update_timer"):
                 timer = getattr(self, name, None)
                 if timer is not None:
                     timer.Stop()
@@ -2576,7 +2588,12 @@ class MainFrame(wx.Frame):
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _run_update_check(self):
+    def _run_update_check(self, while_open=False):
+        """Asks GitHub for a newer version and offers it. ``while_open``
+        is the hourly check of a window that stays open
+        (_on_update_timer): nobody asked for that one, so its failures
+        go to the log file only, not the status pane, and what it finds
+        waits until the window next comes to the front (_offer_update)."""
         from . import prefs as _p, self_update
 
         try:
@@ -2585,14 +2602,16 @@ class MainFrame(wx.Frame):
             # Nothing is wrong with the program or the connection, so
             # this is one plain line and no traceback in the log.
             logger.info("%s", exc.brief())
-            wx.CallAfter(self._log, f"({exc.brief()})")
+            if not while_open:
+                wx.CallAfter(self._log, f"({exc.brief()})")
             return
         except Exception as exc:
             # Route to the file logger too — the GUI panel is gone the
             # moment the user closes the window, so a pane-only message
             # leaves no trail to debug curl/TLS/rate-limit failures from.
             logger.warning("Update check failed", exc_info=True)
-            wx.CallAfter(self._log, f"(Update check failed: {exc})")
+            if not while_open:
+                wx.CallAfter(self._log, f"(Update check failed: {exc})")
             return
         if info is None:
             return
@@ -2604,11 +2623,7 @@ class MainFrame(wx.Frame):
         # "Remind Me Later" stores a wake-up timestamp; suppress the
         # prompt until that's elapsed so a user who declined this
         # morning isn't pestered every relaunch for the same release.
-        try:
-            snoozed_until = float(self.prefs.get(_p.KEY_UPDATE_SNOOZED_UNTIL, 0) or 0)
-        except (TypeError, ValueError):
-            snoozed_until = 0
-        if snoozed_until and time.time() < snoozed_until:
+        if _update_snoozed(self.prefs):
             return
 
         # Fetch the aggregated changelog here on the daemon thread (past
@@ -2616,7 +2631,93 @@ class MainFrame(wx.Frame):
         # actually going to prompt) — never on the main thread, where the
         # network round-trip would freeze the UI for a screen-reader user.
         info["changelog"] = self_update.fetch_changelog_since()
-        wx.CallAfter(self._prompt_update, info)
+        if while_open:
+            wx.CallAfter(self._offer_update, info)
+        else:
+            wx.CallAfter(self._prompt_update, info)
+
+    def _start_update_recheck(self):
+        """Asks again every UPDATE_RECHECK_S while the window stays
+        open. The check at launch alone never came back to someone who
+        pressed Remind Me Later and kept Ficary running."""
+        from . import prefs as _p, self_update
+
+        self._update_check_running = False
+        self._update_prompt_open = False
+        # An update the hourly check found, waiting for this window to
+        # come to the front (_offer_update).
+        self._update_waiting = None
+        if os.environ.get(self_update.ENV_SKIP_UPDATE_CHECK):
+            return
+        self._update_timer = wx.Timer(self)
+        self.Bind(wx.EVT_TIMER, self._on_update_timer, self._update_timer)
+        self._update_timer.Start(_p.UPDATE_RECHECK_S * 1000)
+        self.Bind(wx.EVT_ACTIVATE, self._on_activate_offer_update)
+
+    def _on_update_timer(self, event):
+        from . import prefs as _p
+
+        # Checked at every tick, so that switching the checks on or off
+        # in Preferences counts from the next one.
+        if not self.prefs.get_bool(_p.KEY_CHECK_UPDATES):
+            return
+        if self._update_check_running or self._update_prompt_open:
+            return
+        # An offer still waiting is asked about again too: a newer
+        # version may have come out since, and its answer replaces it.
+        if _update_snoozed(self.prefs):
+            return
+        self._update_check_running = True
+
+        def check():
+            try:
+                self._run_update_check(while_open=True)
+            finally:
+                self._update_check_running = False
+
+        threading.Thread(target=check, daemon=True).start()
+
+    def _offer_update(self, info):
+        """Keeps an update the hourly check found until this window next
+        comes to the front (_on_activate_offer_update). Never shown
+        straight away, even with the window in front: someone may be
+        typing in it, and a dialog that opens in the middle of that
+        takes the next key as its answer, Enter pressing Update Now. A
+        newer find replaces the one waiting."""
+        self._update_waiting = info
+
+    def _on_activate_offer_update(self, event):
+        event.Skip()
+        if self._update_waiting is not None:
+            # After the activation has finished, when
+            # _offer_waiting_update can tell whether the window came to
+            # the front or went to the back: a dialog opened in the
+            # middle of it can leave the focus in the wrong place.
+            wx.CallAfter(self._offer_waiting_update)
+
+    def _offer_waiting_update(self):
+        """Shows the prompt for the update waiting, now that this window
+        has come to the front, unless something is in its way: a prompt
+        already open, the window gone to the back again, or work running
+        that updating would have to stop (Update Now refuses then
+        anyway). Then the offer waits for the next time."""
+        from . import prefs as _p
+
+        info = self._update_waiting
+        if info is None:
+            return
+        # A Remind Me Later or Skip This Version pressed meanwhile, on a
+        # prompt from the launch check or the Help menu, still counts.
+        skipped = self.prefs.get(_p.KEY_SKIPPED_VERSION)
+        if (skipped and skipped == info["tag"]) or _update_snoozed(self.prefs):
+            self._update_waiting = None
+            return
+        if self._update_prompt_open:
+            return
+        if not self.IsActive() or self._has_active_background_work():
+            return
+        self._update_waiting = None
+        self._prompt_update(info)
 
     def _prompt_update(self, info):
         from . import __version__
@@ -2653,14 +2754,20 @@ class MainFrame(wx.Frame):
                 f"Update now?"
             )
 
-        result = _show_update_dialog(
-            self,
-            body=body,
-            primary_label=primary_label,
-            primary_result=primary_result,
-            release_url=release_url,
-            changelog=info.get("changelog", ""),
-        )
+        # Marked open so the hourly check never puts a second prompt on
+        # top of this one.
+        self._update_prompt_open = True
+        try:
+            result = _show_update_dialog(
+                self,
+                body=body,
+                primary_label=primary_label,
+                primary_result=primary_result,
+                release_url=release_url,
+                changelog=info.get("changelog", ""),
+            )
+        finally:
+            self._update_prompt_open = False
 
         if result == "update":
             self._perform_update(info)
