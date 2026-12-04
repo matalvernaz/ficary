@@ -458,6 +458,9 @@ def test_install_routes_through_neural_env_when_frozen(monkeypatch):
         return True
 
     monkeypatch.setattr(neural_env, "pip_install", fake_pip)
+    # fastcoref's install ends by fetching spaCy's English model through
+    # the embedded Python, which is not what this test is about.
+    monkeypatch.setattr(attribution, "_ensure_spacy_model", lambda *args, **kwargs: True)
 
     ok = attribution.install("fastcoref", log_callback=lambda _l: None)
     assert ok is True

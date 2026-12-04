@@ -52,6 +52,10 @@ def _install_fake_fastcoref(monkeypatch, clusters_for):
     module = types.ModuleType("fastcoref")
     module.FCoref = FakeFCoref
     monkeypatch.setitem(sys.modules, "fastcoref", module)
+    # The real fastcoref loads spaCy's English model, so the adapter checks
+    # for it first and downloads it when it is missing. The fake needs no
+    # model, and a machine without one must not try to fetch it.
+    monkeypatch.setattr(attribution, "_ensure_spacy_model", lambda *args, **kwargs: True)
 
 
 def test_fastcoref_maps_a_pronoun_speaker_to_the_named_character(monkeypatch):
