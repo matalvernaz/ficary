@@ -99,3 +99,13 @@ jobs:
       - name: An update's clear-out, and the add-ons beside the program
         if: success() || failure()
         run: python -m pytest tests/test_update_leftovers.py tests/test_addons_in_the_windows_program.py -v -rs
+
+      - name: Translation, the language files, the picker and the check
+        # Most people who use Ficary use the Windows download, and so
+        # will most translators. The check command builds the real
+        # windows here, and its own test runs it as a program and holds
+        # it to saying nothing but its report.
+        if: success() || failure()
+        env:
+          DISPLAY: windows
+        run: python -m pytest tests/test_translation.py tests/test_translation_check.py tests/test_language_picker.py -v -rs

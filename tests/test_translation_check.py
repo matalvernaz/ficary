@@ -362,6 +362,25 @@ def test_the_check_leaves_the_language_in_use_and_the_data_folder_as_they_were(w
     assert translation._("&Format:") == "&Format:"
 
 
+@needs_a_screen
+def test_the_windows_the_check_builds_are_gone_when_it_returns(wx_app):
+    """Gone, not just destroyed: wx deletes a destroyed window at its next idle time, which a program that runs no event loop never has. On Windows the windows left alive outlived the program, and wx printed an error under the report."""
+    import wx
+
+    french_file('''
+        msgid "&Format:"
+        msgstr "&Format :"
+    ''')
+    # Whatever an earlier test destroyed goes now, so only the check's own windows are counted.
+    wx.Yield()
+    windows_before = len(wx.GetTopLevelWindows())
+
+    report, why = translation_check.check("fr")
+
+    assert report.clashes_checked.startswith("Alt letters were checked against each other")
+    assert len(wx.GetTopLevelWindows()) == windows_before
+
+
 def test_nothing_translated_is_not_built_for_clashes():
     translation_check.make_translation("fr")
 
@@ -434,7 +453,7 @@ def test_the_commands_exit_status_says_whether_anything_needs_fixing(capsys, mon
 
 @needs_a_screen
 def test_the_check_command_runs_on_its_own_and_ends(tmp_path):
-    """As a translator runs it: a program of its own with no window open yet, which builds the windows, reports, and ends promptly, with nothing above the report."""
+    """As a translator runs it: a program of its own with no window open yet, which builds the windows, reports, and ends promptly, saying nothing but the report."""
     template = polib.pofile(str(translation.template_path()), encoding="utf-8")
     language = polib.POFile()
     language.metadata = {"Language": "fr", "MIME-Version": "1.0", "Content-Type": "text/plain; charset=UTF-8", "Content-Transfer-Encoding": "8bit", "Plural-Forms": FRENCH_PLURALS}
@@ -461,5 +480,5 @@ def test_the_check_command_runs_on_its_own_and_ends(tmp_path):
     assert said[-1] == "Nothing needs fixing."
     assert "English has this clash too." in finished.stdout
     assert finished.returncode == translation_check.EXIT_FINE
-    # The windows it builds leave the program's logging alone: the main window's start banner, logged where the windows open, went to the terminal.
-    assert "starting (Python" not in finished.stderr
+    # Two things have been heard here: the main window's start banner, logged where the windows open, until the windows left the program's logging alone; and on Windows, under the report, wx's error at exit about the windows the check had destroyed but wx had not yet deleted.
+    assert finished.stderr == ""

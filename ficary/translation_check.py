@@ -232,6 +232,8 @@ def _clashes_in_windows(path: Path):
 
 def _clashes_in_current_language() -> list[alt_letters.Clash]:
     """Build the main window and Preferences, hidden, in the language in use, and return the clashes on every screen."""
+    import wx
+
     from . import gui
     from .preferences import PreferencesDialog
 
@@ -246,6 +248,8 @@ def _clashes_in_current_language() -> list[alt_letters.Clash]:
     finally:
         frame.stop_timers()
         frame.Destroy()
+        # wx deletes a window it was told to destroy at its next idle time, and nothing here runs an event loop to have one, so it gets that time now. Left alive, the windows outlived the program, and on Windows wx printed an error under the report when it found the tab controls' windows still there: 'UnregisterClass' failed with error 0x00000584 (Class still has open windows.).
+        wx.Yield()
     found = []
     for screen in screens:
         found.extend(alt_letters.clashes(screen))
