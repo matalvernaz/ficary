@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+**Claude Code finds its sign-in**
+
+* The Claude Code AI provider said "Not logged in" in the Windows
+  download however the person was signed in to Claude Code. Ficary
+  points its home folder at its own folder, so that BookNLP keeps its
+  files there, and Claude Code, started from Ficary, looked for its
+  sign-in in Ficary's folder and found none. Claude Code is now given
+  the person's own home folder, and finds itself in its installer's
+  folder there too. A first start after updating from an earlier
+  version gets it right as well.
+
 ## 2.22.0 — 2026-12-04
 
 **The reader shows a story as one text**

@@ -172,6 +172,135 @@ def booknlp_home() -> Path:
 
 _env_set = False
 
+# What setup_env moves into the portable folder in a frozen build, and the
+# names it keeps their first values under. A program Ficary starts that
+# must find the person's own files is given them back
+# (:func:`home_variables_for_programs`): Claude Code reads its sign-in
+# from the home folder, and in the portable folder found none, so every
+# request said "Not logged in" (Matt, 2026-12-04). They are kept in the
+# environment and not in this module so that a Ficary started by this
+# one, as an update starts the new version, inherits what was found
+# first instead of taking the moved values for the person's own.
+_HOME_VARIABLES = ("HOME", "USERPROFILE")
+_KEPT_PREFIX = "FICARY_ORIGINAL_"
+_HOME_MOVED = "FICARY_HOME_MOVED"
+HOME_BOOKKEEPING_VARIABLES = (
+    _HOME_MOVED, *(_KEPT_PREFIX + name for name in _HOME_VARIABLES),
+)
+
+
+def _same_folder(path: str, root: Path) -> bool:
+    try:
+        return os.path.normcase(os.path.abspath(path)) == os.path.normcase(
+            os.path.abspath(str(root))
+        )
+    except (OSError, ValueError):
+        return False
+
+
+def _keep_home_variables(root: Path) -> None:
+    """Keep HOME and USERPROFILE as they are, before setup_env moves them.
+
+    Done once in a line of Ficary processes: one started by a Ficary that
+    has kept them already finds the moved values, and the kept ones it
+    inherited stay. A value that is already the portable folder is not
+    kept either: a Ficary from before this was added moved it and kept
+    nothing (the version an update replaces starts the new one), and the
+    person's own folder is then asked of the system instead.
+    """
+    if os.environ.get(_HOME_MOVED) == "1":
+        return
+    for name in _HOME_VARIABLES:
+        value = os.environ.get(name)
+        if value and not _same_folder(value, root):
+            os.environ[_KEPT_PREFIX + name] = value
+    os.environ[_HOME_MOVED] = "1"
+
+
+def _windows_profile_folder() -> str | None:
+    """The person's own folder as Windows knows it (its "Profile" known
+    folder), whatever USERPROFILE says. None when Windows won't say."""
+    try:
+        import ctypes
+        import uuid
+        from ctypes import wintypes
+
+        class GUID(ctypes.Structure):
+            _fields_ = [
+                ("Data1", wintypes.DWORD),
+                ("Data2", wintypes.WORD),
+                ("Data3", wintypes.WORD),
+                ("Data4", ctypes.c_ubyte * 8),
+            ]
+
+        profile = GUID.from_buffer_copy(
+            uuid.UUID("5E6C858F-0E22-4760-9AFE-EA3317B67173").bytes_le
+        )
+        shell32 = ctypes.WinDLL("shell32")
+        ole32 = ctypes.WinDLL("ole32")
+        shell32.SHGetKnownFolderPath.argtypes = [
+            ctypes.POINTER(GUID), wintypes.DWORD, wintypes.HANDLE,
+            ctypes.POINTER(ctypes.c_void_p),
+        ]
+        shell32.SHGetKnownFolderPath.restype = ctypes.c_long
+        ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+        ole32.CoTaskMemFree.restype = None
+        found = ctypes.c_void_p()
+        failed = shell32.SHGetKnownFolderPath(ctypes.byref(profile), 0, None, ctypes.byref(found))
+        try:
+            if failed or not found.value:
+                return None
+            return ctypes.wstring_at(found.value) or None
+        finally:
+            # Freed whether or not the call worked, as its manual asks.
+            ole32.CoTaskMemFree(found)
+    except Exception:  # noqa: BLE001 - the caller manages without it
+        _logger.debug("Windows would not say where the profile folder is", exc_info=True)
+        return None
+
+
+def _home_from_the_system() -> str | None:
+    """The person's own home folder from the system, not the environment."""
+    if sys.platform == "win32":
+        return _windows_profile_folder()
+    try:
+        import pwd
+
+        return pwd.getpwuid(os.getuid()).pw_dir or None
+    except (ImportError, KeyError, OSError):
+        return None
+
+
+def home_variables_for_programs(environment=None) -> dict[str, str | None]:
+    """HOME and USERPROFILE as they were before setup_env moved them, for
+    a program Ficary starts that must find the person's own files.
+
+    Empty when they were not moved (any build but a frozen one). Otherwise
+    a value for each: the one kept, or None to leave it unset, as it was.
+    Where nothing was kept for the one this system's programs read the
+    home folder from (USERPROFILE on Windows, HOME elsewhere), the folder
+    is asked of the system. ``environment`` is the one to read, by
+    default this process's.
+    """
+    if environment is None:
+        environment = os.environ
+    if environment.get(_HOME_MOVED) != "1":
+        return {}
+    values: dict[str, str | None] = {
+        name: environment.get(_KEPT_PREFIX + name) or None for name in _HOME_VARIABLES
+    }
+    own = "USERPROFILE" if sys.platform == "win32" else "HOME"
+    if values[own] is None:
+        values[own] = _home_from_the_system()
+    return values
+
+
+def real_home() -> Path:
+    """The person's own home folder, wherever setup_env has pointed ``~``."""
+    own = "USERPROFILE" if sys.platform == "win32" else "HOME"
+    value = home_variables_for_programs().get(own)
+    return Path(value) if value else Path.home()
+
 
 def setup_env() -> None:
     """Create subdirs and redirect ``HOME``/``USERPROFILE`` so libraries
@@ -211,7 +340,9 @@ def setup_env() -> None:
         # BookNLP's model loader does os.path.expanduser("~/booknlp_models").
         # On Windows that checks USERPROFILE first, HOMEDRIVE+HOMEPATH
         # second, HOME last; on POSIX it checks HOME. Set both so the
-        # override works on every platform we might run on.
+        # override works on every platform we might run on. What they
+        # were is kept first, for programs that need the real ones.
+        _keep_home_variables(root)
         home_str = str(root)
         os.environ["HOME"] = home_str
         if sys.platform == "win32":

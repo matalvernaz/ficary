@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
 
+from . import portable
 from .attribution import (
     _LLM_STATUSES_THAT_REPEAT,
     LLMProbeResult,
@@ -260,7 +261,18 @@ class Answer:
 
 
 def _home_folder() -> Path:
-    return Path.home()
+    """The person's own home folder. Not ``Path.home()``, which in the
+    packaged app is Ficary's own folder (see ``portable.setup_env``)."""
+    return portable.real_home()
+
+
+def _expanded(setting: str) -> Path:
+    """A path from the settings, with a leading ``~`` read as the person's
+    own home folder for the same reason."""
+    path = Path(setting)
+    if path.parts and path.parts[0] == "~":
+        return _home_folder().joinpath(*path.parts[1:])
+    return path.expanduser()
 
 
 def program_file_names(name: str, platform: str | None = None) -> list[str]:
@@ -388,7 +400,7 @@ def find_program(setting: str | None = None, platform: str | None = None) -> str
     try:
         if not wanted:
             return _find_in_folders(PROGRAM_NAME, _search_folders(platform), platform)
-        path = Path(wanted).expanduser()
+        path = _expanded(wanted)
         if path.parent == Path("."):
             # A plain name of the person's choosing.
             return _find_in_folders(wanted, _search_folders(platform), platform)
@@ -408,8 +420,8 @@ def _batch_file_found(setting: str | None, platform: str | None = None) -> str |
         return None
     wanted = _named_in_settings(setting)
     try:
-        if wanted and Path(wanted).expanduser().parent != Path("."):
-            path = Path(wanted).expanduser()
+        if wanted and _expanded(wanted).parent != Path("."):
+            path = _expanded(wanted)
             folders, name = [path.parent], path.name
         else:
             folders, name = _search_folders(platform), wanted or PROGRAM_NAME
@@ -453,16 +465,28 @@ def child_environment(environment: Mapping[str, str] | None = None) -> dict[str,
     """The environment the program is started with: this one, without
     anything that would send the request somewhere other than the plan, and
     without the session Ficary may have been started from.
+
+    The home folder is the person's own. The packaged app points HOME and
+    USERPROFILE at its own folder (``portable.setup_env``), and Claude
+    Code, which keeps its sign-in in the home folder, found none there:
+    every request said "Not logged in" while the person was signed in.
     """
     if environment is None:
         environment = os.environ
-    left_out = set(_MODE_VARIABLES) | set(_SESSION_VARIABLES)
+    home = portable.home_variables_for_programs(environment)
+    left_out = (
+        set(_MODE_VARIABLES) | set(_SESSION_VARIABLES)
+        | set(home) | set(portable.HOME_BOOKKEEPING_VARIABLES)
+    )
     kept = {}
     for name, value in environment.items():
         upper = name.upper()
         if upper in left_out or upper.startswith(_REDIRECTING_PREFIXES):
             continue
         kept[name] = value
+    for name, value in home.items():
+        if value:
+            kept[name] = value
     return kept
 
 

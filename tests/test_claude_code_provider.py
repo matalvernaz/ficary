@@ -348,6 +348,29 @@ class TestTheEnvironment:
         around["HOME"] = "/home/someone"
         assert claude_code.child_environment(around) == {"HOME": "/home/someone"}
 
+    def test_the_home_folder_the_packaged_app_moved_is_put_back(self, monkeypatch):
+        """The packaged app points HOME and USERPROFILE at its own folder. Claude Code looked there for its sign-in, found none, and said "Not logged in" while the person was signed in (Matt, 2026-12-04)."""
+        monkeypatch.setattr(sys, "platform", "win32")
+        around = {
+            "FICARY_HOME_MOVED": "1",
+            "FICARY_ORIGINAL_USERPROFILE": r"C:\Users\someone",
+            "USERPROFILE": r"C:\ficary",
+            "HOME": r"C:\ficary",
+            "PATH": "x",
+        }
+        assert claude_code.child_environment(around) == {"USERPROFILE": r"C:\Users\someone", "PATH": "x"}
+
+    def test_a_moved_home_is_put_back_whatever_case_its_name_is_in(self, monkeypatch):
+        monkeypatch.setattr(sys, "platform", "win32")
+        around = {
+            "FICARY_HOME_MOVED": "1",
+            "FICARY_ORIGINAL_USERPROFILE": r"C:\Users\someone",
+            "FICARY_ORIGINAL_HOME": r"D:\home",
+            "UserProfile": r"C:\ficary",
+            "Home": r"C:\ficary",
+        }
+        assert claude_code.child_environment(around) == {"USERPROFILE": r"C:\Users\someone", "HOME": r"D:\home"}
+
     def test_names_are_matched_whatever_their_case(self):
         """Windows gives the names in capitals whatever case they were set in; elsewhere a name can be in any case."""
         assert claude_code.child_environment({"Anthropic_Api_Key": "k", "claude_code_use_bedrock": "1", "Path": "x"}) == {"Path": "x"}
@@ -581,6 +604,20 @@ class TestFindingTheProgram:
         """A program started from the desktop on macOS gets a short search path without the person's own folders on it."""
         program = place_program(nowhere / ".local" / "bin")
         assert claude_code.find_program("") == str(program)
+
+    def test_the_installers_folder_is_in_the_persons_own_home(self, tmp_path, monkeypatch):
+        """Not in the folder the packaged app points ``~`` at, nor ``~`` in a path in the settings."""
+        own, moved = tmp_path / "own", tmp_path / "ficary"
+        name = "USERPROFILE" if sys.platform == "win32" else "HOME"
+        monkeypatch.setenv(name, str(moved))
+        monkeypatch.setenv("FICARY_HOME_MOVED", "1")
+        monkeypatch.setenv("FICARY_ORIGINAL_" + name, str(own))
+        monkeypatch.setenv("PATH", "")
+        monkeypatch.delenv("APPDATA", raising=False)
+        program = place_program(own / ".local" / "bin")
+        place_program(moved / ".local" / "bin")
+        assert claude_code.find_program("") == str(program)
+        assert claude_code.find_program("~/.local/bin/" + program.name) == str(program)
 
     def test_the_search_path_comes_before_the_installers_folder(self, nowhere, tmp_path, monkeypatch):
         place_program(nowhere / ".local" / "bin")
