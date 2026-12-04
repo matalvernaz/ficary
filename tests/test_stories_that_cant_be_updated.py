@@ -202,7 +202,7 @@ class TestWhichFailuresAreNoted:
         )]
 
     def test_a_series_book_saved_by_another_program(self, tmp_path, monkeypatch):
-        """Matt's three: "No ficary chapter blocks found in The Land Girl.html"."""
+        """As three in Matt's library: "No ficary chapter blocks found in Ruth.html"."""
         site = made_up_series(3)
         book = tmp_path / "Ruth.html"
         book.write_text("<html><body><h1>Ruth</h1><p>Saved by another program.</p></body></html>", encoding="utf-8")
