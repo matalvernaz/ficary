@@ -179,8 +179,15 @@ jobs:
         # a full ffmpeg on a development machine and fails here. This
         # step is what keeps such a build from being released.
         # PyInstaller signs every program it bundles again, so the
-        # bundle's copies are held to the vendored ones with the
-        # signatures taken off both.
+        # bundle's copies are held to the vendored ones apart from their
+        # signatures: every byte before the signature, with the three
+        # fields that hold its size set aside. Taking the signatures off
+        # with codesign and comparing what was left is not enough:
+        # macOS 27's codesign writes a smaller signature than the one the
+        # vendored programs carry, and codesign --remove-signature leaves
+        # the size of the segment that held it as it was (found building
+        # 2.22.0 on a Mac running macOS 27; the programs were the same).
+        # tests/test_mac_build_compares_programs.py tries the comparison.
         run: |
           set -e
           program="$(find dist/ficary.app -name ffmpeg -type f | head -n 1)"
@@ -189,11 +196,38 @@ jobs:
             exit 1
           fi
           bundled="$(dirname "$program")"
+          cat > "$RUNNER_TEMP/same_program.py" <<'PYTHON'
+          """Exits 0 when two 64-bit Mach-O programs are the same apart from their code signatures, and 1 when they are not."""
+          import struct
+          import sys
+
+          SEGMENT_64 = 0x19
+          CODE_SIGNATURE = 0x1D
+
+
+          def without_signature(path):
+              """The program's bytes before its signature, with the __LINKEDIT segment's sizes and the signature's size zeroed."""
+              data = bytearray(open(path, "rb").read())
+              if struct.unpack_from("<I", data, 0)[0] != 0xFEEDFACF:
+                  sys.exit(f"{path} is not a 64-bit Mach-O program")
+              offset = 32
+              signature_starts = len(data)
+              for _ in range(struct.unpack_from("<I", data, 16)[0]):
+                  command, size = struct.unpack_from("<II", data, offset)
+                  if command == SEGMENT_64 and data[offset + 8:offset + 24].rstrip(b"\0") == b"__LINKEDIT":
+                      struct.pack_into("<Q", data, offset + 32, 0)
+                      struct.pack_into("<Q", data, offset + 48, 0)
+                  if command == CODE_SIGNATURE:
+                      signature_starts = struct.unpack_from("<I", data, offset + 8)[0]
+                      struct.pack_into("<I", data, offset + 12, 0)
+                  offset += size
+              return bytes(data[:signature_starts])
+
+
+          sys.exit(0 if without_signature(sys.argv[1]) == without_signature(sys.argv[2]) else 1)
+          PYTHON
           for name in ffmpeg ffprobe; do
-            cp "$bundled/$name" "$RUNNER_TEMP/bundled-$name"
-            cp "tools/vendor/macos-arm64/$name" "$RUNNER_TEMP/vendored-$name"
-            codesign --remove-signature "$RUNNER_TEMP/bundled-$name" "$RUNNER_TEMP/vendored-$name"
-            if ! cmp -s "$RUNNER_TEMP/bundled-$name" "$RUNNER_TEMP/vendored-$name"; then
+            if ! python "$RUNNER_TEMP/same_program.py" "$bundled/$name" "tools/vendor/macos-arm64/$name"; then
               echo "::error::$name in the bundle is not the file in tools/vendor/macos-arm64, signatures aside."
               exit 1
             fi

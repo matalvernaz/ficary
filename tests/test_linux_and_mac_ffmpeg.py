@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from .test_mac_build_compares_programs import a_program
 from .test_windows_build_contents import (
     HOW_TO_VENDOR,
     RELEASE_ONLY,
@@ -93,29 +94,36 @@ def sha256_of(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def a_made_up(download, program, copy):
+    """A made-up program for run_the_jobs_step, the vendored copy or the bundle's. On Linux it is the text alone: PyInstaller bundles a program as it is. On the Mac it is a Mach-O program around the text, and the two copies carry different signatures: PyInstaller signs every program it bundles again, and on macOS 27 codesign writes a smaller signature than the pair carries."""
+    if download is not MAC:
+        return program.encode()
+    signature = b"\x11" * 34736 if copy == "vendored" else b"\x22" * 16752
+    return a_program(program.encode() * 64, signature)
+
+
 def run_the_jobs_step(download, tmp_path, odd_one_out):
-    """Runs the jobs step's own script the way the build machine runs a step, in a made-up checkout whose bundle holds a pair that is the vendored one except for odd_one_out (None, "ffmpeg" or "ffprobe"). python and codesign are stand-ins: python writes down what it was asked to do and in which folder, codesign does nothing. Returns the exit status, the step's output, python's notes as (FICARY_FFMPEG_FOLDER, arguments) pairs, the checkout, and the folder in the bundle that holds the pair."""
+    """Runs the jobs step's own script the way the build machine runs a step, in a made-up checkout whose bundle holds a pair that is the vendored one except for odd_one_out (None, "ffmpeg" or "ffprobe"), signed again on the Mac as PyInstaller leaves it (a_made_up). python is a stand-in that writes down what it was asked to do and in which folder. Asked to run a module (pip, pytest), that is all it does; a script it hands to the Python running these tests, so the Mac step's comparison of the two copies runs for real. Returns the exit status, the step's output, python's notes as (FICARY_FFMPEG_FOLDER, arguments) pairs, the checkout, and the folder in the bundle that holds the pair."""
     checkout = tmp_path / "checkout"
     vendored = checkout / "tools" / "vendor" / download.target
     in_the_bundle = checkout / download.bundle / "_internal"
     vendored.mkdir(parents=True)
     in_the_bundle.mkdir(parents=True)
     for name in PROGRAMS:
-        (vendored / name).write_bytes(f"the vendored {name}\n".encode())
+        (vendored / name).write_bytes(a_made_up(download, f"the vendored {name}\n", "vendored"))
         bundled = f"some other {name}\n" if name == odd_one_out else f"the vendored {name}\n"
-        (in_the_bundle / name).write_bytes(bundled.encode())
+        (in_the_bundle / name).write_bytes(a_made_up(download, bundled, "bundled"))
     stand_ins = tmp_path / "stand-ins"
     stand_ins.mkdir()
     notes = tmp_path / "python-was-asked"
-    (stand_ins / "python").write_text('#!/bin/bash\nprintf \'%s\\t%s\\n\' "${FICARY_FFMPEG_FOLDER-}" "$*" >> "$PYTHON_NOTES"\n', encoding="utf-8")
-    (stand_ins / "codesign").write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
-    for stand_in in stand_ins.iterdir():
-        stand_in.chmod(0o755)
+    python = stand_ins / "python"
+    python.write_text('#!/bin/bash\nprintf \'%s\\t%s\\n\' "${FICARY_FFMPEG_FOLDER-}" "$*" >> "$PYTHON_NOTES"\nif [ "${1-}" != "-m" ]; then\n\texec "$REAL_PYTHON" "$@"\nfi\n', encoding="utf-8")
+    python.chmod(0o755)
     runner_temp = tmp_path / "runner-temp"
     runner_temp.mkdir()
     script = tmp_path / "step.sh"
     script.write_text(step_named(build_steps(download), JOBS_STEP, download.workflow)["run"], encoding="utf-8")
-    environment = dict(os.environ, PATH=f"{stand_ins}{os.pathsep}{os.environ.get('PATH', '')}", RUNNER_TEMP=str(runner_temp), PYTHON_NOTES=str(notes))
+    environment = dict(os.environ, PATH=f"{stand_ins}{os.pathsep}{os.environ.get('PATH', '')}", RUNNER_TEMP=str(runner_temp), PYTHON_NOTES=str(notes), REAL_PYTHON=sys.executable)
     environment.pop("FICARY_FFMPEG_FOLDER", None)
     # A step with no shell of its own runs as "bash -e {0}" on GitHub's Linux and Mac machines.
     result = subprocess.run(["bash", "-e", str(script)], cwd=checkout, env=environment, capture_output=True, text=True, timeout=60, check=False)
@@ -249,7 +257,8 @@ class TestTheBuildPacksAndChecksIt:
         """Before the jobs, so a bundle that is not what was pinned is never tested, called good and packed."""
         status, output, asked, checkout, in_the_bundle = run_the_jobs_step(download, tmp_path, odd_one_out=odd_one_out)
         assert status != 0, f"the step in {download.workflow} went on with another {odd_one_out} in the bundle:\n{output}"
-        assert not [arguments for folder, arguments in asked if "pytest" in arguments], f"the step in {download.workflow} ran the jobs with another {odd_one_out} in the bundle"
+        # Not "pytest" anywhere in what python was asked: pytest's own temporary folders, where the step's scripts are written, have it in their names.
+        assert not [arguments for folder, arguments in asked if arguments.startswith("-m pytest")], f"the step in {download.workflow} ran the jobs with another {odd_one_out} in the bundle"
 
 
 @pytest.mark.parametrize("download", DOWNLOADS)
