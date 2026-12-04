@@ -1698,6 +1698,12 @@ class LibraryPanel(wx.Panel):
             return False
         try:
             taken = wx.TheClipboard.SetData(wx.TextDataObject(text))
+            if taken:
+                # Hands the text over now: otherwise wx on Windows takes it
+                # back as Ficary closes, and a path or link copied to paste
+                # after closing it is gone
+                # (tests/test_copies_outlast_ficary_on_windows.py).
+                wx.TheClipboard.Flush()
         finally:
             wx.TheClipboard.Close()
         if not taken:

@@ -80,6 +80,9 @@
   which now shows the key.
 * The Details box says how many chapters the story's file holds.
 * Re-export keeps the story's summary. The new file had none.
+* On Windows, a path or link copied with Copy Path or Copy Link in a
+  story's menu was gone from the clipboard once Ficary closed. It
+  stays there now.
 * With a saved Webnovel sign-in, a library update asked Webnovel about
   every locked chapter of a book in turn, about 45 minutes for a book
   with 3,190 paid chapters, while the rest of the update looked

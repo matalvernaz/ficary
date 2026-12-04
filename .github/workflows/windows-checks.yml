@@ -71,11 +71,11 @@ jobs:
           DISPLAY: windows
         run: python -m pytest tests/test_claude_code_provider.py -v
 
-      - name: Story list and story menu tests
+      - name: Story list and story menu tests, and copies outlasting the program
         if: success() || failure()
         env:
           DISPLAY: windows
-        run: python -m pytest tests/test_library_story_menu.py tests/test_library_browser.py tests/test_word_count_in_library.py tests/test_rescan_keeps_what_it_cannot_see.py -v
+        run: python -m pytest tests/test_library_story_menu.py tests/test_library_browser.py tests/test_word_count_in_library.py tests/test_rescan_keeps_what_it_cannot_see.py tests/test_copies_outlast_ficary_on_windows.py -v
 
       - name: Search window tests
         if: success() || failure()
