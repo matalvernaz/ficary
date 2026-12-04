@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.22.1 — 2026-12-04
 
 **Claude Code finds its sign-in**
 
