@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.22.0 — 2026-12-04
 
 **The reader shows a story as one text**
 
