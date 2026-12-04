@@ -297,7 +297,7 @@ def test_browser_sorting(wx_app, monkeypatch, tmp_path):
         assert [r.title for r in frame._visible] == ["Spicy", "Two", "One"]
         # Details show the date part of when the story was added. It
         # is no longer a column of the list.
-        assert "Added: 2026-07-09" in frame._summary_text(frame._visible[0])
+        assert "Added: 2026-07-09" in frame._details_text(frame._visible[0])
 
         # Header click on Author sorts ascending by author (A, B, C).
         class _FakeColEvent:
@@ -398,7 +398,7 @@ def test_browser_rows_missing_added_at_sort_last_on_newest(wx_app, monkeypatch, 
         frame._on_sort_choice(None)
         assert [r.title for r in frame._visible] == ["Dated", "Undated"]
         # An undated story's Details say so, with no made-up date.
-        assert "Added: (unknown)" in frame._summary_text(frame._visible[1])
+        assert "Added: (unknown)" in frame._details_text(frame._visible[1])
     finally:
         frame.Destroy()
         parent.Destroy()
@@ -530,7 +530,7 @@ def test_reload_keeps_the_selected_row_and_edits_cells_in_place(
         assert frame.list_ctrl.GetFirstSelected() == idx_two
         assert frame.list_ctrl.GetFocusedItem() == idx_two
         assert frame.list_ctrl.GetItemText(idx_two, 3) == "2026-09-16"
-        assert "Story updated: 2026-09-16" in frame.summary_ctrl.GetValue()
+        assert "Story updated: 2026-09-16" in frame.details_ctrl.GetValue()
     finally:
         frame.Destroy()
         parent.Destroy()
@@ -564,7 +564,7 @@ def test_reload_that_changes_the_rows_still_keeps_the_selection(
         selected = frame.list_ctrl.GetFirstSelected()
         assert frame._visible[selected].title == "Two"
         assert frame.list_ctrl.GetFocusedItem() == selected
-        assert "Title: Two" in frame.summary_ctrl.GetValue()
+        assert "Title: Two" in frame.details_ctrl.GetValue()
     finally:
         frame.Destroy()
         parent.Destroy()
@@ -585,13 +585,62 @@ def test_refresh_soon_coalesces_a_burst_into_one_reload(
     frame = LibraryBrowserFrame(parent, _StubPrefs(str(adult_root)))
     try:
         reloads = []
-        monkeypatch.setattr(frame.panel, "reload", lambda: reloads.append(1))
+        monkeypatch.setattr(frame.panel, "reload", lambda keep_order=False: reloads.append(keep_order))
         for _ in range(3):
             frame.refresh_soon()
         assert reloads == [], "debounced: nothing runs synchronously"
         assert frame.flush_pending_refresh() is True
-        assert reloads == [1]
+        assert reloads == [False]
         assert frame.flush_pending_refresh() is False
+    finally:
+        frame.Destroy()
+        parent.Destroy()
+
+
+def test_a_refresh_keeps_the_order_only_when_every_request_asked_it_to(
+    wx_app, monkeypatch, tmp_path,
+):
+    """A story a running update saved asks for the list's order to be kept (LibraryPanel.refresh_soon); a download finishing at the same moment asks for it sorted, and gets that."""
+    from ficary.library.browser import LibraryBrowserFrame
+
+    main_root = tmp_path / "lib"
+    adult_root = tmp_path / "adult"
+    main_root.mkdir()
+    adult_root.mkdir()
+    _install_index(monkeypatch, main_root, adult_root)
+
+    parent = wx.Frame(None)
+    frame = LibraryBrowserFrame(parent, _StubPrefs(str(adult_root)))
+    try:
+        reloads = []
+        monkeypatch.setattr(frame.panel, "reload", lambda keep_order=False: reloads.append(keep_order))
+        frame.refresh_soon(keep_order=True)
+        frame.refresh_soon(keep_order=True)
+        frame.flush_pending_refresh()
+        for asked in (True, False, True):
+            frame.refresh_soon(keep_order=asked)
+        frame.flush_pending_refresh()
+        frame.refresh_soon(keep_order=True)
+        frame.flush_pending_refresh()
+        assert reloads == [True, False, True]
+        # And when the timer runs it, rather than a flush. On Windows a
+        # timer goes off only while an event loop runs (tests/test_tabs.py's
+        # run_event_loop).
+        import time
+
+        frame.refresh_soon(keep_order=True)
+        loop = wx.GUIEventLoop()
+        running = wx.EventLoopActivator(loop)
+        try:
+            end = time.monotonic() + 5
+            while len(reloads) < 4 and time.monotonic() < end:
+                while loop.Pending() and time.monotonic() < end:
+                    loop.Dispatch()
+                loop.ProcessIdle()
+                time.sleep(0.02)
+        finally:
+            del running
+        assert reloads == [True, False, True, True]
     finally:
         frame.Destroy()
         parent.Destroy()
@@ -640,12 +689,12 @@ def test_details_are_only_rewritten_when_they_change(
     frame = LibraryBrowserFrame(parent, _StubPrefs(str(adult_root)))
     try:
         row = _select_by_title(frame, "Two")
-        frame._update_summary(row)
+        frame._update_details(row)
         writes = []
         monkeypatch.setattr(
-            frame.summary_ctrl, "SetValue", lambda text: writes.append(text),
+            frame.details_ctrl, "SetValue", lambda text: writes.append(text),
         )
-        frame._update_summary(row)
+        frame._update_details(row)
         assert writes == []
     finally:
         frame.Destroy()

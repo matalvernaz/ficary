@@ -2332,6 +2332,14 @@ class MainFrame(wx.Frame):
                 "brings the list up to date with them.",
             ),
         }.get(job, ("Library job in progress", "A library job is still running.\n\nClose Ficary and stop it?"))
+        # What it is busy with, from the status bar. With every story
+        # but one finished, an update looked done while it went on for
+        # most of an hour with one long story, and the question gave no
+        # hint of which (Matt, 2026-12-04).
+        doing_now = activity.doing_now()
+        if doing_now:
+            first_line, rest = body.split("\n\n", 1)
+            body = f"{first_line}\n\n{doing_now}\n\n{rest}"
         dlg = wx.RichMessageDialog(
             self, body, title,
             style=wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
@@ -4455,17 +4463,18 @@ class MainFrame(wx.Frame):
         except Exception:
             logger.debug("auto-index after download failed", exc_info=True)
 
-    def _refresh_library_panel(self):
+    def _refresh_library_panel(self, *, keep_order=False):
         """Ask the embedded library list to reload from the index soon.
 
         Main-thread only; no-op if the panel isn't up yet (early
         startup). Requests within a few hundred milliseconds collapse
         into one reload: concurrent per-site downloads finish in bursts,
-        and each used to trigger its own full rebuild of the list."""
+        and each used to trigger its own full rebuild of the list.
+        ``keep_order``: see ``LibraryPanel.refresh_soon``."""
         panel = getattr(self, "library_panel", None)
         if panel is not None:
             try:
-                panel.refresh_soon()
+                panel.refresh_soon(keep_order=keep_order)
             except Exception:
                 logger.debug("library panel refresh failed", exc_info=True)
 

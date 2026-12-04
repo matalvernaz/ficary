@@ -246,17 +246,36 @@ class _Library:
         self.list.GetEventHandler().ProcessEvent(event)
 
     def press_key(self, key_code: int, *, shift: bool = False, control: bool = False, alt: bool = False) -> bool:
-        """What the list is sent for a key pressed on a story, with
-        whatever was held at the time. Returns whether the key was left
-        for the list to deal with itself."""
-        event = wx.KeyEvent(wx.wxEVT_KEY_DOWN)
-        event.SetEventObject(self.list)
-        event.SetId(self.list.GetId())
-        event.SetKeyCode(key_code)
-        event.SetShiftDown(shift)
-        event.SetControlDown(control)
-        event.SetAltDown(alt)
-        return not self.list.GetEventHandler().ProcessEvent(event)
+        """What a key pressed on a story sends, with whatever was held at
+        the time. Returns whether nothing in Ficary took the key.
+
+        Every platform sends the key hook first (EVT_CHAR_HOOK), and the
+        key itself only if nothing took the hook. Modelled on Windows,
+        the strictest: there the list keeps Enter for itself only when
+        nothing is held with it, so Enter with Shift or Ctrl held never
+        reaches the list's own key handler (the window's dialog keys
+        take it). GTK sends it on, so a handler waiting for it there
+        passed here, and did nothing on Windows, until the Windows
+        checks pressed Shift+Enter for real (2026-12-04).
+
+        Before wxPython 4.3 an event made here says whatever was in
+        memory when asked whether it is a held key repeating. The list
+        asks on Windows only (KEY_REPEATS_ARE_MARKED), and the Windows
+        checks install 4.3 or later."""
+        is_enter = key_code in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER)
+        for event_type in (wx.wxEVT_CHAR_HOOK, wx.wxEVT_KEY_DOWN):
+            if event_type == wx.wxEVT_KEY_DOWN and is_enter and (shift or control):
+                return True
+            event = wx.KeyEvent(event_type)
+            event.SetEventObject(self.list)
+            event.SetId(self.list.GetId())
+            event.SetKeyCode(key_code)
+            event.SetShiftDown(shift)
+            event.SetControlDown(control)
+            event.SetAltDown(alt)
+            if self.list.GetEventHandler().ProcessEvent(event):
+                return False
+        return True
 
     def press_story_actions(self) -> None:
         """What the Story Actions button raises when it is pressed."""
@@ -319,12 +338,13 @@ def _menu_labels(panel, row) -> list:
 def test_a_storys_menu_holds_what_can_be_done_to_it_in_order(library):
     assert _menu_labels(library.panel, library.row("Charlie")) == [
         "&Open in Reader",
+        "Speak &Summary\tAlt+Enter",
         "Check for &Updates",
         "Update with Fres&h Copy",
         "Re-&export...",
         None,
         "Open Containing &Folder",
-        "Open in Default Progra&m",
+        "Open in Default Progra&m\tShift+Enter",
         "Open Story Page in Bro&wser",
         "Author's Fa&vourites...",
         None,
@@ -346,11 +366,12 @@ def test_a_plain_text_story_is_offered_neither_the_reader_nor_re_export(
     library = _Library(monkeypatch, tmp_path, plain_text="Bravo")
     try:
         assert _menu_labels(library.panel, library.row("Bravo")) == [
+            "Speak &Summary\tAlt+Enter",
             "Check for &Updates",
             "Update with Fres&h Copy",
             None,
             "Open Containing &Folder",
-            "Open in Default Progra&m",
+            "Open in Default Progra&m\tShift+Enter",
             "Open Story Page in Bro&wser",
             "Author's Fa&vourites...",
             None,
@@ -1352,8 +1373,9 @@ class _KeyPressed:
     """A key event for calling the handler directly, where an error is
     not swallowed on its way out of the list."""
 
-    def __init__(self, key_code: int, *, still_held: bool = False):
+    def __init__(self, key_code: int, *, held: int = wx.MOD_NONE, still_held: bool = False):
         self._key_code = key_code
+        self._held = held
         self._still_held = still_held
         self.left_to_the_list = False
 
@@ -1361,7 +1383,10 @@ class _KeyPressed:
         return self._key_code
 
     def HasAnyModifiers(self) -> bool:
-        return False
+        return self._held != wx.MOD_NONE
+
+    def GetModifiers(self) -> int:
+        return self._held
 
     def IsAutoRepeat(self) -> bool:
         return self._still_held
@@ -1663,7 +1688,7 @@ def test_details_hold_the_word_count_and_what_left_the_columns(library):
     library.entry("Bravo")["added_at"] = "2026-07-01T00:00:00Z"
     library.panel.reload()
 
-    details = library.panel._summary_text(library.row("Bravo")).splitlines()
+    details = library.panel._details_text(library.row("Bravo")).splitlines()
 
     assert "Words: 36,000" in details
     assert "Format: epub" in details
@@ -1681,7 +1706,7 @@ def test_a_word_count_that_is_not_a_number_is_not_shown(library, on_record):
     library.entry("Bravo")["word_count"] = on_record
     library.panel.reload()
 
-    details = library.panel._summary_text(library.row("Bravo")).splitlines()
+    details = library.panel._details_text(library.row("Bravo")).splitlines()
 
     assert NOT_READ_YET in details
 
@@ -1689,7 +1714,7 @@ def test_a_word_count_that_is_not_a_number_is_not_shown(library, on_record):
 def test_a_story_indexed_before_counts_were_kept_says_how_to_get_one(library):
     assert "word_count" not in library.entry("Bravo")
 
-    details = library.panel._summary_text(library.row("Bravo")).splitlines()
+    details = library.panel._details_text(library.row("Bravo")).splitlines()
 
     assert NOT_READ_YET in details
 
@@ -1700,23 +1725,25 @@ def test_a_story_whose_file_gives_no_count_is_not_sent_to_rescan(library):
     library.entry("Bravo")["word_count"] = None
     library.panel.reload()
 
-    details = library.panel._summary_text(library.row("Bravo")).splitlines()
+    details = library.panel._details_text(library.row("Bravo")).splitlines()
 
     assert "Words: (the story's file does not say)" in details
 
 
 def test_the_details_box_is_tall_enough_for_ten_lines_of_text(library):
     """It showed seven and a half of eleven lines. Ten lines of text is
-    all of a story's but the last two, the path and the address, when
-    its title and fandom each fit on one line; a longer one runs on to a
-    second line of the box and pushes the rest down by one."""
+    all of a story's but the last three, when its title and fandom each
+    fit on one line: the date it was updated, which the list's last
+    column shows as well, the path and the address. A longer title or
+    fandom runs on to a second line of the box and pushes the rest down
+    by one."""
     from ficary.library.browser import DETAILS_LINES, DETAILS_LINES_SHOWN
 
-    lines = library.panel._summary_text(library.row("Bravo")).splitlines()
-    box = library.panel.summary_ctrl
+    lines = library.panel._details_text(library.row("Bravo")).splitlines()
+    box = library.panel.details_ctrl
 
     assert len(lines) == DETAILS_LINES
-    assert [line.split(":")[0] for line in lines[DETAILS_LINES_SHOWN:]] == ["File", "Source"]
+    assert [line.split(":")[0] for line in lines[DETAILS_LINES_SHOWN:]] == ["Story updated", "File", "Source"]
     assert box.GetMinSize().height >= DETAILS_LINES_SHOWN * box.GetCharHeight()
 
 
@@ -1726,7 +1753,7 @@ def test_the_details_box_is_tall_enough_for_its_frame_as_well_as_its_lines(libra
     tenth line through. wx says what they take for a box one line tall."""
     from ficary.library.browser import DETAILS_LINES_SHOWN
 
-    box = library.panel.summary_ctrl
+    box = library.panel.details_ctrl
     line_height = box.GetCharHeight()
     frame_takes = box.GetSizeFromTextSize(-1, line_height).height - line_height
 
@@ -1743,7 +1770,7 @@ def test_on_windows_the_tenth_details_line_is_whole_at_the_smallest_height(libra
     the lines it is meant to show ends inside it."""
     from ficary.library.browser import DETAILS_LINES, DETAILS_LINES_SHOWN
 
-    box = library.panel.summary_ctrl
+    box = library.panel.details_ctrl
     box.SetValue("\n".join(f"Line {number}" for number in range(1, DETAILS_LINES + 1)))
     box.SetSize(wx.Size(400, box.GetMinSize().height))
     line_height = box.GetCharHeight()
@@ -1764,11 +1791,14 @@ def test_a_short_window_still_shows_the_details_box_under_the_list(library):
     heading and four stories, and five lines of the Details box."""
     panel = library.panel
     story_list = panel.list_ctrl
-    box = panel.summary_ctrl
+    box = panel.details_ctrl
     row_height = story_list.GetItemRect(0).height
     line_height = box.GetCharHeight()
     # Everything in the panel that is as tall as it is whatever the
-    # window's height: the search row, the two labels, the button row.
+    # window's height: the search row, the line under the list, the
+    # button row. The labels over the Summary and Details boxes are in
+    # the part that stretches, so the panel is a little shorter than all
+    # that adds up to.
     fixed_parts = sum(
         part.CalcMin().height
         for part in panel.GetSizer().GetChildren()
@@ -1780,3 +1810,450 @@ def test_a_short_window_still_shows_the_details_box_under_the_list(library):
 
     assert box.GetSize().height >= 3 * line_height
     assert story_list.GetSize().height >= 4 * row_height
+
+
+# ── The chapter count, and a story saved while an update runs ─────────
+
+
+@pytest.mark.parametrize("on_record, shown", [
+    (12, "Chapters: 12"),
+    (1200, "Chapters: 1,200"),
+    (None, "Chapters: (unknown)"),
+    (True, "Chapters: (unknown)"),
+    (-1, "Chapters: (unknown)"),
+    ("12", "Chapters: (unknown)"),
+])
+def test_the_details_say_how_many_chapters_the_file_holds(library, on_record, shown):
+    """Matt asked (2026-12-04) whether the list has a story's file data right once an update has added chapters; it showed the words and the date, and nowhere the chapters."""
+    library.entry("Bravo")["chapter_count"] = on_record
+    library.panel.reload()
+
+    details = library.panel._details_text(library.row("Bravo")).splitlines()
+
+    assert details[details.index("Words: (not read yet; Library > Rescan Library Folders reads it from the story's file)") + 1] == shown
+
+
+def sort_newest_updated_first(panel):
+    choices = [panel.sort_ctrl.GetString(index) for index in range(panel.sort_ctrl.GetCount())]
+    panel.sort_ctrl.SetSelection(choices.index("Story updated (newest first)"))
+    panel._on_sort_choice(None)
+
+
+def titles_listed(library):
+    return [library.list.GetItemText(index) for index in range(library.list.GetItemCount())]
+
+
+def test_a_story_saved_during_an_update_shows_its_new_data_where_it_is(library, monkeypatch):
+    """Sorted by date, the story would jump to the top, the list would be built again, and the screen reader would read out the row under the cursor once for every story the update saved. While the update runs, the list keeps its order; the story's row and the boxes under the list show what is new."""
+    for day, title in enumerate(_TITLES, start=1):
+        library.entry(title)["story_updated"] = f"2026-11-0{day}"
+    library.panel.reload()
+    sort_newest_updated_first(library.panel)
+    assert titles_listed(library) == ["Echo", "Delta", "Charlie", "Bravo", "Alpha"]
+    library.put_cursor_on("Alpha")
+    rebuilt = []
+    rebuild = library.panel._rebuild_list
+    monkeypatch.setattr(library.panel, "_rebuild_list", lambda visible: (rebuilt.append(True), rebuild(visible)))
+
+    library.entry("Alpha")["story_updated"] = "2026-12-04"
+    library.entry("Alpha")["chapter_count"] = 31
+    library.panel.reload(keep_order=True)
+
+    assert titles_listed(library) == ["Echo", "Delta", "Charlie", "Bravo", "Alpha"]
+    assert rebuilt == []
+    assert library.list.GetItemText(4, 3) == "2026-12-04"
+    assert library.cursor_is_on() == "Alpha"
+    details = library.panel.details_ctrl.GetValue().splitlines()
+    assert "Chapters: 31" in details
+    assert "Story updated: 2026-12-04" in details
+
+
+def test_once_the_update_ends_the_list_is_sorted_again_and_the_cursor_goes_with_its_story(library):
+    for day, title in enumerate(_TITLES, start=1):
+        library.entry(title)["story_updated"] = f"2026-11-0{day}"
+    library.panel.reload()
+    sort_newest_updated_first(library.panel)
+    library.put_cursor_on("Charlie")
+    library.entry("Alpha")["story_updated"] = "2026-12-04"
+    library.panel.reload(keep_order=True)
+
+    library.panel.reload()
+
+    assert titles_listed(library) == ["Alpha", "Echo", "Delta", "Charlie", "Bravo"]
+    assert library.cursor_is_on() == "Charlie"
+
+
+def test_a_story_new_to_the_list_goes_after_the_rest_until_the_update_ends(library):
+    """A download finishing beside the update; its own refresh sorts the list, and one that coalesces with the update's has it sorted."""
+    library.put_cursor_on("Charlie")
+    library.index._library(library.main_root)["stories"]["https://www.fanfiction.net/s/99/"] = {
+        "relpath": "Aardvark - Someone.epub", "title": "Aardvark", "author": "Someone",
+        "fandoms": ["Original"], "format": "epub", "adapter": "ffn",
+    }
+
+    library.panel.reload(keep_order=True)
+
+    assert titles_listed(library) == ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Aardvark"]
+    assert library.cursor_is_on() == "Charlie"
+
+
+# ── The Summary box and Alt+Enter ──────────────────────────────────────
+
+
+TWO_PARAGRAPHS = "Bravo has a secret.\n\nNobody asks what it is."
+
+
+def files_read_from(library, paths) -> list[str]:
+    """The names of the files of this library among ``paths``. The windows of earlier tests are only destroyed once the program is idle, and their timers can read their own stories' files while a test here waits."""
+    return [path.name for path in paths if path.parent == library.main_root]
+
+
+def run_event_loop_until(done, seconds: float = 5.0) -> None:
+    """Run an event loop until ``done()`` or for ``seconds``, so timers go off and calls handed to the main thread are made. On Windows a plain yield does neither while no event loop is running (tests/test_tabs.py's run_event_loop)."""
+    import time
+
+    loop = wx.GUIEventLoop()
+    running = wx.EventLoopActivator(loop)
+    try:
+        ends = time.monotonic() + seconds
+        while time.monotonic() < ends and not done():
+            while loop.Pending() and time.monotonic() < ends:
+                loop.Dispatch()
+            loop.ProcessIdle()
+            wx.GetApp().ProcessPendingEvents()
+            time.sleep(0.02)
+    finally:
+        del running
+
+
+def wait_for_the_summary_box(library, *, not_showing: str, seconds: float = 5.0) -> str:
+    """Let the delayed read and its thread run until the box shows something else."""
+    run_event_loop_until(lambda: library.panel.summary_ctrl.GetValue() != not_showing, seconds)
+    return library.panel.summary_ctrl.GetValue()
+
+
+def test_the_summary_box_shows_the_summary_of_the_story_under_the_cursor(library):
+    from ficary.library.browser import NO_SUMMARY
+
+    library.entry("Bravo")["summary"] = TWO_PARAGRAPHS
+    library.entry("Charlie")["summary"] = ""
+    library.panel.reload()
+
+    library.put_cursor_on("Bravo")
+    assert library.panel.summary_ctrl.GetValue() == TWO_PARAGRAPHS
+    library.put_cursor_on("Charlie")
+    assert library.panel.summary_ctrl.GetValue() == NO_SUMMARY
+
+
+def test_the_summary_box_is_cleared_when_no_story_is_listed(library):
+    library.entry("Bravo")["summary"] = TWO_PARAGRAPHS
+    library.panel.reload()
+    library.put_cursor_on("Bravo")
+
+    library.panel.search_ctrl.SetValue("nothing is called this")
+    library.panel.flush_pending_filter()
+
+    assert library.panel.summary_ctrl.GetValue() == ""
+    assert library.panel.details_ctrl.GetValue() == "No stories match the current filter."
+
+
+def test_a_story_indexed_before_summaries_were_kept_has_its_file_read(library, monkeypatch):
+    """No rescan needed: the file is read once the cursor rests on the story, on a thread of its own."""
+    from ficary.library.browser import READING_SUMMARY
+
+    read = []
+
+    def extract_summary(path):
+        read.append(path)
+        return "Read from the file." if path.name.startswith("Delta") else None
+
+    monkeypatch.setattr("ficary.updater.extract_summary", extract_summary)
+    assert "summary" not in library.entry("Delta")
+
+    library.put_cursor_on("Delta")
+
+    assert library.panel.summary_ctrl.GetValue() == READING_SUMMARY
+    assert wait_for_the_summary_box(library, not_showing=READING_SUMMARY) == "Read from the file."
+    assert files_read_from(library, read) == ["Delta - Someone.epub"]
+
+
+def test_arrowing_past_stories_reads_only_the_one_the_cursor_rests_on(library, monkeypatch):
+    from ficary.library.browser import READING_SUMMARY
+
+    read = []
+    monkeypatch.setattr("ficary.updater.extract_summary", lambda path: read.append(path) or "A summary.")
+
+    for title in ("Alpha", "Bravo", "Charlie", "Delta"):
+        library.put_cursor_on(title)
+
+    assert wait_for_the_summary_box(library, not_showing=READING_SUMMARY) == "A summary."
+    assert files_read_from(library, read) == ["Delta - Someone.epub"]
+
+
+def test_a_summary_read_once_is_not_read_again(library, monkeypatch):
+    from ficary.library.browser import READING_SUMMARY
+
+    monkeypatch.setattr("ficary.updater.extract_summary", lambda path: "Read once.")
+    library.put_cursor_on("Delta")
+    wait_for_the_summary_box(library, not_showing=READING_SUMMARY)
+    library.put_cursor_on("Echo")
+    read_again = []
+    monkeypatch.setattr("ficary.updater.extract_summary", lambda path: read_again.append(path) or "Read twice.")
+
+    library.put_cursor_on("Delta")
+
+    assert library.panel.summary_ctrl.GetValue() == "Read once."
+    assert files_read_from(library, read_again) == []
+
+
+def test_a_summary_that_arrives_after_the_cursor_has_moved_on_is_kept_not_shown(library, monkeypatch):
+    library.entry("Echo")["summary"] = "Echo's own."
+    library.panel.reload()
+    library.put_cursor_on("Echo")
+    delta = library.panel._story_key(library.row("Delta"))
+
+    library.panel._summary_read(delta, "Delta's, late.", True)
+
+    assert library.panel.summary_ctrl.GetValue() == "Echo's own."
+    read_again = []
+    monkeypatch.setattr("ficary.updater.extract_summary", lambda path: read_again.append(path) or "Read twice.")
+    library.put_cursor_on("Delta")
+    assert library.panel.summary_ctrl.GetValue() == "Delta's, late."
+    assert files_read_from(library, read_again) == []
+
+
+def test_a_file_that_is_not_there_says_so_and_is_tried_again_next_time(library, monkeypatch):
+    from ficary.library.browser import NO_FILE_FOR_SUMMARY, READING_SUMMARY
+
+    (library.main_root / "Delta - Someone.epub").unlink()
+    library.put_cursor_on("Delta")
+    assert wait_for_the_summary_box(library, not_showing=READING_SUMMARY) == NO_FILE_FOR_SUMMARY
+    library.put_cursor_on("Echo")
+    (library.main_root / "Delta - Someone.epub").write_text("back again", encoding="utf-8")
+    monkeypatch.setattr("ficary.updater.extract_summary", lambda path: "Found it.")
+
+    library.put_cursor_on("Delta")
+
+    assert wait_for_the_summary_box(library, not_showing=NO_FILE_FOR_SUMMARY) == "Found it."
+
+
+def test_a_refresh_leaves_a_failed_reads_words_in_the_box_while_it_reads_again(library, monkeypatch):
+    """Each story an update saves refreshes the list. The box went back to "Reading" and then to the same words each time, two changes a refresh, and each moves a screen reader's place in the box."""
+    from ficary import updater
+    from ficary.library.browser import NO_FILE_FOR_SUMMARY, READING_SUMMARY
+
+    (library.main_root / "Delta - Someone.epub").unlink()
+    library.put_cursor_on("Delta")
+    assert wait_for_the_summary_box(library, not_showing=READING_SUMMARY) == NO_FILE_FOR_SUMMARY
+    read = []
+    reading = updater.extract_summary
+
+    def counted(path):
+        read.append(path)
+        return reading(path)
+
+    monkeypatch.setattr(updater, "extract_summary", counted)
+    shown = []
+    library.panel.summary_ctrl.Bind(wx.EVT_TEXT, lambda event: shown.append(event.GetString()))
+
+    library.panel.reload(keep_order=True)
+    run_event_loop_until(lambda: False, 1.0)
+
+    assert files_read_from(library, read) == ["Delta - Someone.epub"], "read again"
+    assert shown == []
+    assert library.panel.summary_ctrl.GetValue() == NO_FILE_FOR_SUMMARY
+
+
+def test_alt_enter_says_the_summary_and_opens_nothing(library):
+    library.entry("Bravo")["summary"] = TWO_PARAGRAPHS
+    library.panel.reload()
+    library.put_cursor_on("Bravo")
+
+    left_to_the_list = library.press_key(wx.WXK_RETURN, alt=True)
+
+    assert not left_to_the_list
+    assert library.replied == [TWO_PARAGRAPHS]
+    assert library.opened_in_reader == []
+    assert library.spoken == []
+
+
+def test_alt_enter_on_the_number_pad_says_it_too(library):
+    library.entry("Bravo")["summary"] = TWO_PARAGRAPHS
+    library.panel.reload()
+    library.put_cursor_on("Bravo")
+
+    library.press_key(wx.WXK_NUMPAD_ENTER, alt=True)
+
+    assert library.replied == [TWO_PARAGRAPHS]
+
+
+def test_alt_enter_says_a_story_has_no_summary_rather_than_nothing(library):
+    from ficary.library.browser import NO_SUMMARY
+
+    library.entry("Charlie")["summary"] = ""
+    library.panel.reload()
+    library.put_cursor_on("Charlie")
+
+    library.press_key(wx.WXK_RETURN, alt=True)
+
+    assert library.replied == [NO_SUMMARY]
+
+
+def test_alt_enter_reads_the_file_at_once_when_the_summary_is_not_on_record(library, monkeypatch):
+    """Asked for, so not put off: said straight away, and shown in the box too."""
+    monkeypatch.setattr("ficary.updater.extract_summary", lambda path: f"From {path.name}.")
+    library.put_cursor_on("Delta")
+
+    library.press_key(wx.WXK_RETURN, alt=True)
+
+    assert library.replied == ["From Delta - Someone.epub."]
+    assert library.panel.summary_ctrl.GetValue() == "From Delta - Someone.epub."
+
+
+@pytest.mark.parametrize("held", [
+    {},
+    {"control": True, "alt": True},
+    {"shift": True, "alt": True},
+])
+def test_enter_without_alt_alone_is_left_to_the_list(library, held):
+    library.entry("Bravo")["summary"] = TWO_PARAGRAPHS
+    library.panel.reload()
+    library.put_cursor_on("Bravo")
+
+    assert library.press_key(wx.WXK_RETURN, **held)
+    assert library.replied == []
+
+
+def test_the_storys_menu_says_its_summary(library):
+    library.entry("Charlie")["summary"] = "Charlie's summary."
+    library.panel.reload()
+    library.put_cursor_on("Charlie")
+    library.choose = "Speak &Summary\tAlt+Enter"
+
+    library.press_story_actions()
+
+    assert library.replied == ["Charlie's summary."]
+
+
+
+# ── Shift+Enter ────────────────────────────────────────────────────────
+
+
+def test_shift_enter_opens_the_story_in_the_default_program_and_not_the_reader(library, monkeypatch):
+    """Matt, 2026-12-04: "should we have shift+enter or something like that as a hotkey to open books in the default program? It could be linked to the context menu item." """
+    from ficary.library import browser
+
+    handed_over = []
+    monkeypatch.setattr(browser, "open_in_default_program", handed_over.append)
+    library.put_cursor_on("Charlie")
+
+    left_to_the_list = library.press_key(wx.WXK_RETURN, shift=True)
+
+    assert not left_to_the_list
+    assert handed_over == [library.main_root / "Charlie - Someone.epub"]
+    assert library.opened_in_reader == []
+
+
+def test_shift_enter_on_the_number_pad_opens_it_too(library, monkeypatch):
+    from ficary.library import browser
+
+    handed_over = []
+    monkeypatch.setattr(browser, "open_in_default_program", handed_over.append)
+    library.put_cursor_on("Charlie")
+
+    library.press_key(wx.WXK_NUMPAD_ENTER, shift=True)
+
+    assert handed_over == [library.main_root / "Charlie - Someone.epub"]
+
+
+@pytest.mark.parametrize("held", [
+    {"control": True, "shift": True},
+    {"shift": True, "alt": True},
+])
+def test_shift_enter_with_more_held_is_left_to_the_list(library, monkeypatch, held):
+    from ficary.library import browser
+
+    handed_over = []
+    monkeypatch.setattr(browser, "open_in_default_program", handed_over.append)
+    library.put_cursor_on("Charlie")
+
+    assert library.press_key(wx.WXK_RETURN, **held)
+    assert handed_over == []
+    assert library.replied == []
+
+
+@pytest.mark.parametrize("held", [wx.MOD_SHIFT, wx.MOD_ALT])
+def test_a_held_shift_or_alt_enter_acts_once_where_wx_marks_a_held_key(library, monkeypatch, held):
+    """On Windows, the one place wx says truly whether a press is a held key saying itself again, the repeats do nothing: otherwise a held Shift+Enter opens the story again and again, and a held Alt+Enter queues the summary behind itself."""
+    from ficary.library import browser
+
+    monkeypatch.setattr(browser, "KEY_REPEATS_ARE_MARKED", True)
+    handed_over = []
+    monkeypatch.setattr(browser, "open_in_default_program", handed_over.append)
+    library.entry("Charlie")["summary"] = "Charlie's summary."
+    library.panel.reload()
+    library.put_cursor_on("Charlie")
+
+    for still_held in (False, True, True):
+        press = _KeyPressed(wx.WXK_RETURN, held=held, still_held=still_held)
+        library.panel._on_list_key_hook(press)
+        assert not press.left_to_the_list
+
+    assert len(handed_over) + len(library.replied) == 1
+
+
+def test_where_wx_does_not_mark_a_held_key_every_shift_enter_is_a_press(library, monkeypatch):
+    """Elsewhere the mark is not to be trusted (on a Mac it is whatever was in memory), so a press it calls a repeat still opens the story."""
+    from ficary.library import browser
+
+    monkeypatch.setattr(browser, "KEY_REPEATS_ARE_MARKED", False)
+    handed_over = []
+    monkeypatch.setattr(browser, "open_in_default_program", handed_over.append)
+    library.put_cursor_on("Charlie")
+
+    library.panel._on_list_key_hook(_KeyPressed(wx.WXK_RETURN, held=wx.MOD_SHIFT, still_held=True))
+
+    assert handed_over == [library.main_root / "Charlie - Someone.epub"]
+
+
+def test_wx_is_trusted_to_mark_a_held_key_on_windows_alone():
+    """Every other test sets this for itself. Where it is wrongly on, the mark on a key event is whatever was in memory, and real presses are thrown away on the strength of it."""
+    from ficary.library import browser
+
+    assert browser.KEY_REPEATS_ARE_MARKED is (sys.platform == "win32")
+
+
+def test_shift_enter_with_no_story_selected_opens_the_focused_one_and_selects_it(library, monkeypatch):
+    """A click on blank space takes the selection off every story and leaves the focus on one. Shift+Enter opens that one, and the highlight goes back on it, so coming back from the other program the list shows which story was opened."""
+    from ficary.library import browser
+
+    handed_over = []
+    monkeypatch.setattr(browser, "open_in_default_program", handed_over.append)
+    index = library.index_of("Charlie")
+    library.put_cursor_on("Charlie")
+    library.list.Select(index, 0)
+    assert library.list.GetFirstSelected() == -1 and library.list.GetFocusedItem() == index
+
+    library.press_key(wx.WXK_RETURN, shift=True)
+
+    assert handed_over == [library.main_root / "Charlie - Someone.epub"]
+    assert library.cursor_is_on() == "Charlie"
+
+
+@pytest.mark.parametrize("held", [wx.MOD_SHIFT, wx.MOD_ALT])
+def test_shift_or_alt_enter_with_no_story_listed_does_nothing(library, monkeypatch, held):
+    from ficary.library import browser
+
+    handed_over = []
+    monkeypatch.setattr(browser, "open_in_default_program", handed_over.append)
+    library.panel.search_ctrl.SetValue("no story is called this")
+    library.panel._apply_filter()
+
+    library.press_key(wx.WXK_RETURN, shift=held == wx.MOD_SHIFT, alt=held == wx.MOD_ALT)
+    # And called directly, where an error would not be swallowed on its
+    # way out of the list.
+    library.panel._on_list_key_hook(_KeyPressed(wx.WXK_RETURN, held=held))
+
+    assert handed_over == []
+    assert library.replied == []
+    assert library.opened_in_reader == []

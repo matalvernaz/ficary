@@ -442,3 +442,102 @@ def test_a_library_folder_changed_in_preferences_refreshes_the_story_list(main, 
     # Nothing changed: no reload.
     main._on_preferences_menu(None)
     assert refreshed == [True]
+
+
+# The question before closing says what the job is busy with
+
+class _QuestionBox:
+    """Stands in for the close question's dialog: keeps what it was asked and answers Keep running."""
+
+    asked: list = []
+
+    def __init__(self, parent, body, title, style=0):
+        _QuestionBox.asked.append((title, body))
+
+    def SetYesNoLabels(self, *labels):
+        pass
+
+    def ShowCheckBox(self, label):
+        pass
+
+    def ShowModal(self):
+        return wx.ID_NO
+
+    def IsCheckBoxChecked(self):
+        return False
+
+    def Destroy(self):
+        pass
+
+
+def test_the_close_question_names_what_the_update_is_busy_with(main, monkeypatch):
+    """Every story but Shadow Slave had finished, and the update went on for most of an hour with that one: the question said only that an update was running (Matt, 2026-12-04)."""
+    from ficary import activity
+
+    activity.reset()
+    an_update_running(main)
+    _QuestionBox.asked = []
+    monkeypatch.setattr(wx, "RichMessageDialog", _QuestionBox)
+    with activity.Job('Updating 3 of 3: "Shadow Slave".') as story:
+        story.say('Updating 3 of 3: "Shadow Slave", chapter 1,234 of 3,241.')
+        assert main._confirm_close_during_library_job(library_jobs.UPDATE) is False
+    title, body = _QuestionBox.asked[-1]
+    assert title == "Library update in progress"
+    assert body.startswith("A library update is still running.\n\n")
+    assert '\n\nUpdating 3 of 3: "Shadow Slave", chapter 1,234 of 3,241.\n\n' in body
+    assert body.endswith("chapters already fetched are kept.")
+
+
+def test_the_close_question_never_offers_an_old_result_as_what_is_running(main, monkeypatch):
+    from ficary import activity
+
+    activity.reset()
+    activity.finished("Library update complete: 3 updated.")
+    _QuestionBox.asked = []
+    monkeypatch.setattr(wx, "RichMessageDialog", _QuestionBox)
+    main._confirm_close_during_library_job(library_jobs.UPDATE)
+    title, body = _QuestionBox.asked[-1]
+    assert "Library update complete" not in body
+    assert body == (
+        "A library update is still running.\n\n"
+        "Close Ficary and stop it? Stories already updated stay "
+        "updated, and chapters already fetched are kept."
+    )
+    activity.reset()
+
+
+# The story list during an update
+
+def test_each_story_an_update_saves_shows_in_the_list_before_the_update_ends(main, monkeypatch, tmp_path):
+    """Matt asked (2026-12-04) whether the list shows a story's new chapters and date without restarting. It did, once the whole update had ended, and an update that ran 45 minutes left every story it had finished as it was all that time. Each story saved now asks for the list to be refreshed, keeping its order."""
+    from ficary import cli
+
+    refreshed = []
+    monkeypatch.setattr(main, "_refresh_library_panel", lambda **options: refreshed.append(options))
+    story = {"url": "https://www.fanfiction.net/s/1/", "rel": "One.epub", "title": "One"}
+    monkeypatch.setattr(library_jobs, "build_refresh_queue", lambda root, **options: ([story], []))
+    monkeypatch.setattr("ficary.library.scanner.record_downloaded_file", lambda path, library_root=None: True)
+    seen_while_running = []
+
+    def run_update_queue(queue, args, workers, *, on_download_complete=None, **options):
+        on_download_complete(story["url"], tmp_path / "One.epub")
+        pump(3)
+        seen_while_running.extend(refreshed)
+
+    monkeypatch.setattr(cli, "_run_update_queue", run_update_queue)
+
+    main.library_jobs._update_one_root(
+        tmp_path, force=False, refetch_all=False, recheck_interval=0, cancel_event=threading.Event(),
+    )
+
+    assert seen_while_running == [{"keep_order": True}]
+
+
+def test_a_story_saved_after_the_window_has_gone_refreshes_nothing(main, monkeypatch):
+    refreshed = []
+    monkeypatch.setattr(main, "_refresh_library_panel", lambda **options: refreshed.append(options))
+    main.library_jobs.shutdown()
+
+    main.library_jobs._story_saved()
+
+    assert refreshed == []

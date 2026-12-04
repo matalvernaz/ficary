@@ -101,6 +101,7 @@ class _FakeMeta:
         self.format = "html"
         self.updated = None
         self.words = None
+        self.summary = None
 
 
 class _FakeCandidate:

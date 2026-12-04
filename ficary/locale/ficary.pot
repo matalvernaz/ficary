@@ -339,7 +339,7 @@ msgid ""
 "it."
 msgstr ""
 
-#: ficary/gui.py:1182 ficary/gui.py:3786
+#: ficary/gui.py:1182 ficary/gui.py:3794
 msgid "&Watch Clipboard"
 msgstr ""
 
@@ -407,292 +407,292 @@ msgstr ""
 msgid "(needs setup)"
 msgstr ""
 
-#: ficary/gui.py:3781
+#: ficary/gui.py:3789
 msgid "Stop &Watching"
 msgstr ""
 
-#: ficary/gui.py:5380
+#: ficary/gui.py:5389
 msgid "Search &FFN"
 msgstr ""
 
-#: ficary/gui.py:5381
+#: ficary/gui.py:5390
 msgid "Search &AO3"
 msgstr ""
 
-#: ficary/gui.py:5382
+#: ficary/gui.py:5391
 msgid "Search &Royal Road"
 msgstr ""
 
-#: ficary/gui.py:5383
+#: ficary/gui.py:5392
 msgid "Search &Wattpad"
 msgstr ""
 
-#: ficary/gui.py:5384
+#: ficary/gui.py:5393
 msgid "&Erotic Story Search (all sites, incl. Literotica)"
 msgstr ""
 
-#: ficary/gui.py:5392
+#: ficary/gui.py:5401
 msgid "&Add Story..."
 msgstr ""
 
-#: ficary/gui.py:5393
+#: ficary/gui.py:5402
 msgid "Open the Add Story window to download a story into the library."
 msgstr ""
 
-#: ficary/gui.py:5402
+#: ficary/gui.py:5411
 msgid "&Update File..."
 msgstr ""
 
-#: ficary/gui.py:5407
+#: ficary/gui.py:5416
 msgid "Update File with &Fresh Copy..."
 msgstr ""
 
-#: ficary/gui.py:5414
+#: ficary/gui.py:5423
 msgid "Add from &URL list..."
 msgstr ""
 
-#: ficary/gui.py:5422
+#: ficary/gui.py:5431
 msgid ""
 "Stop every download and audiobook in progress. Chapters already fetched are "
 "kept."
 msgstr ""
 
-#: ficary/gui.py:5428
+#: ficary/gui.py:5437
 msgid "&Warn before closing during downloads"
 msgstr ""
 
-#: ficary/gui.py:5436
+#: ficary/gui.py:5445
 msgid "E&xit"
 msgstr ""
 
-#: ficary/gui.py:5436
+#: ficary/gui.py:5445
 msgid "Quit this program"
 msgstr ""
 
-#: ficary/gui.py:5438
+#: ficary/gui.py:5447
 msgid "&File"
 msgstr ""
 
-#: ficary/gui.py:5442
+#: ficary/gui.py:5451
 msgid "&Preferences..."
 msgstr ""
 
-#: ficary/gui.py:5447
+#: ficary/gui.py:5456
 msgid "Optional &Features..."
 msgstr ""
 
-#: ficary/gui.py:5450
+#: ficary/gui.py:5459
 msgid "&Edit"
 msgstr ""
 
-#: ficary/gui.py:5461
+#: ficary/gui.py:5470
 msgid "&Search"
 msgstr ""
 
-#: ficary/gui.py:5468
+#: ficary/gui.py:5477
 msgid "Go to Story &List"
 msgstr ""
 
-#: ficary/gui.py:5469
+#: ficary/gui.py:5478
 msgid "Put the cursor on the list of your stories."
 msgstr ""
 
-#: ficary/gui.py:5479
+#: ficary/gui.py:5488
 msgid "&Import Existing Folder..."
 msgstr ""
 
-#: ficary/gui.py:5480
+#: ficary/gui.py:5489
 msgid ""
 "Read every story file in your library folder into the library, including "
 "ones Ficary did not download. Stories already listed stay listed."
 msgstr ""
 
-#: ficary/gui.py:5490
+#: ficary/gui.py:5499
 msgid "&Rescan Library Folders"
 msgstr ""
 
-#: ficary/gui.py:5491
+#: ficary/gui.py:5500
 msgid ""
 "Read the library folders again, and take off the list any story whose file "
 "is no longer there."
 msgstr ""
 
-#: ficary/gui.py:5500
+#: ficary/gui.py:5509
 msgid "Download &New Chapters"
 msgstr ""
 
-#: ficary/gui.py:5501
+#: ficary/gui.py:5510
 msgid ""
 "Download the stories already known to have new chapters, without asking the "
 "sites about any other story."
 msgstr ""
 
-#: ficary/gui.py:5506
+#: ficary/gui.py:5515
 msgid "Check All Stories for &Updates"
 msgstr ""
 
-#: ficary/gui.py:5507
+#: ficary/gui.py:5516
 msgid ""
 "Ask the sites about every story in the library for new chapters, and "
 "download any it finds."
 msgstr ""
 
-#: ficary/gui.py:5515
+#: ficary/gui.py:5524
 msgid "Check for Updates with &Options..."
 msgstr ""
 
-#: ficary/gui.py:5516
+#: ficary/gui.py:5525
 msgid ""
 "Check every story for new chapters, choosing first whether to ask about "
 "recently checked and finished stories too, and whether to download every "
 "chapter again."
 msgstr ""
 
-#: ficary/gui.py:5526
+#: ficary/gui.py:5535
 msgid "Sto&p Library Update"
 msgstr ""
 
-#: ficary/gui.py:5527
+#: ficary/gui.py:5536
 msgid "Stop the library update that is running. Other downloads carry on."
 msgstr ""
 
-#: ficary/gui.py:5540
+#: ficary/gui.py:5549
 msgid "Reor&ganize Library..."
 msgstr ""
 
-#: ficary/gui.py:5541
+#: ficary/gui.py:5550
 msgid ""
 "Move existing files to match the path template and sorting rules, after "
 "showing the planned moves."
 msgstr ""
 
-#: ficary/gui.py:5546
+#: ficary/gui.py:5555
 msgid "Re&view Ambiguous Files..."
 msgstr ""
 
-#: ficary/gui.py:5547
+#: ficary/gui.py:5556
 msgid ""
 "Review the files Ficary couldn't identify, and give each its story's details"
 " by hand."
 msgstr ""
 
-#: ficary/gui.py:5552
+#: ficary/gui.py:5561
 msgid "Manage &Abandoned Stories..."
 msgstr ""
 
-#: ficary/gui.py:5553
+#: ficary/gui.py:5562
 msgid ""
 "Review, revive, or bulk-clear stories marked as abandoned work-in-progress."
 msgstr ""
 
-#: ficary/gui.py:5562
+#: ficary/gui.py:5571
 msgid "Library &Settings..."
 msgstr ""
 
-#: ficary/gui.py:5563
+#: ficary/gui.py:5572
 msgid ""
 "The library folder, the separate adult library folder, how files are named "
 "and foldered, and when unfinished stories count as abandoned: the Library "
 "tab of Preferences."
 msgstr ""
 
-#: ficary/gui.py:5568
+#: ficary/gui.py:5577
 msgid "&Library"
 msgstr ""
 
-#: ficary/gui.py:5572
+#: ficary/gui.py:5581
 msgid "&Open reader..."
 msgstr ""
 
-#: ficary/gui.py:5576
+#: ficary/gui.py:5585
 msgid "&Soundscape editor..."
 msgstr ""
 
-#: ficary/gui.py:5579
+#: ficary/gui.py:5588
 msgid "&Reader"
 msgstr ""
 
-#: ficary/gui.py:5583
+#: ficary/gui.py:5592
 msgid "&Manage Watchlist"
 msgstr ""
 
-#: ficary/gui.py:5584
+#: ficary/gui.py:5593
 msgid "The Watchlist tab."
 msgstr ""
 
-#: ficary/gui.py:5588
+#: ficary/gui.py:5597
 msgid "&Run All Watches Now"
 msgstr ""
 
-#: ficary/gui.py:5589
+#: ficary/gui.py:5598
 msgid "Poll every enabled watch now, from any tab."
 msgstr ""
 
-#: ficary/gui.py:5592 ficary/preferences.py:218
+#: ficary/gui.py:5601 ficary/preferences.py:218
 msgid "&Watchlist"
 msgstr ""
 
-#: ficary/gui.py:5597
+#: ficary/gui.py:5606
 msgid "&Next Tab"
 msgstr ""
 
-#: ficary/gui.py:5599
+#: ficary/gui.py:5608
 msgid "&Previous Tab"
 msgstr ""
 
-#: ficary/gui.py:5612
+#: ficary/gui.py:5621
 msgid "Log &Level"
 msgstr ""
 
-#: ficary/gui.py:5614 ficary/preferences.py:974
+#: ficary/gui.py:5623 ficary/preferences.py:974
 msgid "&Save log to file"
 msgstr ""
 
-#: ficary/gui.py:5618
+#: ficary/gui.py:5627
 msgid "&Open log folder"
 msgstr ""
 
-#: ficary/gui.py:5620
+#: ficary/gui.py:5629
 msgid "&View"
 msgstr ""
 
-#: ficary/gui.py:5623
+#: ficary/gui.py:5632
 msgid "Read the &Manual"
 msgstr ""
 
-#: ficary/gui.py:5626
+#: ficary/gui.py:5635
 msgid "&Check for App Updates..."
 msgstr ""
 
-#: ficary/gui.py:5631
+#: ficary/gui.py:5640
 msgid "&About Ficary"
 msgstr ""
 
-#: ficary/gui.py:5631
+#: ficary/gui.py:5640
 msgid "Show about dialog"
 msgstr ""
 
-#: ficary/gui.py:5633
+#: ficary/gui.py:5642
 msgid "&Help"
 msgstr ""
 
 #. asked after the language is changed in Preferences. {language} is the new
 #. language's own name ("Français").
-#: ficary/gui.py:5690
+#: ficary/gui.py:5699
 #, python-brace-format
 msgid ""
 "Ficary will be in {language} from the next time it starts. Restart it now?"
 msgstr ""
 
-#: ficary/gui.py:5691 ficary/preferences.py:281
+#: ficary/gui.py:5700 ficary/preferences.py:281
 msgid "Language"
 msgstr ""
 
-#: ficary/gui.py:5694
+#: ficary/gui.py:5703
 msgid "&Restart now"
 msgstr ""
 
-#: ficary/gui.py:5694
+#: ficary/gui.py:5703
 msgid "&Later"
 msgstr ""
 

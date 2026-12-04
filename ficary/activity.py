@@ -70,6 +70,12 @@ def current() -> str:
         return _last_result
 
 
+def doing_now() -> str:
+    """Every running job's sentence, oldest first, or an empty string when nothing is running. Unlike ``current``, never the last result: for saying what is still going on, as the question before closing does."""
+    with _lock:
+        return " ".join(_running.values())
+
+
 def reset() -> None:
     """Forget every job and result. For tests, which share this one record."""
     global _last_result

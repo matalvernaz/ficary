@@ -53,6 +53,47 @@
 * Preferences' Audiobookshelf tab says "Found 1 library." or "Found 2
   libraries." where it said "library(ies)".
 
+**Summaries in the story list, and a list that keeps up with an update**
+
+* The story list has a Summary box beside its Details box, holding the
+  summary of the story under the cursor. Alt+Enter on a story has the
+  screen reader say its summary without leaving the list, and Speak
+  Summary in the story's menu does the same; Alt+U goes to the box.
+  For a story indexed by an earlier version, the summary is read from
+  its file once the cursor rests on it, and Rescan Library Folders
+  records every story's.
+* During a library update, a story's row, Summary and Details show its
+  new chapters, word count and date as soon as it is saved. They used
+  to change only when the whole update had ended, which with a slow
+  site could be most of an hour. The list keeps its order until the
+  update ends, so nothing moves under the cursor, and is sorted again
+  then.
+* Shift+Enter on a story opens it in the program your computer uses
+  for that kind of file, as Open in Default Program in its menu does,
+  which now shows the key.
+* The Details box says how many chapters the story's file holds.
+* Re-export keeps the story's summary. The new file had none.
+* With a saved Webnovel sign-in, a library update asked Webnovel about
+  every locked chapter of a book in turn, about 45 minutes for a book
+  with 3,190 paid chapters, while the rest of the update looked
+  finished and closing Ficary still said an update was running. It now
+  stops asking after 10 locked chapters in a row; a chapter unlocked
+  out of order past those is left as a locked notice like the rest.
+  When webnovel.com shows a book as it does to someone signed out
+  although a sign-in is saved, and none of its locked chapters can be
+  read, the book's error says the saved sign-in may have run out and
+  how to save it again.
+* Closing Ficary while a library update runs names what the update is
+  doing in the question, such as which story and chapter it is on.
+* On Windows, saving a file that something else has open for a moment
+  tries again for half a second before failing. Windows refuses to
+  replace a file another program has open, and the story list reading
+  the library index while an update saved it was enough, as is a virus
+  scanner looking at a new file. Reading the library index is tried
+  again the same way: Windows refuses a read for the moment a save puts
+  the new file in place, and a refused read would show the library as
+  empty until the list's next refresh.
+
 ## 2.21.3 — 2026-12-04
 
 **BookNLP and fastcoref work in the Windows download**

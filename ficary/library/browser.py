@@ -15,10 +15,12 @@ the same for the abandoned-WIP flag, so a dead work-in-progress can be retired
 from update checks right from the list.
 
 Accessibility: the story list is a ``wx.ListCtrl`` in report mode with four
-columns, and a read-only Details box below it updates on every arrow-key
-focus change so a keyboard-only user has the full details (word count, format,
-library, path, address) one Tab away from the list. Enter (or double-click)
-opens the selected story in the reader.
+columns, and two read-only boxes below it, Summary and Details, update on
+every arrow-key focus change so a keyboard-only user has the story's summary
+and its full details (word and chapter counts, format, library, path,
+address) a Tab or two away from the list. Enter (or double-click) opens the
+selected story in the reader; Alt+Enter has the screen reader say its
+summary without leaving the list.
 
 Each story has its own menu of what can be done to it: a right click on the
 story, Shift+F10 or the Applications key with the story focused, or the Story
@@ -129,25 +131,54 @@ screen that left the Details box no height at all."""
 ROW_PADDING_PX = 6
 """About what a row of the list is taller than its text by."""
 
-DETAILS_LINES = 12
+DETAILS_LINES = 13
 """How many lines the Details box holds for one story (see
-``LibraryPanel._summary_text``)."""
+``LibraryPanel._details_text``)."""
 
 DETAILS_LINES_SHOWN = 10
 """How many lines of text the box is tall enough to show without
 scrolling, whatever size the system draws text at. That is all but the
-last two of a story's lines, the file's path and the story's address,
-which are the longest and the least looked at, unless a title or a
-fandom is long enough to run on to a second line of the box. It showed
-seven and a half of eleven. Measured in the main window at its usual
-height: at ten the list keeps the nine rows it had; at all twelve it
-would be down to seven, and on a 768-pixel screen to six."""
+last three of a story's lines: the date it was updated, which the list
+shows in its last column as well, the file's path and the story's
+address, the longest and the least looked at. A title or a fandom long
+enough to run on to a second line of the box pushes the rest down by
+one. It showed seven and a half of eleven. Measured in the main window
+at its usual height, before the chapter count made it thirteen lines:
+at ten the list keeps the nine rows it had; at all twelve it would be
+down to seven, and on a 768-pixel screen to six."""
+
+NO_SUMMARY = "(The story's file has no summary.)"
+"""What the Summary box shows for a story whose file has no summary.
+In brackets, like every line there that is not the summary itself, so
+it can't be taken for one: a summary can say anything."""
+
+READING_SUMMARY = "(Reading the summary from the story's file.)"
+"""What the Summary box shows while the story's file is read for one."""
+
+NO_FILE_FOR_SUMMARY = (
+    "(The story's file is not where the library has it. "
+    "Library > Rescan Library Folders finds it if it has moved.)"
+)
+"""What the Summary box shows when the story's file isn't there to read."""
+
+SUMMARY_READ_DELAY_MS = 250
+"""How long the cursor rests on a story whose summary is not in the
+library index before its file is read for one. Stories indexed before
+summaries were kept have none on record; reading the file of every
+story arrowed past would be a file read per key press, which on a
+library on a network drive is slow enough to feel."""
 
 UNREAD_FILES_LOGGED = 20
 """How many of the files a rescan could not read are named in the
 status log, before "... and so many more"."""
 
 LAUNCHER_WAIT_SECONDS = 10
+
+# Whether wx says truly if a key press is a held key saying itself
+# again (KeyEvent.IsAutoRepeat): on Windows only. On GTK it is always
+# "no", and on a Mac it is never set at all, so what comes back is
+# whatever was in memory.
+KEY_REPEATS_ARE_MARKED = sys.platform == "win32"
 """How long the program asked to open a folder is waited for, to hear
 whether it could. One still running after that is taken to be the file
 manager itself (see ``LibraryPanel._wait_for_launcher``)."""
@@ -205,17 +236,39 @@ class _Row:
     from that, a story with no count is one indexed before counts were
     kept, which a rescan puts right; a rescan of this one reads the same
     file and finds the same."""
+    chapter_count: Optional[int] = None
+    """How many chapters the story's file holds, as the index recorded
+    it when the file was last saved or scanned. None when the index
+    holds no count."""
+    summary: Optional[str] = None
+    """The story's summary from its file, as the index recorded it: an
+    empty string when the file has none. None for a story indexed before
+    summaries were kept, whose file the Summary box reads when the
+    cursor rests on it (``LibraryPanel._read_summary_soon``)."""
 
 
-def _word_count_on_record(entry: dict) -> Optional[int]:
-    """The word count an index entry holds, or None when it holds none
-    or holds something that is not a count. The index is a file anyone
-    can have written to: ``true`` counts as a whole number in Python and
-    is not one here."""
-    count = entry.get("word_count")
+def _count_on_record(entry: dict, field: str) -> Optional[int]:
+    """The count (of words or chapters) an index entry holds under
+    ``field``, or None when it holds none or holds something that is not
+    a count. The index is a file anyone can have written to: ``true``
+    counts as a whole number in Python and is not one here."""
+    count = entry.get(field)
     if type(count) is int and count >= 0:
         return count
     return None
+
+
+def _word_count_on_record(entry: dict) -> Optional[int]:
+    """The word count an index entry holds, or None (see ``_count_on_record``)."""
+    return _count_on_record(entry, "word_count")
+
+
+def _summary_on_record(entry: dict) -> Optional[str]:
+    """The summary an index entry holds, an empty string for a story
+    whose file has none, or None when the entry was recorded before
+    summaries were kept (or holds something that is not text)."""
+    summary = entry.get("summary")
+    return summary if isinstance(summary, str) else None
 
 
 def is_web_address(address: str) -> bool:
@@ -329,6 +382,17 @@ class LibraryPanel(wx.Panel):
         # and search-as-you-type; None when nothing is scheduled.
         self._refresh_later = None
         self._filter_later = None
+        # Whether the scheduled refresh keeps the list in the order it is
+        # in (see refresh_soon).
+        self._refresh_keeps_order = False
+        # Summaries read from the files of stories indexed before
+        # summaries were kept, as the Summary box shows them, by story;
+        # and the timer that reads the next one once the cursor rests.
+        self._summaries_read: dict[StoryKey, str] = {}
+        self._summary_read_later = None
+        # What the last read of a story's file said when it failed (the
+        # file gone, or unreadable), shown while it is read again.
+        self._summary_read_failures: dict[StoryKey, str] = {}
         # The search text and the Show adult tick at the last filter pass.
         # When neither has changed and the story the cursor was on has
         # gone, the cursor goes to its neighbour instead of the top.
@@ -406,8 +470,10 @@ class LibraryPanel(wx.Panel):
         set_help(
             self.list_ctrl,
             "Every story the last scan indexed. Arrow through the list to "
-            "hear each story's details below; press Enter to open the "
-            "selected story in the reader. For everything else that can be "
+            "see each story's summary and details below; press Enter to open "
+            "the selected story in the reader, Shift+Enter to open it in the "
+            "program your computer uses for its kind of file, or Alt+Enter "
+            "to hear its summary. For everything else that can be "
             "done to a story, right-click it, press Shift+F10 or the "
             "Applications key on it, or use the Story Actions button. "
             "Delete on a story asks whether to delete it.",
@@ -416,7 +482,8 @@ class LibraryPanel(wx.Panel):
             self.list_ctrl.InsertColumn(col, heading, width=width)
         self.list_ctrl.Bind(wx.EVT_LIST_ITEM_SELECTED, self._on_select)
         # FOCUSED fires on arrow-key movement even when selection state
-        # doesn't visibly change, so the summary tracks the NVDA cursor.
+        # doesn't visibly change, so the Summary and Details boxes track
+        # the NVDA cursor.
         self.list_ctrl.Bind(wx.EVT_LIST_ITEM_FOCUSED, self._on_select)
         self.list_ctrl.Bind(wx.EVT_LIST_ITEM_DESELECTED, self._on_deselect)
         self.list_ctrl.Bind(wx.EVT_LIST_ITEM_ACTIVATED, self._on_activate)
@@ -434,6 +501,11 @@ class LibraryPanel(wx.Panel):
         # late: it answers for the moment it is asked, and Shift can be
         # up again by then.
         self.list_ctrl.Bind(wx.EVT_KEY_DOWN, self._on_list_key)
+        # Alt+Enter and Shift+Enter on a story. Taken from the key hook,
+        # which every platform sends before the key itself, because on
+        # Windows Enter with Shift held never reaches the list: see
+        # _on_list_key_hook.
+        self.list_ctrl.Bind(wx.EVT_CHAR_HOOK, self._on_list_key_hook)
         # See LIST_ROWS_KEPT. The heading is counted as one more row.
         row_height = self.list_ctrl.GetCharHeight() + self.FromDIP(ROW_PADDING_PX)
         self.list_ctrl.SetMinSize(wx.Size(-1, (LIST_ROWS_KEPT + 1) * row_height))
@@ -442,13 +514,33 @@ class LibraryPanel(wx.Panel):
         self.count_ctrl = wx.StaticText(self, label="")
         sizer.Add(self.count_ctrl, 0, wx.LEFT | wx.RIGHT | wx.TOP, 8)
 
-        # Read-only detail pane — mirrors the picker-dialog convention so
-        # keyboard users get the full record without leaving the list.
-        sizer.Add(
-            wx.StaticText(self, label="&Details:"),
-            0, wx.LEFT | wx.RIGHT | wx.TOP, 8,
-        )
+        # The story's summary and its details, side by side under the
+        # list, each in a read-only box: the record in full one Tab away
+        # from the list, as the search tabs have it. Side by side, so the
+        # list keeps the height it had with the Details box alone. Summary
+        # first, for Tab and for reading left to right. Each label is made
+        # just before its box: a label's access key goes to the control
+        # made after it.
+        boxes = wx.BoxSizer(wx.HORIZONTAL)
+        summary_column = wx.BoxSizer(wx.VERTICAL)
+        # Alt+U, as the search tabs' Summary box has it. U is free here
+        # and on the menu bar.
+        summary_column.Add(wx.StaticText(self, label="S&ummary:"), 0, wx.BOTTOM, 4)
         self.summary_ctrl = wx.TextCtrl(
+            self, style=wx.TE_MULTILINE | wx.TE_READONLY,
+        )
+        self.summary_ctrl.SetName("Story summary")
+        set_help(
+            self.summary_ctrl,
+            "The summary of the story highlighted in the list above, from "
+            "its file. Alt+Enter in the list says it without leaving the list.",
+        )
+        summary_column.Add(self.summary_ctrl, 1, wx.EXPAND)
+        boxes.Add(summary_column, 1, wx.EXPAND | wx.RIGHT, 8)
+
+        details_column = wx.BoxSizer(wx.VERTICAL)
+        details_column.Add(wx.StaticText(self, label="&Details:"), 0, wx.BOTTOM, 4)
+        self.details_ctrl = wx.TextCtrl(
             self, style=wx.TE_MULTILINE | wx.TE_READONLY,
         )
         # See DETAILS_LINES_SHOWN. Counted in lines of text, not pixels,
@@ -457,23 +549,25 @@ class LibraryPanel(wx.Panel):
         # cut the last of the lines through. wx says what they take for
         # a box one line tall, which is all it will say; for a taller
         # box it hands the height of the text straight back.
-        line_height = self.summary_ctrl.GetCharHeight()
+        line_height = self.details_ctrl.GetCharHeight()
         frame_height = max(
-            self.summary_ctrl.GetSizeFromTextSize(-1, line_height).height - line_height,
+            self.details_ctrl.GetSizeFromTextSize(-1, line_height).height - line_height,
             0,
         )
-        self.summary_ctrl.SetMinSize(
+        self.details_ctrl.SetMinSize(
             wx.Size(-1, DETAILS_LINES_SHOWN * line_height + frame_height)
         )
-        self.summary_ctrl.SetName("Story details")
+        self.details_ctrl.SetName("Story details")
         set_help(
-            self.summary_ctrl,
+            self.details_ctrl,
             "Full details of the story highlighted in the list above — "
-            "title, author, fandom, word count, format, library, adult "
-            "and abandoned status, the dates it was added and last "
-            "updated, file path, and source link.",
+            "title, author, fandom, word and chapter counts, format, "
+            "library, adult and abandoned status, the dates it was added "
+            "and last updated, file path, and source link.",
         )
-        sizer.Add(self.summary_ctrl, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
+        details_column.Add(self.details_ctrl, 1, wx.EXPAND)
+        boxes.Add(details_column, 1, wx.EXPAND)
+        sizer.Add(boxes, 1, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
 
         # One button for everything that can be done to the selected
         # story. It opens the story's own menu, the one a right click or
@@ -510,21 +604,26 @@ class LibraryPanel(wx.Panel):
 
     # ── Data loading / filtering ───────────────────────────────
 
-    def reload(self) -> None:
+    def reload(self, *, keep_order: bool = False) -> None:
         """(Re)load rows from the on-disk index and refresh the view.
 
         Public so a host can refresh the list after an external change —
         e.g. the main window re-reading it once a download has been
-        auto-indexed."""
+        auto-indexed.
+
+        ``keep_order`` leaves the stories in the order the list has them,
+        instead of sorting them again, for a reload while a library update
+        is still running (see ``refresh_soon``)."""
         from .index import LibraryIndex
         from .template import ADULT_FICTION_ADAPTERS
 
+        previous_rows = self._rows
         self._rows = []
         try:
             idx = LibraryIndex.load()
         except Exception as exc:  # index missing/corrupt — surface, don't crash
             logger.debug("library index load failed", exc_info=True)
-            self._set_summary(f"Could not load the library index: {exc}")
+            self._set_details(f"Could not load the library index: {exc}")
             self._apply_filter()
             return
 
@@ -570,19 +669,44 @@ class LibraryPanel(wx.Panel):
                     file_gives_no_word_count=(
                         "word_count" in entry and entry["word_count"] is None
                     ),
+                    chapter_count=_count_on_record(entry, "chapter_count"),
+                    summary=_summary_on_record(entry),
                 ))
-        self._apply_sort()
+        if keep_order:
+            self._keep_order_of(previous_rows)
+        else:
+            self._apply_sort()
         self._apply_filter()
+
+    def _keep_order_of(self, previous_rows: list[_Row]) -> None:
+        """Put the stories in the order ``previous_rows`` had them. A
+        story that was not among them goes after the rest, in the order
+        of the sort chosen."""
+        place = {self._story_key(row): index for index, row in enumerate(previous_rows)}
+        known = [row for row in self._rows if self._story_key(row) in place]
+        known.sort(key=lambda row: place[self._story_key(row)])
+        new = [row for row in self._rows if self._story_key(row) not in place]
+        self._rows = known + self._sorted(new)
 
     # ── Deferred refreshes ─────────────────────────────────────
 
-    def refresh_soon(self) -> None:
+    def refresh_soon(self, *, keep_order: bool = False) -> None:
         """Reload from the index shortly, coalescing bursts of requests.
 
         The main window calls this when a download has been indexed and
         when a library job (an import or an update) finishes. Several
         such requests inside :data:`REFRESH_DEBOUNCE_MS` produce one
-        :meth:`reload`."""
+        :meth:`reload`.
+
+        ``keep_order`` is for a story a running library update has just
+        saved: its new chapters, word count and date show at once, and
+        the list keeps its order until the update ends. Sorted by date,
+        the story would otherwise jump to the top of the list, and the
+        screen reader would read out the row under the cursor again, once
+        for every story the update saves. A request without it, among
+        those that are coalesced, has the list sorted again."""
+        pending = self._refresh_later is not None and self._refresh_later.IsRunning()
+        self._refresh_keeps_order = keep_order and (self._refresh_keeps_order or not pending)
         self._refresh_later = self._schedule(
             self._refresh_later, REFRESH_DEBOUNCE_MS, self._run_pending_refresh,
         )
@@ -590,10 +714,11 @@ class LibraryPanel(wx.Panel):
     def flush_pending_refresh(self) -> bool:
         """Run a scheduled refresh now. Returns whether one was pending."""
         later, self._refresh_later = self._refresh_later, None
+        keep_order, self._refresh_keeps_order = self._refresh_keeps_order, False
         if later is None or not later.IsRunning():
             return False
         later.Stop()
-        self.reload()
+        self.reload(keep_order=keep_order)
         return True
 
     def flush_pending_filter(self) -> bool:
@@ -616,9 +741,10 @@ class LibraryPanel(wx.Panel):
 
     def _run_pending_refresh(self) -> None:
         self._refresh_later = None
+        keep_order, self._refresh_keeps_order = self._refresh_keeps_order, False
         if not self:
             return
-        self.reload()
+        self.reload(keep_order=keep_order)
 
     def _run_pending_filter(self) -> None:
         self._filter_later = None
@@ -628,10 +754,10 @@ class LibraryPanel(wx.Panel):
 
     def _on_destroy(self, event: wx.Event) -> None:
         if is_own_destroy(self._own_window_id, event):
-            for later in (self._refresh_later, self._filter_later):
+            for later in (self._refresh_later, self._filter_later, self._summary_read_later):
                 if later is not None:
                     later.Stop()
-            self._refresh_later = self._filter_later = None
+            self._refresh_later = self._filter_later = self._summary_read_later = None
         event.Skip()
 
     def _apply_sort(self) -> None:
@@ -641,14 +767,17 @@ class LibraryPanel(wx.Panel):
         stamp (indexed before it existed) sort after dated rows under
         "newest first". Title breaks ties so equal keys stay stable and
         predictable."""
+        self._rows = self._sorted(self._rows)
+
+    def _sorted(self, rows: list[_Row]) -> list[_Row]:
+        """``rows`` in the order of the sort chosen (see ``_apply_sort``)."""
         attr = self._sort_attr
-        desc = self._sort_desc
 
         def key(row: _Row):
             value = getattr(row, attr, "") or ""
             return (str(value).lower(), row.title.lower(), row.author.lower())
 
-        self._rows.sort(key=key, reverse=desc)
+        return sorted(rows, key=key, reverse=self._sort_desc)
 
     def _sort_description(self) -> str:
         for label, (attr, desc) in _SORT_CHOICES:
@@ -755,14 +884,15 @@ class LibraryPanel(wx.Panel):
             self._enable_actions(True)
         else:
             self._enable_actions(False)
+            self._set_summary_box("")
             if not self._rows:
-                self._set_summary(
+                self._set_details(
                     "The library is empty. Set a library folder in "
                     f"{LIBRARY_FOLDER_MENU_PATH} and use {IMPORT_EXISTING_FOLDER} "
                     "on the Library menu, or add a story with File > Add Story."
                 )
             else:
-                self._set_summary("No stories match the current filter.")
+                self._set_details("No stories match the current filter.")
 
     @staticmethod
     def _cells(row: _Row) -> tuple[str, ...]:
@@ -837,7 +967,7 @@ class LibraryPanel(wx.Panel):
             self.list_ctrl.Select(target)
         if self.list_ctrl.GetFocusedItem() != target:
             self.list_ctrl.Focus(target)
-        self._update_summary(self._visible[target])
+        self._describe(self._visible[target])
 
     def _update_count(self) -> None:
         total = len(self._rows)
@@ -872,7 +1002,7 @@ class LibraryPanel(wx.Panel):
     def _on_select(self, event: wx.Event) -> None:
         i = event.GetIndex()
         if 0 <= i < len(self._visible):
-            self._update_summary(self._visible[i])
+            self._describe(self._visible[i])
             self._enable_actions(True)
         event.Skip()
 
@@ -891,18 +1021,135 @@ class LibraryPanel(wx.Panel):
         if 0 <= index < len(self._visible):
             self._open_story(self._visible[index])
 
-    def _update_summary(self, row: _Row) -> None:
-        text = self._summary_text(row)
+    def _describe(self, row: _Row) -> None:
+        """Show ``row``'s summary and details in the boxes under the list."""
+        self._update_summary_box(row)
+        self._update_details(row)
+
+    # The Summary box
+
+    def _summary_shown_for(self, row: _Row) -> Optional[str]:
+        """What the Summary box shows for ``row``: its summary, or a line
+        in brackets saying why there is none. None while the summary is
+        neither on record nor read from the story's file yet."""
+        if row.summary is not None:
+            return row.summary or NO_SUMMARY
+        return self._summaries_read.get(self._story_key(row))
+
+    def _update_summary_box(self, row: _Row) -> None:
+        shown = self._summary_shown_for(row)
+        if shown is None:
+            # A read that failed is tried again whenever the story is
+            # described, and what it said stays in the box meanwhile. Put
+            # back to "Reading" at every refresh of the list, the box
+            # changed twice for each story an update saved, and each
+            # change moves a screen reader's place in it.
+            shown = self._summary_read_failures.get(self._story_key(row), READING_SUMMARY)
+            self._read_summary_soon()
+        self._set_summary_box(shown)
+
+    def _set_summary_box(self, text: str) -> None:
+        # Only rewrite what changed, as for the Details box: a rewrite is
+        # a value-change event to the screen reader, and it puts the
+        # caret back at the start of a box someone may be reading.
+        if self.summary_ctrl.GetValue() != text:
+            self.summary_ctrl.SetValue(text)
+
+    @staticmethod
+    def _read_summary(path: str) -> tuple[str, bool]:
+        """Read a story's summary from its file at ``path``. Returns what
+        the Summary box shows, and whether that is the file's own answer,
+        to keep, rather than a failure to read it, to try again next
+        time. Runs on any thread."""
+        from ..updater import extract_summary
+
+        if not path:
+            return NO_FILE_FOR_SUMMARY, False
+        try:
+            summary = extract_summary(Path(path))
+        except FileNotFoundError:
+            return NO_FILE_FOR_SUMMARY, False
+        except Exception as exc:  # noqa: BLE001 - said in the box, never raised
+            logger.debug("summary read failed for %s", path, exc_info=True)
+            reason = getattr(exc, "strerror", None) or str(exc) or type(exc).__name__
+            return f"(Could not read the story's file: {reason})", False
+        return (summary or NO_SUMMARY), True
+
+    def _read_summary_soon(self) -> None:
+        """Read the summary of the story under the cursor from its file
+        once the cursor has rested on it (``SUMMARY_READ_DELAY_MS``)."""
+        self._summary_read_later = self._schedule(
+            self._summary_read_later, SUMMARY_READ_DELAY_MS, self._read_summary_under_cursor,
+        )
+
+    def _read_summary_under_cursor(self) -> None:
+        self._summary_read_later = None
+        if not self:
+            return
+        index = self._index_for_actions()
+        if index < 0:
+            return
+        row = self._visible[index]
+        if self._summary_shown_for(row) is not None:
+            return
+        story = self._story_key(row)
+        path = row.abs_path
+
+        def worker() -> None:
+            shown, keep = self._read_summary(path)
+            wx.CallAfter(self._summary_read, story, shown, keep)
+
+        threading.Thread(target=worker, name="ficary-story-summary", daemon=True).start()
+
+    def _summary_read(self, story: StoryKey, shown: str, keep: bool) -> None:
+        """A summary has been read from a story's file: shown, if the
+        cursor is still on that story."""
+        if not self:
+            return
+        self._remember_summary_read(story, shown, keep)
+        index = self._index_for_actions()
+        if index >= 0 and self._story_key(self._visible[index]) == story:
+            self._set_summary_box(shown)
+
+    def _remember_summary_read(self, story: StoryKey, shown: str, keep: bool) -> None:
+        """Keep what a read of a story's file gave: the file's own answer
+        for good, or what a failed read said, to show while it is tried
+        again."""
+        if keep:
+            self._summaries_read[story] = shown
+            self._summary_read_failures.pop(story, None)
+            return
+        self._summary_read_failures[story] = shown
+
+    def _speak_summary(self, row: _Row) -> None:
+        """Have the screen reader say ``row``'s summary, read from its file
+        first when it is not on record and has not been read yet. Asked
+        for by a key press, so the read is not put off."""
+        shown = self._summary_shown_for(row)
+        if shown is None:
+            shown, keep = self._read_summary(row.abs_path)
+            self._remember_summary_read(self._story_key(row), shown, keep)
+        index = self._index_for_actions()
+        if index >= 0 and self._visible[index] is row:
+            self._set_summary_box(shown)
+        say = getattr(self._main, "_announce_now", None)
+        if callable(say):
+            say(shown)
+
+    # The Details box
+
+    def _update_details(self, row: _Row) -> None:
+        text = self._details_text(row)
         # Only rewrite what changed. Arrowing through the list raises both
         # the focused and the selected event for one row, and the update
         # after a background reload lands on the row the user is already
         # reading; a rewrite is a value-change event to the screen reader
         # either way.
-        if self.summary_ctrl.GetValue() != text:
-            self._set_summary(text)
+        if self.details_ctrl.GetValue() != text:
+            self._set_details(text)
 
     @staticmethod
-    def _summary_text(row: _Row) -> str:
+    def _details_text(row: _Row) -> str:
         if row.is_adult:
             adult_state = (
                 "yes (you set this)" if row.adult_overridden
@@ -925,6 +1172,7 @@ class LibraryPanel(wx.Panel):
             f"Author: {row.author or '(unknown)'}",
             f"Fandom: {row.fandom or '(none)'}",
             f"Words: {words}",
+            f"Chapters: {'(unknown)' if row.chapter_count is None else f'{row.chapter_count:,}'}",
             f"Format: {row.fmt or '(unknown)'}",
             f"Library: {row.library_label}",
             f"Adult: {adult_state}",
@@ -935,8 +1183,8 @@ class LibraryPanel(wx.Panel):
             f"Source: {row.url}",
         ])
 
-    def _set_summary(self, text: str) -> None:
-        self.summary_ctrl.SetValue(text)
+    def _set_details(self, text: str) -> None:
+        self.details_ctrl.SetValue(text)
 
     def _enable_actions(self, enabled: bool) -> None:
         """Whether there is a story for Story Actions to act on."""
@@ -973,6 +1221,10 @@ class LibraryPanel(wx.Panel):
         actions: list[Optional[StoryAction]] = []
         if has_chapters:
             actions.append(StoryAction("open", "&Open in Reader", self._open_story))
+        # The keys shown in this menu are there so it is where they can
+        # be found. A popup menu's keys work only while it is open, so
+        # the list's own key hook is what answers them (_on_list_key_hook).
+        actions.append(StoryAction("summary", "Speak &Summary\tAlt+Enter", self._speak_summary))
         actions.append(StoryAction("update", "Check for &Updates", self._update_story))
         actions.append(StoryAction("fresh_copy", "Update with Fres&h Copy", self._update_story_with_fresh_copy))
         if has_chapters:
@@ -986,7 +1238,7 @@ class LibraryPanel(wx.Panel):
             ))
         actions.append(None)
         actions.append(StoryAction("open_folder", "Open Containing &Folder", self._open_story_folder))
-        actions.append(StoryAction("open_default", "Open in Default Progra&m", self._open_story_in_default_program))
+        actions.append(StoryAction("open_default", "Open in Default Progra&m\tShift+Enter", self._open_story_in_default_program))
         if has_web_address:
             actions.append(StoryAction("open_page", "Open Story Page in Bro&wser", self._open_story_page))
             if site_of(row.url) is not None:
@@ -1133,6 +1385,49 @@ class LibraryPanel(wx.Panel):
             wx.Point(button.x, button.y + button.height),
         )
         self._show_story_menu(row, under_the_button)
+
+    def _on_list_key_hook(self, event: wx.KeyEvent) -> None:
+        """Alt+Enter says the story's summary (Matt, 2026-12-04: "an easy
+        way to read summaries of stories in your library while browsing
+        through"); it is Windows' key for an item's properties, the
+        nearest there is to "tell me more about this one". Shift+Enter
+        opens the story in the program the system has for its kind of
+        file, as the menu's Open in Default Program does (Matt, the same
+        day: "should we have shift+enter or something like that as a
+        hotkey to open books in the default program?"). Enter alone opens
+        the story in the reader, and is the list's own. Every other key
+        goes on to the list, Enter with other keys held among them.
+
+        Taken here, before the key is sent, and not with Delete in
+        _on_list_key. On Windows the list keeps Enter for itself only
+        when nothing is held with it (wxListCtrl's
+        MSWShouldPreProcessMessage). With Shift held, the key went to the
+        window's dialog keys instead, which took it and did nothing with
+        it, so Shift+Enter did nothing at all: found pressing the keys
+        for real on the Windows checks, 2026-12-04. Alt+Enter got through
+        only because Windows sends it as another kind of message.
+
+        A held key would say the summary again and again behind itself
+        (the screen reader is asked to finish what it is saying first),
+        or open the story again and again. Where wx marks a key that is
+        held (KEY_REPEATS_ARE_MARKED), the repeats do nothing."""
+        key = event.GetKeyCode()
+        held = event.GetModifiers()
+        is_enter = key in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER)
+        if not is_enter or held not in (wx.MOD_ALT, wx.MOD_SHIFT):
+            event.Skip()
+            return
+        if KEY_REPEATS_ARE_MARKED and event.IsAutoRepeat():
+            return
+        index = self._index_for_actions()
+        if index < 0:
+            return
+        story = self._visible[index]
+        if held == wx.MOD_ALT:
+            self._speak_summary(story)
+            return
+        self._put_cursor_on(index)
+        self._open_story_in_default_program(story)
 
     def _on_list_key(self, event: wx.KeyEvent) -> None:
         """Delete on a story, pressed on its own, asks whether to delete
@@ -1841,7 +2136,7 @@ def _reexport_file(path: Path, fmt: str, out_dir: str) -> str:
         id=0,
         title=md.title or path.stem,
         author=md.author or "Unknown Author",
-        summary="",
+        summary=md.summary or "",
         url=md.source_url or "",
         chapters=chapters,
         metadata={

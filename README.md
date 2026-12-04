@@ -354,9 +354,14 @@ didn't download.
 ### Browsing
 
 The main window lists every story in the library, with a live search
-box above the list. Arrow through the list and the Details box under
-it holds the selected story's title, author, fandom, word count,
-format, file path, and source link. Enter opens a story in the reader.
+box above the list. Arrow through the list and the two boxes under it
+follow: Summary holds the selected story's summary, and Details its
+title, author, fandom, word and chapter counts, format, file path, and
+source link. Enter opens a story in the reader, Shift+Enter opens it
+in the program your computer uses for that kind of file, and Alt+Enter
+has your screen reader say its summary without leaving the list. Alt+U
+goes to the Summary box and Alt+D to Details. While a library update runs,
+each story shows its new chapters and date as soon as it is saved.
 
 Everything else that can be done to a story is in the story's own
 menu: right-click the story, press Shift+F10 or the Applications key

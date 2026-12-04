@@ -23,6 +23,7 @@ Schema is versioned. v1:
               "confidence": "high|medium|low",
               "chapter_count": N,
               "word_count": N,         # optional — from the file's "Words" field
+              "summary": "...",        # optional — from the file; "" when it has none
               "file_mtime": <float>,   # stat().st_mtime, for cache-invalidate
               "file_size": <int>,      # stat().st_size,  for cache-invalidate
               "last_checked": "<ISO-8601 UTC>",
@@ -488,6 +489,12 @@ class LibraryIndex:
                 # the file with a fresh date, and the next scan must
                 # pick that up rather than keep the stale one.
                 "story_updated": md.updated,
+                # The story's summary from its file, re-read on every
+                # record like the date above, so an update's new summary
+                # replaces the old. An empty string for a file that has
+                # none; entries recorded before this field existed have
+                # no such key, and the story list reads their files.
+                "summary": md.summary or "",
                 "last_checked": _now_iso(),
                 # First-seen stamp; overwritten from existing_preserved
                 # below when this story was already indexed, so it only

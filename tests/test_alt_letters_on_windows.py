@@ -184,3 +184,84 @@ def test_a_preferences_tab_names_alt_letter_does_nothing(wx_app):
         assert focused is dialog.confirm_close_ctrl
     finally:
         dialog.Destroy()
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs a desktop")
+def test_alt_and_shift_enter_on_a_story_and_alt_u_to_the_summary(wx_app, monkeypatch, tmp_path):
+    """On the story list, Alt+Enter has the screen reader say the story's summary and opens nothing, Shift+Enter hands the story's file to the system and leaves the reader shut, Enter alone still opens the story in the reader, and Alt+U goes to the Summary box (Matt, 2026-12-04). Pressed for real: Windows' own list acts on Enter itself, and whether it sees Alt+Enter or Shift+Enter before Ficary does is the question."""
+    from ficary import gui
+    from ficary.library.index import SCHEMA_VERSION, LibraryIndex
+
+    library = tmp_path / "lib"
+    library.mkdir()
+    stories = {}
+    for number, title in enumerate(("Alpha", "Bravo"), start=1):
+        (library / f"{title}.epub").write_text("a story", encoding="utf-8")
+        stories[f"https://www.fanfiction.net/s/{number}"] = {
+            "relpath": f"{title}.epub", "title": title, "author": "Someone", "fandoms": ["Original"],
+            "format": "epub", "adapter": "ffn", "summary": f"{title}'s summary.",
+        }
+    index = LibraryIndex(tmp_path / "idx.json", {"version": SCHEMA_VERSION, "libraries": {str(library): {"stories": stories, "untrackable": []}}})
+    monkeypatch.setattr(LibraryIndex, "load", classmethod(lambda cls, path=None: index))
+    monkeypatch.setattr(LibraryIndex, "save", lambda index: None)
+
+    frame = gui.MainFrame()
+    said, opened = [], []
+    monkeypatch.setattr(frame, "_announce_now", said.append)
+    monkeypatch.setattr(frame, "_open_reader_for_file", lambda path, **details: opened.append(path))
+    try:
+        frame.Show()
+        frame.Raise()
+        ctypes.windll.user32.SetForegroundWindow(frame.GetHandle())
+        panel = frame.library_panel
+        panel.reload()
+        # The window's coming to the front puts the cursor back where it
+        # last was: let that happen first.
+        pump(0.5)
+        story_list = panel.list_ctrl
+        story_list.Select(1)
+        story_list.Focus(1)
+        story_list.SetFocus()
+        pump(0.5)
+        print()
+        focused = wx.Window.FindFocus()
+        print(f"cursor on {type(focused).__name__} {focused.GetName() if focused else None!r}; the window is in front: {ctypes.windll.user32.GetForegroundWindow() == frame.GetHandle()}")
+        if focused is not story_list:
+            pytest.skip("the test machine's window could not take the cursor")
+
+        wx.UIActionSimulator().Char(wx.WXK_RETURN, wx.MOD_ALT)
+        pump(1.0)
+        print(f"Alt+Enter on Bravo: said {said}, opened {opened}, cursor on {type(wx.Window.FindFocus()).__name__}")
+        assert said == ["Bravo's summary."]
+        assert opened == []
+        assert wx.Window.FindFocus() is story_list
+
+        from ficary.library import browser
+
+        handed_over = []
+        monkeypatch.setattr(browser, "open_in_default_program", handed_over.append)
+        wx.UIActionSimulator().Char(wx.WXK_RETURN, wx.MOD_SHIFT)
+        pump(1.0)
+        print(f"Shift+Enter on Bravo: handed to the system {handed_over}, opened in the reader {opened}")
+        assert handed_over == [library / "Bravo.epub"]
+        assert opened == []
+
+        story_list.SetFocus()
+        pump(0.3)
+        wx.UIActionSimulator().Char(wx.WXK_RETURN)
+        pump(1.0)
+        print(f"Enter on Bravo: opened {opened}")
+        assert opened == [str(library / "Bravo.epub")]
+        assert len(handed_over) == 1
+
+        story_list.SetFocus()
+        pump(0.3)
+        seen = press_alt_and("u")
+        focused = seen["focus"]
+        print(f"Alt+U from the list: menu opened={seen['menu']}, cursor on {type(focused).__name__} {focused.GetName() if focused else None!r}, which says {focused.GetValue() if isinstance(focused, wx.TextCtrl) else None!r}")
+        assert not seen["menu"]
+        assert focused is panel.summary_ctrl
+        assert panel.summary_ctrl.GetValue() == "Bravo's summary."
+    finally:
+        frame._clip_timer.Stop()
+        frame.Destroy()

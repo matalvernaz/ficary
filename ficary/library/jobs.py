@@ -186,6 +186,17 @@ class LibraryJobs:
             except Exception:
                 logger.debug("story list refresh failed", exc_info=True)
 
+    def _story_saved(self) -> None:
+        """A story the running update rewrote has been saved and indexed: the story list shows its new chapters, words and date now, not once the whole update has ended. An update that ran for 45 minutes left every story it had finished as it was all that time (Matt, 2026-12-04). The list keeps its order until the update ends, so nothing moves under the cursor (``LibraryPanel.refresh_soon``). Main thread."""
+        if not self._alive:
+            return
+        refresh = getattr(self._main, "_refresh_library_panel", None)
+        if callable(refresh):
+            try:
+                refresh(keep_order=True)
+            except Exception:
+                logger.debug("story list refresh failed", exc_info=True)
+
     # ── Import Existing Folder ──────────────────────────────
 
     def import_folder(self) -> bool:
@@ -430,6 +441,8 @@ class LibraryJobs:
 
             def on_download_complete(url: str, path: Path) -> None:
                 updated_files.append(path)
+                # Saved and indexed by now (cli._auto_index_exported).
+                wx.CallAfter(self._story_saved)
 
             cli._run_update_queue(
                 probe_queue, args, args.probe_workers,

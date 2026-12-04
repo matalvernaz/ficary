@@ -93,13 +93,21 @@ jobs:
         if: success() || failure()
         env:
           DISPLAY: windows
-        run: python -m pytest tests/test_alt_letters_on_windows.py tests/test_alt_letters.py -v -rP
+        run: python -m pytest tests/test_alt_letters_on_windows.py tests/test_alt_letters.py -v -rPs
 
       - name: The main window's tabs, with the real cursor
         if: success() || failure()
         env:
           DISPLAY: windows
         run: python -m pytest tests/test_tabs.py tests/test_one_search_window.py -v -rP
+
+      - name: Saving a file while something else has it open, and summaries read back from files
+        # Windows refuses to replace a file another thread has open,
+        # as the story list has the library index while it reads it.
+        # A story's summary is read back from the files Ficary wrote,
+        # whose line endings and text encoding differ on Windows.
+        if: success() || failure()
+        run: python -m pytest tests/test_atomic.py tests/test_story_summaries.py -v -rPs
 
       - name: An update's clear-out, and the add-ons beside the program
         if: success() || failure()

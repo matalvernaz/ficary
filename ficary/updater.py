@@ -49,6 +49,8 @@ class FileMetadata:
     """How many words the story has, read back from the "Words" field
     ficary's exporters write into every file's metadata block. None
     when the file carries no such field, or it holds no plain number."""
+    summary: str | None = None
+    """The story's summary as its file gives it, as plain text: lines kept, one blank line between paragraphs, no markup. None when the file has none this can find (see :func:`extract_summary`)."""
 
 
 _HTML_DIV_WITH_CLASS_RE = re.compile(
@@ -535,6 +537,9 @@ def _fill_from_epub(path: Path, md: "FileMetadata") -> None:
         if md.words is None:
             md.words = _word_count_from(kv.get("words"))
         break
+    # Read straight from the zip, as the story list reads it for a book
+    # indexed before summaries were kept, so both always agree.
+    md.summary = _epub_summary(path)
 
 
 _DATE_FORMATS = (
@@ -725,6 +730,7 @@ def _fill_from_html(path: Path, md: "FileMetadata") -> None:
             md, "updated", _normalize_date(_clean_cell_value(flag_date.group(1))),
         )
     _merge_metadata_field(md, "words", _word_count_from(merged.get("words")))
+    md.summary = _summary_from_html(head)
 
     # Fandoms can live under any of several label aliases; take the
     # first populated one.
@@ -1031,6 +1037,174 @@ def _fill_from_txt(path: Path, md: "FileMetadata") -> None:
             md.words = _word_count_from(value)
         elif label == "Source" and value.startswith(("http://", "https://")):
             md.source_url = value
+    md.summary = _summary_from_txt(header)
+
+
+# ── Summaries ─────────────────────────────────────────────────────
+#
+# The story list shows a story's summary, so it is read back from the
+# file: from Ficary's own files in each format, and from the shapes other
+# downloaders write. One reader per format serves both the full metadata
+# read (a scan or a download) and the summary-only read the story list
+# makes for a story indexed before summaries were kept.
+
+_SUMMARY_TABLE_ROW_RE = re.compile(
+    r"<tr[^>]*>\s*(?:<th[^>]*>\s*summary\s*:?\s*</th>|<td[^>]*>\s*summary\s*:?\s*</td>)"
+    r"\s*<td[^>]*>(.*?)</td>",
+    re.IGNORECASE | re.DOTALL,
+)
+"""Ficary's own files (``<tr><th>Summary</th><td><em>...</em></td></tr>``), FicLab's, and EPUB title pages that use two cells."""
+
+_SUMMARY_DEFINITION_RE = re.compile(
+    r"<dt[^>]*>\s*summary\s*:?\s*</dt>\s*<dd[^>]*>(.*?)</dd>",
+    re.IGNORECASE | re.DOTALL,
+)
+"""A ``<dt>Summary:</dt><dd>...</dd>`` pair."""
+
+_AO3_SUMMARY_RE = re.compile(
+    r"<p[^>]*>\s*summary\s*:?\s*</p>\s*<blockquote[^>]*\bclass\s*=\s*\"[^\"]*\buserstuff\b[^\"]*\"[^>]*>(.*?)</blockquote>",
+    re.IGNORECASE | re.DOTALL,
+)
+"""AO3's own download: a "Summary" paragraph, then the summary in a ``blockquote class="userstuff"``."""
+
+_SUMMARY_PARAGRAPH_RE = re.compile(
+    r"<p[^>]*>\s*(?:<(?:b|strong)[^>]*>)?\s*summary\s*:\s*(?:</(?:b|strong)>)?\s*(.*?)</p>",
+    re.IGNORECASE | re.DOTALL,
+)
+"""``<p>Summary: ...</p>``: Ficary's classic HTML layout, and the paragraph dumps of older FanFiction.net downloaders."""
+
+_SUMMARY_BOLD_RE = re.compile(
+    r"<(?:b|strong)[^>]*>\s*summary\s*:\s*</(?:b|strong)>\s*(.*?)(?=<br|<(?:b|strong)[^>]*>|</p>|</div>|\Z)",
+    re.IGNORECASE | re.DOTALL,
+)
+"""``<b>Summary:</b> ...<br>``: FanFicFare's title page, up to the next line."""
+
+_SUMMARY_LINE_BREAK_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
+
+_SUMMARY_BLOCK_EDGE_RE = re.compile(
+    r"</?(?:p|div|blockquote|li|ul|ol|h[1-6])\b[^>]*>", re.IGNORECASE,
+)
+"""Where one block of a summary ends or another starts: a paragraph break once the tags are gone."""
+
+_TXT_SUMMARY_ENDS_AT = frozenset({
+    "status", "rating", "chapters", "words", "reading time", "updated",
+    "published", "downloaded", "source", "language", "tags",
+})
+"""Labels that follow "Summary" in the header of Ficary's text files. A summary written over several lines runs until one of them starts a line."""
+
+
+def _summary_text(raw: str) -> str:
+    """Plain text of a summary given as HTML: tags gone, paragraphs and line breaks kept, character references decoded after the tags go (so ``&lt;b&gt;`` stays text), spaces inside each line collapsed, and never more than one blank line in a row."""
+    text = _SUMMARY_LINE_BREAK_RE.sub("\n", raw)
+    text = _SUMMARY_BLOCK_EDGE_RE.sub("\n\n", text)
+    text = _ANCHOR_RE.sub(r"\1", text)
+    text = _TAG_STRIPPER_RE.sub("", text)
+    text = _html_module.unescape(text)
+    lines: list[str] = []
+    for line in text.splitlines():
+        tidied = " ".join(line.split())
+        # One blank line between paragraphs, however many the file has.
+        if not tidied and (not lines or not lines[-1]):
+            continue
+        lines.append(tidied)
+    return "\n".join(lines).strip()
+
+
+def _summary_from_html(html: str) -> str | None:
+    """The summary in the top of an HTML story or an EPUB title page, in any of the shapes above, or None."""
+    for pattern in (
+        _SUMMARY_TABLE_ROW_RE,
+        _SUMMARY_DEFINITION_RE,
+        _AO3_SUMMARY_RE,
+        _SUMMARY_PARAGRAPH_RE,
+        _SUMMARY_BOLD_RE,
+    ):
+        found = pattern.search(html)
+        if found is None:
+            continue
+        summary = _summary_text(found.group(1))
+        if summary:
+            return summary
+    return None
+
+
+def _summary_from_txt(header: str) -> str | None:
+    """The summary in the header of a text story: the "Summary:" line and the lines after it, up to the next label of Ficary's header (see ``_TXT_SUMMARY_ENDS_AT``)."""
+    lines = header.splitlines()
+    for position, line in enumerate(lines):
+        found = re.match(r"^Summary:\s*(.*)$", line)
+        if found is None:
+            continue
+        summary_lines = [found.group(1)]
+        for following in lines[position + 1:]:
+            label = re.match(r"^([A-Za-z][A-Za-z ]*?):\s", following)
+            if label and label.group(1).strip().lower() in _TXT_SUMMARY_ENDS_AT:
+                break
+            summary_lines.append(following)
+        # Plain text, so it is escaped before the HTML tidying, which
+        # would otherwise take "<3" or "<one>" for a tag.
+        summary = _summary_text(_html_module.escape("\n".join(summary_lines), quote=False))
+        return summary or None
+    return None
+
+
+def _epub_summary(path: Path) -> str | None:
+    """The summary of an EPUB: its title page's Summary row (Ficary's own books, FicLab's), or else the book's description (FanFicFare's, FicHub's, AO3's). Read straight from the zip, without opening the whole book: the story list asks for one as the cursor moves."""
+    import zipfile
+    from posixpath import basename
+    from xml.etree import ElementTree
+
+    try:
+        with zipfile.ZipFile(path) as book:
+            names = book.namelist()
+            # The title page, matched as _fill_from_epub matches it.
+            for name in names:
+                stem = basename(name).lower()
+                if not stem.startswith("title") or not stem.endswith((".xhtml", ".html", ".htm")):
+                    continue
+                page = book.read(name).decode("utf-8", errors="replace")
+                summary = _summary_from_html(page)
+                if summary:
+                    return summary
+                break
+            # The book's description, in its package file.
+            container = ElementTree.fromstring(book.read("META-INF/container.xml"))
+            rootfile = container.find(".//{urn:oasis:names:tc:opendocument:xmlns:container}rootfile")
+            if rootfile is None:
+                return None
+            package = ElementTree.fromstring(book.read(rootfile.get("full-path", "")))
+            description = package.find(".//{http://purl.org/dc/elements/1.1/}description")
+            if description is None or not (description.text or "").strip():
+                return None
+            raw = description.text
+            # A description is HTML in some books and plain text in others.
+            # Plain text is escaped first so a "<" in it isn't taken for a tag.
+            if not re.search(r"<[a-zA-Z/][^>]*>", raw):
+                raw = _html_module.escape(raw, quote=False)
+            return _summary_text(raw) or None
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile, ElementTree.ParseError) as exc:
+        logger.debug("No summary read from %s: %s", path, exc)
+        return None
+
+
+def extract_summary(filepath: Path | str) -> str | None:
+    """Read just the summary of a story file, as :func:`extract_metadata` reads it, or None when it has none. Raises ``OSError`` when the file can't be read."""
+    path = Path(filepath)
+    suffix = path.suffix.lower()
+    if suffix == ".epub":
+        # The zip is opened here first, so a missing or unreadable file
+        # says so rather than reading as a book without a summary.
+        with open(path, "rb"):
+            pass
+        return _epub_summary(path)
+    if suffix in (".html", ".htm"):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        return _summary_from_html(_metadata_head(text))
+    if suffix == ".txt":
+        text = path.read_text(encoding="utf-8", errors="replace")
+        header, _, _ = text.partition("=" * 60)
+        return _summary_from_txt(header or text[:4000])
+    return None
 
 
 def extract_metadata(filepath: Path | str) -> "FileMetadata":
