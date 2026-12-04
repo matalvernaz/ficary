@@ -1,4 +1,4 @@
-"""On Windows, with real key presses: [ and ] move between chapters, Ctrl+Home and Ctrl+End reach the ends of a long story, Ctrl+Left and Right move by word, Ctrl+T goes to the chapter list, Ctrl+A then Ctrl+C copies the whole of a long story, and a long story loads and grows in good time.
+"""On Windows, with real key presses: [ and ] move between chapters, Ctrl+Home and Ctrl+End reach the ends of a long story, Ctrl+Left and Right move by word, Ctrl+T goes to the chapter list, Ctrl+A then Ctrl+C copies the whole of a long story, a long story loads and grows in good time, and the reader's Alt letters reach what they say.
 
 Windows' rich text box is the one NVDA reads, and it is the one that counts an emoji as two positions and takes seconds to lay out a long text (Paperback measured about 2 seconds a half million characters). Menu shortcuts on a bare key, as [ and ] are, go through Windows' own accelerator table, which the Linux run never sees. The keys are pressed as tests/test_alt_letters_on_windows.py presses them, with an event loop running while it waits. The timings are printed (pytest -rP shows them); what is asserted is that positions agree and nothing is lost.
 """
@@ -14,7 +14,7 @@ wx = pytest.importorskip("wx")
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows' own text box and accelerator table are the question")
 
-from .test_alt_letters_on_windows import pump  # noqa: E402
+from .test_alt_letters_on_windows import catch_presses, press_alt_and, pump  # noqa: E402
 from .test_reader_continuous import (  # noqa: E402
     EMOJI,
     a_story,
@@ -220,6 +220,45 @@ def test_ctrl_t_goes_to_the_chapter_list_and_enter_goes_to_the_chapter_picked(sh
     start, end = reader.text.GetSelection()
     assert start == end
     assert place_of_caret(reader) == (4, 0)
+
+
+def test_the_readers_alt_letters_open_its_menu_and_reach_its_controls(shown_reader):
+    """From the story text, Alt+R opens the Reader menu and presses nothing, Alt+M goes to Reading mode, Alt+V presses Previous and Alt+S presses Stop. Until 2.22.0 Reading mode had R, and a label's letter wins over the menu bar's (tests/test_alt_letters_on_windows.py), so Alt+R went to Reading mode with the menu left shut; Previous shared P with Play / Pause and Stop shared T with Story text, so those letters only moved between the two."""
+    reader = shown_reader(a_story(3, short, key="windows:alt-letters"))
+    # Into chapter 2: at the very start of the story Previous is greyed out, and Windows passes over a greyed-out button's letter.
+    reader.text.SetInsertionPoint(reader.loaded.position_of(2, 5))
+    # Long enough for the follow timer to see the caret's chapter and ungrey Previous.
+    pump(1.0)
+    assert reader.btn_prev.IsEnabled() and reader.btn_stop.IsEnabled()
+    pressed = []
+    catch_presses(reader.btn_prev, pressed, "Previous")
+    catch_presses(reader.btn_stop, pressed, "Stop")
+    print()
+
+    def from_the_text(letter):
+        reader.text.SetFocus()
+        pump(0.3)
+        seen = press_alt_and(letter)
+        focused = seen["focus"]
+        print(f"Alt+{letter.upper()} from the story text: menu opened={seen['menu']}, cursor on {type(focused).__name__} {focused.GetName() if focused else None!r}, pressed so far {pressed}")
+        return seen
+
+    seen = from_the_text("r")
+    assert seen["menu"], "Alt+R did not open the Reader menu"
+    assert seen["focus"] is not reader.mode
+    assert pressed == []
+
+    seen = from_the_text("m")
+    assert seen["focus"] is reader.mode
+    assert not seen["menu"]
+
+    seen = from_the_text("v")
+    assert pressed == ["Previous"]
+    assert not seen["menu"]
+
+    seen = from_the_text("s")
+    assert pressed == ["Previous", "Stop"]
+    assert not seen["menu"]
 
 
 def test_select_all_and_copy_copy_the_whole_of_a_long_story(shown_reader):

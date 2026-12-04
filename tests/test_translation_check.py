@@ -320,9 +320,12 @@ def a_library_tab_button(wx_app):
 
 
 @needs_a_screen
-def test_clashes_the_translation_makes_need_fixing_and_englishs_are_worth_a_look(a_library_tab_button):
+def test_clashes_the_translation_makes_need_fixing_and_englishs_are_worth_a_look(a_library_tab_button, monkeypatch):
     from ficary import alt_letters
+    from ficary import gui
 
+    # English has had no clash of its own since 2.22.0, so it's given one here: Stop downloads takes Update File's letter.
+    monkeypatch.setattr(gui, "STOP_MENU_LABEL", "Stop downloads and &updates")
     button = a_library_tab_button
     button_letter = alt_letters.alt_letter(button.text)
     french_file(f'''
@@ -342,7 +345,7 @@ def test_clashes_the_translation_makes_need_fixing_and_englishs_are_worth_a_look
     worth_a_look = "\n".join(report.worth_a_look)
     assert 'On Preferences, General tab, Alt+U is in "Check for &updates automatically on launch" and "Prévenir en co&urs de téléchargement".' in needs_fixing
     assert f'On the Library tab, Alt+{button_letter.upper()} is the letter of the menu "&{button_letter.upper()}ide", but "{button.text}" has it too, so there it presses that instead of opening the menu.' in needs_fixing
-    assert 'Alt+U is in "Mettre à jo&ur le fichier..." and "Add from &URL list...". English has this clash too.' in worth_a_look
+    assert 'Alt+U is in "Mettre à jo&ur le fichier..." and "Stop downloads and &updates". English has this clash too.' in worth_a_look
     assert "English has this clash too" not in needs_fixing
     assert report.clashes_checked == "Alt letters were checked against each other on the main window, its menus, the Add Story window and Preferences."
 
@@ -478,7 +481,9 @@ def test_the_check_command_runs_on_its_own_and_ends(tmp_path):
     said = [line for line in finished.stdout.splitlines() if line.strip()]
     assert said[0] == f"Checking {path} against Ficary {__import__('ficary').__version__}."
     assert said[-1] == "Nothing needs fixing."
-    assert "English has this clash too." in finished.stdout
+    # The windows were built and their letters checked: a copy of English has no clash, as English has none.
+    assert "Alt letters were checked against each other on the main window, its menus, the Add Story window and Preferences." in finished.stdout
+    assert "Alt+" not in finished.stdout
     assert finished.returncode == translation_check.EXIT_FINE
     # Two things have been heard here: the main window's start banner, logged where the windows open, until the windows left the program's logging alone; and on Windows, under the report, wx's error at exit about the windows the check had destroyed but wx had not yet deleted.
     assert finished.stderr == ""

@@ -1,4 +1,4 @@
-"""The Alt letters of the main window, its menus, the Add Story window and Preferences, and the ones two labels on one screen share.
+"""The Alt letters of the main window, its menus, the Add Story window, Preferences and the reader window, and the ones two labels on one screen share.
 
 A label's Alt letter is the one after its "&". Two on one screen with the same letter don't work as anyone expects: in a menu, or for two fields, the letter only moves between them and presses nothing, and on a tab of the main window a button's letter beats the menu bar's, so Alt+F could press a button instead of opening the File menu (tests/test_alt_letters_on_windows.py proved which wins). A translation picks its own letters, so ``ficary --check-translation`` builds these windows in the translator's language and looks for clashes here (ficary/translation_check.py). Every control counts, shown or not, as tests/test_alt_letters.py does: some only show for one format or one search.
 """
@@ -128,6 +128,26 @@ def _menu_labels(menu, path: str) -> tuple[list[Label], list[tuple[str, object, 
     return labels, submenus
 
 
+def _menu_titles(bar) -> list[Label]:
+    """The menu bar's titles."""
+    return [Label(f"menu bar/{number}", bar.GetMenuLabel(number)) for number in range(bar.GetMenuCount())]
+
+
+def _menu_screens(bar, titles: list[Label], owner: str = "") -> list[Screen]:
+    """A screen for each menu on ``bar`` and each submenu in them, named "the File menu", or "the reader's Reader menu" when ``owner`` is "reader"."""
+    named = f"the {owner}'s " if owner else "the "
+    screens = []
+    for number in range(bar.GetMenuCount()):
+        labels, submenus = _menu_labels(bar.GetMenu(number), f"{owner} menu {number}".strip())
+        screens.append(Screen(f"{named}{_plain(titles[number].text)} menu", labels))
+        while submenus:
+            name, submenu, path = submenus.pop(0)
+            sub_labels, deeper = _menu_labels(submenu, path)
+            screens.append(Screen(f"{named}{_plain(name)} submenu", sub_labels))
+            submenus.extend(deeper)
+    return screens
+
+
 def _plain(label: str) -> str:
     """``label`` as it reads, without its "&"."""
     return label.replace("&&", "\0").replace("&", "").replace("\0", "&")
@@ -139,16 +159,9 @@ def main_window_screens(frame) -> list[Screen]:
 
     screens = []
     bar = frame.GetMenuBar()
-    titles = [Label(f"menu bar/{number}", bar.GetMenuLabel(number)) for number in range(bar.GetMenuCount())]
+    titles = _menu_titles(bar)
     screens.append(Screen("the menu bar", titles))
-    for number in range(bar.GetMenuCount()):
-        labels, submenus = _menu_labels(bar.GetMenu(number), f"menu {number}")
-        screens.append(Screen(f"the {_plain(titles[number].text)} menu", labels))
-        while submenus:
-            name, submenu, path = submenus.pop(0)
-            sub_labels, deeper = _menu_labels(submenu, path)
-            screens.append(Screen(f"the {_plain(name)} submenu", sub_labels))
-            submenus.extend(deeper)
+    screens.extend(_menu_screens(bar, titles))
 
     screens.append(Screen("the Add Story window", _labelled_controls(frame.add_story_frame, "add story")))
 
@@ -164,7 +177,7 @@ def main_window_screens(frame) -> list[Screen]:
 def preferences_screens(dialog) -> list[Screen]:
     """One screen per Preferences tab: its own labels and the OK and Cancel buttons, which show with every tab.
 
-    The tab names are left out. Their letters do nothing: on Windows, Alt and the letter of another tab's name left the tab and the cursor where they were, and Alt+W went to the General tab's Warn before closing, not the Watchlist tab (tests/test_alt_letters_on_windows.py, 2026-12-04), and wx drops a tab name's "&" on GTK.
+    The tab names are left out: they have no Alt letters. On Windows a tab name's letter did nothing: Alt and the letter of another tab's name left the tab and the cursor where they were, and Alt+W went to the General tab's Warn before closing, not the Watchlist tab (tests/test_alt_letters_on_windows.py, 2026-12-04). So the letters came off the names (Matt, 2026-12-04), and Ctrl+Tab moves between the tabs. wx drops a tab name's "&" on GTK anyway.
     """
     notebook = dialog.notebook
     outside = [label for label in _labelled_controls(dialog, "preferences") if not _inside(dialog, label.key, notebook)]
@@ -184,3 +197,22 @@ def _inside(dialog, key: str, notebook) -> bool:
         if window is notebook:
             return True
     return False
+
+
+def reader_screens(reader) -> list[Screen]:
+    """The reader window's screens: its controls together with its menu bar's titles, its menu, and its Bookmarks window.
+
+    Stricter than the main window, where a label may share a menu title's letter. On Windows a label's letter beats the menu bar's (from the main window's search form, Alt+R goes to Rating and leaves the Reader menu shut: tests/test_alt_letters_on_windows.py), and the reader has only one menu, so its letter is kept apart from every control's. The reader isn't translated, so the translation check doesn't build it; tests/test_alt_letters.py holds it to this in English.
+    """
+    from .reader.gui import _BookmarksDialog
+
+    bar = reader.GetMenuBar()
+    titles = _menu_titles(bar)
+    screens = [Screen("the reader window", _labelled_controls(reader, "reader") + titles)]
+    screens.extend(_menu_screens(bar, titles, "reader"))
+    bookmarks = _BookmarksDialog(reader, [])
+    try:
+        screens.append(Screen("the reader's Bookmarks window", _labelled_controls(bookmarks, "bookmarks")))
+    finally:
+        bookmarks.Destroy()
+    return screens

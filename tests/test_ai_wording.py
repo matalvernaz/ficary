@@ -135,7 +135,7 @@ class TestTheAddStoryWindow:
     def test_the_labels(self, window):
         assert window.llm_strip_notes_ctrl.GetLabel() == "Use AI to catch missed A/N (s&lower)"
         assert window.llm_settings_main_btn.GetLabel() == "AI settin&gs…"
-        assert window.llm_settings_btn.GetLabel() == "AI &settings..."
+        assert window.llm_settings_btn.GetLabel() == "AI s&ettings..."
 
     def test_alt_l_still_reaches_the_checkbox_and_alt_g_is_new_and_free(self, window):
         letters = []

@@ -207,16 +207,16 @@ class PreferencesDialog(wx.Dialog):
         sizer = wx.BoxSizer(wx.VERTICAL)
 
         self.notebook = wx.Notebook(panel)
-        self.notebook.AddPage(self._build_general_tab(), _("&General"))
+        self.notebook.AddPage(self._build_general_tab(), _("General"))
         # What the Library window set until it went (2026-12-01).
         self._library_page_number = self.notebook.GetPageCount()
-        self.notebook.AddPage(self._build_library_tab(), _("L&ibrary"))
-        self.notebook.AddPage(self._build_downloads_tab(), _("&Downloads"))
-        self.notebook.AddPage(self._build_audiobook_tab(), _("&Audiobook"))
-        self.notebook.AddPage(self._build_audiobookshelf_tab(), _("Audio&bookshelf"))
-        self.notebook.AddPage(self._build_notifications_tab(), _("&Notifications"))
-        self.notebook.AddPage(self._build_watchlist_tab(), _("&Watchlist"))
-        self.notebook.AddPage(self._build_logging_tab(), _("&Logging"))
+        self.notebook.AddPage(self._build_library_tab(), _("Library"))
+        self.notebook.AddPage(self._build_downloads_tab(), _("Downloads"))
+        self.notebook.AddPage(self._build_audiobook_tab(), _("Audiobook"))
+        self.notebook.AddPage(self._build_audiobookshelf_tab(), _("Audiobookshelf"))
+        self.notebook.AddPage(self._build_notifications_tab(), _("Notifications"))
+        self.notebook.AddPage(self._build_watchlist_tab(), _("Watchlist"))
+        self.notebook.AddPage(self._build_logging_tab(), _("Logging"))
         sizer.Add(self.notebook, 1, wx.EXPAND | wx.ALL, 8)
 
         btn_row = wx.StdDialogButtonSizer()
@@ -423,7 +423,7 @@ class PreferencesDialog(wx.Dialog):
 
         self.fichub_ctrl = wx.CheckBox(
             panel,
-            label=_("Fast fanfiction.net download via Fic&Hub (may lag latest chapters)"),
+            label=_("Fast fanfiction.net &download via FicHub (may lag latest chapters)"),
         )
         self.fichub_ctrl.SetName(
             _("Fast fanfiction.net download via FicHub. Pulls the bulk of a "
@@ -436,7 +436,7 @@ class PreferencesDialog(wx.Dialog):
 
         self.merge_series_ctrl = wx.CheckBox(
             panel,
-            label=_("Com&bine a series into one book (instead of one file per part)"),
+            label=_("Co&mbine a series into one book (instead of one file per part)"),
         )
         self.merge_series_ctrl.SetName(
             _("Combine a series into one book instead of one file per part. "
@@ -492,7 +492,7 @@ class PreferencesDialog(wx.Dialog):
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
 
         row, self.ao3_cookie_ctrl = self._labeled_row(
-            panel, _("A&O3 cookie:"), _cookie,
+            panel, _("&AO3 cookie:"), _cookie,
             help_text=(
                 _("Paste a logged-in browser Cookie header to download "
                 "restricted works and your private bookmarks / "
@@ -657,7 +657,7 @@ class PreferencesDialog(wx.Dialog):
 
         self._abs_folder_ids: list[str] = []
         row, self.abs_folder_ctrl = self._labeled_row(
-            panel, _("F&older:"), lambda p: wx.Choice(p, choices=[]),
+            panel, _("Fol&der:"), lambda p: wx.Choice(p, choices=[]),
         )
         self.abs_folder_ctrl.SetName(_("Audiobookshelf folder"))
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
@@ -989,7 +989,7 @@ class PreferencesDialog(wx.Dialog):
         self.log_dir_ctrl = wx.TextCtrl(panel)
         self.log_dir_ctrl.SetName(_("Log folder"))
         log_dir_row.Add(self.log_dir_ctrl, 1, wx.RIGHT, 4)
-        log_browse_btn = wx.Button(panel, label=_("Br&owse..."))
+        log_browse_btn = wx.Button(panel, label=_("&Browse..."))
         log_browse_btn.Bind(wx.EVT_BUTTON, self._on_browse_log_dir)
         log_dir_row.Add(log_browse_btn, 0)
         sizer.Add(log_dir_row, 0, wx.EXPAND | wx.ALL, 6)

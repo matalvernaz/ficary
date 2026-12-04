@@ -151,8 +151,8 @@ def test_menu_letters_open_menus_from_the_tabs_and_control_letters_still_work(wx
 
 
 @pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs a desktop")
-def test_a_preferences_tab_names_alt_letter_does_nothing(wx_app):
-    """Alt and the letter of another Preferences tab's name ("L&ibrary") leaves the tab and the cursor where they were, and a letter a tab's name shares with a field on the page goes to the field. Found on the Windows runner (2026-12-04), so ficary/alt_letters.py leaves the tab names out of a page's clashes; if this starts failing, they count."""
+def test_the_preferences_tab_names_have_no_letter_and_ctrl_tab_moves_between_them(wx_app):
+    """The Preferences tab names have no Alt letter, as Windows has them, Alt+W goes to the General tab's Warn before closing, and Ctrl+Tab goes on to the next tab. Until 2.22.0 the names had letters, and found here (2026-12-04) none did anything: Alt and another tab's letter ("L&ibrary") left the tab and the cursor where they were, and Alt+W went to Warn before closing, not the Watchlist tab. So they came off (Matt, 2026-12-04), and ficary/alt_letters.py leaves the names out of a page's clashes."""
     from ficary.preferences import PreferencesDialog
     from ficary.prefs import Prefs
 
@@ -169,19 +169,20 @@ def test_a_preferences_tab_names_alt_letter_does_nothing(wx_app):
         if wx.Window.FindFocus() is not field:
             pytest.skip("the test machine's window could not take the cursor")
         print()
-        print(f"page names as Windows has them: {[notebook.GetPageText(number) for number in range(notebook.GetPageCount())]}")
-
-        seen = press_alt_and("i")
-        focused = seen["focus"]
-        print(f"Alt+I from the General tab's first field: tab {notebook.GetSelection()}, cursor on {type(focused).__name__} {focused.GetName() if focused else None!r}")
-        assert notebook.GetSelection() == 0, "Alt+I switched to the Library tab: tab names' letters work now, so count them in ficary/alt_letters.py"
-        assert focused is field
+        names = [notebook.GetPageText(number) for number in range(notebook.GetPageCount())]
+        print(f"page names as Windows has them: {names}")
+        assert names == ["General", "Library", "Downloads", "Audiobook", "Audiobookshelf", "Notifications", "Watchlist", "Logging"]
 
         seen = press_alt_and("w")
         focused = seen["focus"]
-        print(f"Alt+W (&Warn before closing on the page, &Watchlist a tab): tab {notebook.GetSelection()}, cursor on {type(focused).__name__} {focused.GetName() if focused else None!r}")
+        print(f"Alt+W (&Warn before closing on the page): tab {notebook.GetSelection()}, cursor on {type(focused).__name__} {focused.GetName() if focused else None!r}")
         assert notebook.GetSelection() == 0
         assert focused is dialog.confirm_close_ctrl
+
+        wx.UIActionSimulator().Char(wx.WXK_TAB, wx.MOD_CONTROL)
+        pump(0.5)
+        print(f"Ctrl+Tab from Warn before closing: tab {notebook.GetSelection()}")
+        assert notebook.GetSelection() == 1
     finally:
         dialog.Destroy()
 

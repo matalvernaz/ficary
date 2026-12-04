@@ -69,7 +69,7 @@ msgid ""
 msgstr ""
 
 #: ficary/gui.py:761
-msgid "File&name template:"
+msgid "Filename te&mplate:"
 msgstr ""
 
 #: ficary/gui.py:763
@@ -85,7 +85,7 @@ msgstr ""
 
 #: ficary/gui.py:782
 msgid ""
-"Mark scene &breaks clearly (* * * in text, a silence pause in audiobooks)"
+"Mark s&cene breaks clearly (* * * in text, a silence pause in audiobooks)"
 msgstr ""
 
 #: ficary/gui.py:787
@@ -163,7 +163,7 @@ msgid "% "
 msgstr ""
 
 #: ficary/gui.py:885
-msgid "&Attribution:"
+msgid "Attributio&n:"
 msgstr ""
 
 #: ficary/gui.py:897
@@ -211,7 +211,7 @@ msgid ""
 msgstr ""
 
 #: ficary/gui.py:944
-msgid "AI &settings..."
+msgid "AI s&ettings..."
 msgstr ""
 
 #: ficary/gui.py:946
@@ -239,7 +239,7 @@ msgid ""
 msgstr ""
 
 #: ficary/gui.py:977
-msgid "Send to &Audiobookshelf"
+msgid "Send to Audioboo&kshelf"
 msgstr ""
 
 #: ficary/gui.py:978
@@ -266,7 +266,7 @@ msgid ""
 "downloads are sorted into it automatically instead."
 msgstr ""
 
-#: ficary/gui.py:1022 ficary/preferences.py:834
+#: ficary/gui.py:1022 ficary/preferences.py:834 ficary/preferences.py:992
 msgid "&Browse..."
 msgstr ""
 
@@ -278,7 +278,7 @@ msgstr ""
 msgid "Ficary's tabs"
 msgstr ""
 
-#: ficary/gui.py:1064
+#: ficary/gui.py:1064 ficary/preferences.py:213
 msgid "Library"
 msgstr ""
 
@@ -286,7 +286,7 @@ msgstr ""
 msgid "Search"
 msgstr ""
 
-#: ficary/gui.py:1071
+#: ficary/gui.py:1071 ficary/preferences.py:218
 msgid "Watchlist"
 msgstr ""
 
@@ -448,7 +448,7 @@ msgid "Update File with &Fresh Copy..."
 msgstr ""
 
 #: ficary/gui.py:5423
-msgid "Add from &URL list..."
+msgid "Add from URL &list..."
 msgstr ""
 
 #: ficary/gui.py:5431
@@ -628,7 +628,7 @@ msgstr ""
 msgid "Poll every enabled watch now, from any tab."
 msgstr ""
 
-#: ficary/gui.py:5601 ficary/preferences.py:218
+#: ficary/gui.py:5601
 msgid "&Watchlist"
 msgstr ""
 
@@ -801,31 +801,27 @@ msgid "Preferences"
 msgstr ""
 
 #: ficary/preferences.py:210
-msgid "&General"
-msgstr ""
-
-#: ficary/preferences.py:213
-msgid "L&ibrary"
+msgid "General"
 msgstr ""
 
 #: ficary/preferences.py:214
-msgid "&Downloads"
+msgid "Downloads"
 msgstr ""
 
 #: ficary/preferences.py:215
-msgid "&Audiobook"
+msgid "Audiobook"
 msgstr ""
 
 #: ficary/preferences.py:216
-msgid "Audio&bookshelf"
+msgid "Audiobookshelf"
 msgstr ""
 
 #: ficary/preferences.py:217
-msgid "&Notifications"
+msgid "Notifications"
 msgstr ""
 
 #: ficary/preferences.py:219
-msgid "&Logging"
+msgid "Logging"
 msgstr ""
 
 #: ficary/preferences.py:223
@@ -979,7 +975,7 @@ msgid "Strip author's notes by default"
 msgstr ""
 
 #: ficary/preferences.py:426
-msgid "Fast fanfiction.net download via Fic&Hub (may lag latest chapters)"
+msgid "Fast fanfiction.net &download via FicHub (may lag latest chapters)"
 msgstr ""
 
 #: ficary/preferences.py:429
@@ -991,7 +987,7 @@ msgid ""
 msgstr ""
 
 #: ficary/preferences.py:439
-msgid "Com&bine a series into one book (instead of one file per part)"
+msgid "Co&mbine a series into one book (instead of one file per part)"
 msgstr ""
 
 #: ficary/preferences.py:442
@@ -1039,7 +1035,7 @@ msgid "Webnovel.com cookie"
 msgstr ""
 
 #: ficary/preferences.py:495
-msgid "A&O3 cookie:"
+msgid "&AO3 cookie:"
 msgstr ""
 
 #: ficary/preferences.py:497
@@ -1198,7 +1194,7 @@ msgid "Audiobookshelf library"
 msgstr ""
 
 #: ficary/preferences.py:660
-msgid "F&older:"
+msgid "Fol&der:"
 msgstr ""
 
 #: ficary/preferences.py:662
@@ -1449,10 +1445,6 @@ msgstr ""
 
 #: ficary/preferences.py:990
 msgid "Log folder"
-msgstr ""
-
-#: ficary/preferences.py:992
-msgid "Br&owse..."
 msgstr ""
 
 #: ficary/preferences.py:998

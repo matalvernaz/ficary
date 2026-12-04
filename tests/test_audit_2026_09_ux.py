@@ -303,7 +303,8 @@ def test_readme_getting_started_matches_the_menus(wx_app):
         for i in range(bar.GetMenuCount()):
             for item in bar.GetMenu(i).GetMenuItems():
                 if item.GetKind() != wx.ITEM_SEPARATOR:
-                    labels.append(item.GetItemLabel())
+                    # As the manual has them: without the "&" before an Alt letter, which falls inside a word ("Add from URL &list").
+                    labels.append(item.GetItemLabel().replace("&", ""))
         joined = " | ".join(labels)
     finally:
         main.Destroy()

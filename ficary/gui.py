@@ -758,7 +758,7 @@ class MainFrame(wx.Frame):
         )
         opts.Add(self.format_ctrl, 0, wx.RIGHT, 16)
 
-        opts.Add(wx.StaticText(form, label=_("File&name template:")), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+        opts.Add(wx.StaticText(form, label=_("Filename te&mplate:")), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
         self.name_ctrl = wx.TextCtrl(form, value="{title} - {author}", size=(200, -1))
         self.name_ctrl.SetName(_("Filename template"))
         set_help(
@@ -779,7 +779,7 @@ class MainFrame(wx.Frame):
         self.hr_stars_ctrl = wx.CheckBox(
             form,
             label=(
-                _("Mark scene &breaks clearly "
+                _("Mark s&cene breaks clearly "
                 "(* * * in text, a silence pause in audiobooks)")
             ),
         )
@@ -882,7 +882,7 @@ class MainFrame(wx.Frame):
         )
 
         audio_settings.Add(
-            wx.StaticText(self.audio_panel, label=_("&Attribution:")),
+            wx.StaticText(self.audio_panel, label=_("Attributio&n:")),
             0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4,
         )
         # Friendly display labels — the backend key is the lowercase
@@ -941,7 +941,7 @@ class MainFrame(wx.Frame):
         # selected so the audio toolbar stays uncluttered for everyone
         # using the heuristic / neural backends.
         self.llm_settings_btn = wx.Button(
-            self.audio_panel, label=_("AI &settings..."),
+            self.audio_panel, label=_("AI s&ettings..."),
         )
         self.llm_settings_btn.SetName(_("AI settings"))
         set_help(
@@ -974,7 +974,7 @@ class MainFrame(wx.Frame):
         # choice sticks across sessions.
         from .prefs import KEY_ABS_AUTO_SEND
         self.abs_send_ctrl = wx.CheckBox(
-            self.audio_panel, label=_("Send to &Audiobookshelf"))
+            self.audio_panel, label=_("Send to Audioboo&kshelf"))
         self.abs_send_ctrl.SetName(_("Upload finished audiobook to Audiobookshelf"))
         set_help(
             self.abs_send_ctrl,
@@ -5420,7 +5420,7 @@ class MainFrame(wx.Frame):
         )
         file_menu.AppendSeparator()
         add_from_list_item = file_menu.Append(
-            wx.ID_ANY, _("Add from &URL list...") + "\tCtrl+Shift+L",
+            wx.ID_ANY, _("Add from URL &list...") + "\tCtrl+Shift+L",
         )
         self.Bind(
             wx.EVT_MENU, self._on_add_from_url_list, add_from_list_item,

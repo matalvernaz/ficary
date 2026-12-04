@@ -101,6 +101,34 @@
   the new file in place, and a refused read would show the library as
   empty until the list's next refresh.
 
+**Alt letters**
+
+* Where two controls on one screen shared an Alt letter, Alt and the
+  letter only moved the cursor between them and pressed neither. In
+  the menus, the Add Story window, Preferences and the reader, each
+  now has its own. The control people most likely use kept its
+  letter, and the other moved:
+* In the File menu, Add from URL list is now Alt+L. Update File keeps
+  Alt+U.
+* In the Add Story window, Mark scene breaks clearly is now Alt+C
+  (Browse keeps Alt+B), and the AI settings button for AI speaker
+  detection is Alt+E (Save to keeps Alt+S). Strip author's notes keeps
+  Alt+A, Send to Audiobookshelf is now Alt+K, and Attribution is
+  Alt+N, so Filename template, which had N, is Alt+M.
+* In Preferences, on the Downloads tab, Combine a series into one book
+  is now Alt+M (Mark scene breaks clearly keeps Alt+B), Fast
+  fanfiction.net download via FicHub is Alt+D (Default HTML layout
+  keeps Alt+H), and AO3 cookie is Alt+A (OK keeps Alt+O). On the
+  Audiobookshelf tab, Folder is now Alt+D, and on the Logging tab,
+  Browse is Alt+B, both because OK keeps Alt+O.
+* In the reader, Previous is now Alt+V (Play / Pause keeps Alt+P) and
+  Stop is Alt+S (Story text keeps Alt+T). Reading mode is Alt+M, so
+  Alt+R opens the Reader menu. On Windows, Alt+R went to Reading mode
+  and left the menu shut, since a label's letter wins over a menu's.
+* Preferences' tab names have no Alt letter. On Windows their letters
+  did nothing: Alt+W went to Warn before closing on the General tab,
+  not to the Watchlist tab. Ctrl+Tab moves between the tabs.
+
 ## 2.21.3 — 2026-12-04
 
 **BookNLP and fastcoref work in the Windows download**

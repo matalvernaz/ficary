@@ -238,7 +238,7 @@ class ReaderFrame(wx.Frame):
         right.Add(self.text, 1, wx.EXPAND | wx.ALL, 4)
 
         nav = wx.BoxSizer(wx.HORIZONTAL)
-        self.btn_prev = wx.Button(panel, label="&Previous")
+        self.btn_prev = wx.Button(panel, label="Pre&vious")
         self.btn_next = wx.Button(panel, label="&Next")
         self.btn_prev.Bind(wx.EVT_BUTTON, lambda e: self._step_chapter(-1, focus=True))
         self.btn_next.Bind(wx.EVT_BUTTON, lambda e: self._step_chapter(1, focus=True))
@@ -256,7 +256,7 @@ class ReaderFrame(wx.Frame):
         right.Add(nav, 0, wx.ALL, 4)
 
         transport = wx.BoxSizer(wx.HORIZONTAL)
-        transport.Add(wx.StaticText(panel, label="&Reading mode"),
+        transport.Add(wx.StaticText(panel, label="Reading &mode"),
                       0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 4)
         self.mode = wx.Choice(panel, choices=["Screen reader", "App voice"])
         self.mode.SetName("Reading mode")
@@ -264,7 +264,7 @@ class ReaderFrame(wx.Frame):
         self.mode.Bind(wx.EVT_CHOICE, self._on_mode)
         transport.Add(self.mode, 0, wx.ALL, 4)
         self.btn_play = wx.Button(panel, label="&Play / Pause")
-        self.btn_stop = wx.Button(panel, label="S&top")
+        self.btn_stop = wx.Button(panel, label="&Stop")
         self.btn_play.Bind(wx.EVT_BUTTON, self._on_play_pause)
         self.btn_stop.Bind(wx.EVT_BUTTON, self._on_stop_tts)
         transport.Add(self.btn_play, 0, wx.ALL, 4)
