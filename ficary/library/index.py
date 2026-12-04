@@ -59,7 +59,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
-from ..atomic import atomic_write_text
+from ..atomic import atomic_write_text, read_text_between_saves
 from ..sites import canonical_url
 from .candidate import StoryCandidate
 
@@ -217,7 +217,7 @@ class LibraryIndex:
             inst._loaded_absent = True
             return inst
         try:
-            raw = json.loads(p.read_text(encoding="utf-8"))
+            raw = json.loads(read_text_between_saves(p))
         except (ValueError, RecursionError):
             # ValueError: bad JSON and bytes that are not UTF-8.
             # RecursionError: deeply nested garbage.

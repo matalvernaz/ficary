@@ -47,6 +47,7 @@ import os
 import secrets
 import shutil
 import tempfile
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Generator, Union
@@ -76,6 +77,78 @@ def _new_temp(target_path: Path, suffix: str, shared: bool) -> tuple[int, str]:
         except FileExistsError:
             continue
     raise FileExistsError(f"Could not find a free temporary name beside {target_path}")
+
+
+REPLACE_TRIES_ON_WINDOWS = 10
+"""How many times a write tries to put its new file in place of the old
+one on Windows before giving up (see ``_replace``)."""
+
+REPLACE_RETRY_SECONDS = 0.05
+"""How long a write waits before trying again."""
+
+_REPLACE_IS_REFUSED_WHILE_OPEN = os.name == "nt"
+
+
+def _replace(source: PathLike, target: PathLike) -> None:
+    """``os.replace``, tried again for a moment on Windows when it is
+    refused.
+
+    Windows refuses to replace a file that anything has open without
+    sharing delete access, which is how Python opens every file. The
+    story list reading the library index while a library update saves
+    it is enough, and since 2026-12-04 the list reads it after every
+    story the update saves. Virus scanners hold new files open the same
+    way. A reader lets go within milliseconds, so a few tries over half
+    a second get through; a file that stays locked still raises."""
+    if not _REPLACE_IS_REFUSED_WHILE_OPEN:
+        os.replace(source, target)
+        return
+    for attempt in range(1, REPLACE_TRIES_ON_WINDOWS + 1):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == REPLACE_TRIES_ON_WINDOWS:
+                raise
+            time.sleep(REPLACE_RETRY_SECONDS)
+
+
+READ_TRIES_ON_WINDOWS = 10
+"""How many times a read of a file that may be being saved is tried on
+Windows before giving up (see ``read_text_between_saves``)."""
+
+READ_RETRY_SECONDS = 0.02
+"""How long a read waits before trying again."""
+
+_READ_IS_REFUSED_WHILE_REPLACED = os.name == "nt"
+
+
+def read_text_between_saves(path: PathLike, encoding: str = "utf-8") -> str:
+    """The text of a file that a save may be putting in place at that
+    moment, read as ``Path.read_text`` reads it, and tried again for a
+    moment on Windows when the read is refused.
+
+    Windows refuses to open a file for the moment a save puts its new
+    copy in place (``_replace``). Found on the Windows checks,
+    2026-12-04: with a reader and a writer each going as fast as it
+    could, about one read in seventy was refused with PermissionError,
+    about once per save. The story list reads the library index after
+    every story a library update saves, while the update goes on
+    saving, and a refused read would have the list show an empty
+    library until its next refresh (``LibraryIndex.load`` gives an
+    empty index for a file it can't open). The moment is well under a
+    millisecond, so the next try gets through; a file that stays locked
+    still raises."""
+    path = Path(path)
+    attempt = 1
+    while True:
+        try:
+            return path.read_text(encoding=encoding)
+        except PermissionError:
+            if not _READ_IS_REFUSED_WHILE_REPLACED or attempt >= READ_TRIES_ON_WINDOWS:
+                raise
+        attempt += 1
+        time.sleep(READ_RETRY_SECONDS)
 
 
 def _inherit_target_perms(tmp_path: Path, target_path: Path) -> None:
@@ -197,7 +270,7 @@ def atomic_path(
         except OSError:
             pass
         _inherit_target_perms(tmp_path, target_path)
-        os.replace(tmp_path, target_path)
+        _replace(tmp_path, target_path)
         if fsync_dir:
             _fsync_dir(target_path.parent)
     except BaseException:
@@ -233,7 +306,7 @@ def _atomic_write(
                 # durability guarantee on those mounts.
                 pass
         _inherit_target_perms(Path(tmp_name), target_path)
-        os.replace(tmp_name, target_path)
+        _replace(tmp_name, target_path)
     except BaseException:
         # The fdopen block already closed the fd on success; on
         # failure it may or may not have, so we try unlink and ignore

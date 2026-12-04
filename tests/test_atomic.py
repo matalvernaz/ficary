@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from ficary.atomic import (
     atomic_path,
     atomic_write_bytes,
     atomic_write_text,
+    read_text_between_saves,
 )
 
 
@@ -211,3 +213,236 @@ class TestAtomicPathReplaceFailure:
         with atomic_path(target) as tmp:
             tmp.write_bytes(b"recovered")
         assert target.read_bytes() == b"recovered"
+
+
+class TestReplaceWhileTheTargetIsOpen:
+    """Windows refuses to replace a file another thread or program has open, as the story list has the library index open for a moment while it reads it. Since 2026-12-04 the list reads it after every story a library update saves, while the update goes on saving."""
+
+    @staticmethod
+    def refused(monkeypatch, times: int) -> list:
+        """``os.replace`` refuses the first ``times`` tries, as on Windows; returns the list of tries."""
+        from ficary import atomic
+
+        monkeypatch.setattr(atomic, "_REPLACE_IS_REFUSED_WHILE_OPEN", True)
+        monkeypatch.setattr(atomic.time, "sleep", lambda seconds: None)
+        real_replace = os.replace
+        tries = []
+
+        def replace(source, target):
+            tries.append(target)
+            if len(tries) <= times:
+                raise PermissionError(5, "Access is denied")
+            real_replace(source, target)
+
+        monkeypatch.setattr(atomic.os, "replace", replace)
+        return tries
+
+    def test_a_write_refused_for_a_moment_gets_through(self, tmp_path, monkeypatch):
+        target = tmp_path / "index.json"
+        target.write_text("old")
+        tries = self.refused(monkeypatch, times=2)
+
+        atomic_write_text(target, "new")
+
+        assert target.read_text(encoding="utf-8") == "new"
+        assert len(tries) == 3
+
+    def test_atomic_path_gets_through_too(self, tmp_path, monkeypatch):
+        target = tmp_path / "book.epub"
+        tries = self.refused(monkeypatch, times=1)
+
+        with atomic_path(target) as temporary:
+            Path(temporary).write_bytes(b"a book")
+
+        assert target.read_bytes() == b"a book"
+        assert len(tries) == 2
+
+    def test_a_file_that_stays_locked_still_fails_and_leaves_no_temporary_file(self, tmp_path, monkeypatch):
+        from ficary.atomic import REPLACE_TRIES_ON_WINDOWS
+
+        target = tmp_path / "index.json"
+        target.write_text("old")
+        tries = self.refused(monkeypatch, times=1000)
+
+        with pytest.raises(PermissionError):
+            atomic_write_text(target, "new")
+
+        assert len(tries) == REPLACE_TRIES_ON_WINDOWS
+        assert target.read_text(encoding="utf-8") == "old"
+        assert [path.name for path in tmp_path.iterdir()] == ["index.json"]
+
+    def test_elsewhere_a_refusal_is_not_tried_again(self, tmp_path, monkeypatch):
+        """On Linux and macOS a refusal is a real one: a folder without write permission."""
+        from ficary import atomic
+
+        self.refused(monkeypatch, times=1)
+        monkeypatch.setattr(atomic, "_REPLACE_IS_REFUSED_WHILE_OPEN", False)
+
+        with pytest.raises(PermissionError):
+            atomic_write_text(tmp_path / "index.json", "new")
+
+
+def test_reads_and_writes_are_tried_again_on_windows_alone():
+    """Every other test here sets these for itself."""
+    from ficary import atomic
+
+    assert atomic._READ_IS_REFUSED_WHILE_REPLACED is (os.name == "nt")
+    assert atomic._REPLACE_IS_REFUSED_WHILE_OPEN is (os.name == "nt")
+
+
+class TestReadWhileTheFileIsReplaced:
+    """Windows refuses to open a file for the moment a save puts its new copy in place, which the story list's reads of the library index meet during a library update (the Windows checks, 2026-12-04)."""
+
+    @staticmethod
+    def refused(monkeypatch, target: Path, times: int) -> list:
+        """Reading ``target`` is refused the first ``times`` tries, as on Windows; returns the list of tries."""
+        from ficary import atomic
+
+        monkeypatch.setattr(atomic, "_READ_IS_REFUSED_WHILE_REPLACED", True)
+        monkeypatch.setattr(atomic.time, "sleep", lambda seconds: None)
+        reading = Path.read_text
+        tries = []
+
+        def read_text(self, *args, **kwargs):
+            if self == target:
+                tries.append(self)
+                if len(tries) <= times:
+                    raise PermissionError(13, "Permission denied")
+            return reading(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", read_text)
+        return tries
+
+    def test_a_read_refused_for_a_moment_gets_through(self, tmp_path, monkeypatch):
+        target = tmp_path / "index.json"
+        target.write_text("saved", encoding="utf-8")
+        tries = self.refused(monkeypatch, target, times=2)
+
+        assert read_text_between_saves(target) == "saved"
+        assert len(tries) == 3
+
+    def test_a_file_that_stays_locked_still_fails(self, tmp_path, monkeypatch):
+        from ficary.atomic import READ_TRIES_ON_WINDOWS
+
+        target = tmp_path / "index.json"
+        target.write_text("saved", encoding="utf-8")
+        tries = self.refused(monkeypatch, target, times=READ_TRIES_ON_WINDOWS)
+
+        with pytest.raises(PermissionError):
+            read_text_between_saves(target)
+        assert len(tries) == READ_TRIES_ON_WINDOWS
+
+    def test_elsewhere_a_refusal_is_not_tried_again(self, tmp_path, monkeypatch):
+        from ficary import atomic
+
+        target = tmp_path / "index.json"
+        target.write_text("saved", encoding="utf-8")
+        tries = self.refused(monkeypatch, target, times=1)
+        monkeypatch.setattr(atomic, "_READ_IS_REFUSED_WHILE_REPLACED", False)
+
+        with pytest.raises(PermissionError):
+            read_text_between_saves(target)
+        assert len(tries) == 1
+
+    def test_the_library_index_is_read_this_way(self, tmp_path, monkeypatch):
+        """A refused read made the whole library look empty: LibraryIndex.load gives an empty index, with saves blocked, for a file it can't open."""
+        import json
+
+        from ficary.library.index import SCHEMA_VERSION, LibraryIndex
+
+        library = tmp_path / "Library"
+        path = tmp_path / "library_index.json"
+        url = "https://www.fanfiction.net/s/1"
+        path.write_text(json.dumps({
+            "version": SCHEMA_VERSION,
+            "libraries": {str(library): {"stories": {url: {"relpath": "A.epub", "title": "A"}}, "untrackable": []}},
+        }), encoding="utf-8")
+        tries = self.refused(monkeypatch, path, times=1)
+
+        loaded = LibraryIndex.load(path)
+
+        assert len(tries) == 2
+        assert url in dict(loaded.stories_in(library))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Windows refuses to replace a file that is open")
+def test_on_windows_a_file_open_for_a_moment_no_longer_fails_the_write(tmp_path):
+    """The real thing, no stand-ins: Windows refuses ``os.replace`` while a reader has the target open, and the write gets through once the reader lets go."""
+    import threading
+
+    target = tmp_path / "index.json"
+    target.write_text("old", encoding="utf-8")
+    other = tmp_path / "other.json"
+    other.write_text("other", encoding="utf-8")
+    reader = open(target, encoding="utf-8")
+    try:
+        with pytest.raises(PermissionError):
+            os.replace(other, target)
+    finally:
+        reader.close()
+
+    reader = open(target, encoding="utf-8")
+    threading.Timer(0.15, reader.close).start()
+    atomic_write_text(target, "new")
+
+    assert target.read_text(encoding="utf-8") == "new"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' own refusal is the question")
+def test_on_windows_a_file_read_while_it_is_saved_over_and_over_is_never_refused(tmp_path, monkeypatch):
+    """The other side of the test above, and the reason for read_text_between_saves. Windows refuses to open a file for the moment a save puts its new copy in place: first run 2026-12-04, reading with Path.read_text, 222 of about 15,000 reads were refused over 203 saves. A refused read of the library index made the story list show an empty library until its next refresh, and the list reads the index while an update saves it. Here a reader and a writer each go as fast as it can for two seconds, and no read is refused in the end."""
+    import json
+    import threading
+    import time
+
+    target = tmp_path / "index.json"
+    padding = "x" * 50_000
+    atomic_write_text(target, json.dumps({"save": 0, "padding": padding}))
+    # Every refusal Windows makes, counted underneath the read that tries again.
+    tried_again = []
+    reading = Path.read_text
+
+    def read_counting_refusals(self, *args, **kwargs):
+        try:
+            return reading(self, *args, **kwargs)
+        except PermissionError:
+            tried_again.append(1)
+            raise
+
+    monkeypatch.setattr(Path, "read_text", read_counting_refusals)
+    stop = threading.Event()
+    refused_reads = []
+    reads = 0
+
+    def read_over_and_over():
+        nonlocal reads
+        while not stop.is_set():
+            try:
+                json.loads(read_text_between_saves(target))
+            except Exception as exc:  # noqa: BLE001 - every kind is a failure here
+                refused_reads.append(repr(exc))
+                continue
+            reads += 1
+
+    reader = threading.Thread(target=read_over_and_over, daemon=True)
+    reader.start()
+    saves = 0
+    refused_saves = []
+    ends = time.monotonic() + 2.0
+    try:
+        while time.monotonic() < ends:
+            try:
+                atomic_write_text(target, json.dumps({"save": saves + 1, "padding": padding}))
+            except PermissionError as exc:
+                refused_saves.append(repr(exc))
+                continue
+            saves += 1
+    finally:
+        stop.set()
+        reader.join(5)
+
+    print(f"{saves} saves and {reads} reads in two seconds; Windows refused {len(tried_again)} reads, tried again; refused in the end: {len(refused_reads)} reads, {len(refused_saves)} saves")
+    assert refused_reads[:3] == []
+    assert refused_saves[:3] == []
+    assert saves > 10
+    assert reads > 10
