@@ -18,4 +18,5 @@ coverage.json
 # Story text is ignored above; the lists the ffmpeg recipe reads, the notes kept beside vendored programs and the list of what earlier Windows releases had in _internal are part of the repo.
 !tools/ffmpeg/*.txt
 !tools/vendor/*.txt
+!tools/vendor/*/*.txt
 !tools/program-files-before-lists.txt

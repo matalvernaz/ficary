@@ -274,14 +274,14 @@ def test_every_docker_build_runs_both_attribution_backends():
     assert "sys.exit(1)" in script
 
 
-def test_the_macos_build_fetches_an_arm64_ffmpeg():
+def test_the_macos_build_bundles_an_arm64_ffmpeg():
     """The bundle is arm64; a translated helper needs Rosetta 2.
 
-    The download site puts FFmpeg's version in its file names and takes
-    the old ones down (ffmpeg9arm.zip became ffmpeg91arm.zip), so this
-    checks which kind of build is fetched, not which version.
+    Up to 2.21.2 the build fetched its ffmpeg from a download site, which
+    renamed its files with each FFmpeg release. It now bundles the pair in
+    tools/vendor/macos-arm64, which test_linux_and_mac_ffmpeg.py holds to
+    Apple Silicon byte by byte, and checks it again before bundling it.
     """
-    import re
     from pathlib import Path
 
     workflow = (
@@ -292,13 +292,8 @@ def test_the_macos_build_fetches_an_arm64_ffmpeg():
         line for line in workflow.splitlines()
         if "https://" in line and not line.lstrip().startswith("#")
     ]
-    assert not any("evermeet.cx" in line for line in downloads), (
-        "Evermeet publishes Intel binaries only"
-    )
-    assert any(re.search(r"/ffmpeg\d+arm\.zip\b", line) for line in downloads)
-    assert any(re.search(r"/ffprobe\d+arm\.zip\b", line) for line in downloads)
-    assert not any("intel" in line.lower() for line in downloads), (
-        "the site's Intel builds need Rosetta 2"
+    assert not any("ffmpeg" in line.lower() or "ffprobe" in line.lower() for line in downloads), (
+        "the Mac build fetches an ffmpeg again, which nothing holds to Apple Silicon"
     )
     assert "lipo -archs" in workflow, "the architecture must be verified"
 

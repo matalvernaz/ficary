@@ -106,7 +106,7 @@ def main(arguments: list[str] | None = None) -> int:
         if attempt < ATTEMPTS:
             time.sleep(SECONDS_BETWEEN_ATTEMPTS)
 
-    print(f"The {options.tag} release does not carry {name} as this build made it, so nothing that depends on it is published from this run. If an earlier run left a broken or different {name} on the release, delete the files that depend on it from the release first (for ficary-ffmpeg-source.tar, that is ficary-portable.zip), then {name} itself, and run the build again.", file=sys.stderr)
+    print(f"The {options.tag} release does not carry {name} as this build made it, so nothing that depends on it is published from this run. If an earlier run left a broken or different {name} on the release, delete the files that depend on it from the release first (for ficary-ffmpeg-source.tar, that is every download: ficary-portable.zip, ficary-linux-x86_64.tar.gz and ficary-macos-arm64.zip), then {name} itself, and run all three builds again.", file=sys.stderr)
     return 1
 
 

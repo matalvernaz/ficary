@@ -11,7 +11,6 @@ import hashlib
 import importlib.util
 import os
 import re
-import shlex
 import sys
 from pathlib import Path
 
@@ -19,7 +18,6 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "build-windows.yml"
-FFMPEG_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "build-ffmpeg.yml"
 RECIPE = REPO_ROOT / "tools" / "ffmpeg"
 VENDOR = REPO_ROOT / "tools" / "vendor"
 PROGRAMS = ("ffmpeg.exe", "ffprobe.exe")
@@ -271,30 +269,15 @@ class TestTheSourceGoesOutWithTheDownload:
         assert place_of(steps, SOURCE_FETCH) < place_of(steps, "Upload artifact"), "the artifact is uploaded before the source is fetched, so it goes without it"
         assert place_of(steps, SOURCE_FETCH) < place_of(steps, SOURCE_UPLOAD)
 
-    def test_the_rebuilt_pair_is_handed_out_with_its_source(self):
-        """build-ffmpeg.yml's artifact holds the two programs, for anyone who opens its run, so their source goes in the same artifact."""
-        yaml = pytest.importorskip("yaml")
-        steps = yaml.safe_load(FFMPEG_WORKFLOW.read_text(encoding="utf-8"))["jobs"]["build"]["steps"]
-        build = step_named(steps, "Build ffmpeg.exe and ffprobe.exe", "build-ffmpeg.yml")
-        pack = step_named(steps, "Pack the source beside the programs", "build-ffmpeg.yml")
-        uploads = [step for step in steps if str(step.get("uses", "")).startswith("actions/upload-artifact@") and step["with"]["name"] == "ffmpeg-windows-x86_64"]
-        assert len(uploads) == 1, f"expected build-ffmpeg.yml to hand out the pair once, found {len(uploads)}"
-        built_with = shlex.split(build["run"])
-        assert built_with[:3] == ["bash", "tools/ffmpeg/build.sh", "windows-x86_64"]
-        # Into the folder the artifact is made from, with the archives the build used.
-        assert shlex.split(pack["run"]) == ["bash", "tools/ffmpeg/build.sh", "source", *built_with[3:]], "the source is not packed into the folder the pair is handed out from"
-        assert uploads[0]["with"]["path"].rstrip("/") == "${{ runner.temp }}/ffmpeg-out" and built_with[3] == "$RUNNER_TEMP/ffmpeg-out", "the pair is handed out from some other folder than the one it and its source are put in"
-        assert "if" not in pack and not pack.get("continue-on-error"), "the pair can be handed out without its source"
-        assert steps.index(build) < steps.index(pack) < steps.index(uploads[0]), "the pair is handed out before its source is packed beside it"
-
     def test_a_release_publishes_the_source_before_the_download(self):
-        """One step with both files would upload them at the same time, and the download could go up while the source failed. In steps of their own, a source that is missing or fails to upload stops the job before the download goes up, and so does a release that does not end up holding this build's source."""
+        """One step with both files would upload them at the same time, and the download could go up while the source failed. In steps of their own, a release that does not end up holding this build's source stops the job before the download goes up. The check is what stops it: the source upload may fail because the Linux or Mac build's upload of the same file came first (test_linux_and_mac_ffmpeg.py), and an upload that failed for any other reason leaves the check failing."""
         steps = build_steps()
         source = step_named(steps, SOURCE_UPLOAD)
         check = step_named(steps, SOURCE_CHECK)
         download = step_named(steps, "Upload to release")
         for step in (source, check, download):
             assert step["if"] == RELEASE_ONLY, f"{step['name']} runs on a condition that is not just a release, so it could run after the source failed"
+        for step in (check, download):
             assert not step.get("continue-on-error"), f"{step['name']} lets the job go on when it fails"
         for step in (source, download):
             # Without this the action only warns about a missing file, and the step succeeds.

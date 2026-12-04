@@ -27,8 +27,30 @@ jobs:
     # happened to be green on a branch earlier.
     uses: ./.github/workflows/tests.yml
 
+  ffmpeg-source:
+    # The download carries ffmpeg and ffprobe, which are under the GPL,
+    # and the GPL asks that their source can be had from the same place
+    # as the programs. This packs it: the three source archives they are
+    # built from, checked against the hashes the recipe pins, and the
+    # recipe itself (tools/ffmpeg/build.sh says what is in the file).
+    # Packing it takes GNU tar, so it is done on Linux, the same way the
+    # Windows and Linux builds do it. The build job needs this one, so no
+    # download is published without it.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Pack the source of the bundled ffmpeg
+        run: bash tools/ffmpeg/build.sh source dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ficary-ffmpeg-source
+          path: dist/ficary-ffmpeg-source.tar
+          retention-days: 7
+
   build:
-    needs: test
+    needs: [test, ffmpeg-source]
     # macos-latest is arm64 (Apple Silicon) as of the mid-2024
     # runner swap. Produces an arm64 binary; Rosetta 2 lets Intel
     # Macs run it but a native Intel build would need macos-13.
@@ -42,72 +64,53 @@ jobs:
           # for optional-feature wheels installed into deps/).
           python-version: "3.12"
 
-      - name: Install ffmpeg and ffprobe
-        # Static macOS builds with no runtime dependencies beyond the
-        # system libs. Same "bundle it, don't require users to brew
-        # install" philosophy the Windows build uses.
-        #
-        # osxexperts.net rather than evermeet.cx: this build runs on
-        # Apple Silicon and Evermeet publishes Intel binaries only
-        # ("I do not plan to provide native ffmpeg binaries for Apple
-        # Silicon ARM"). An arm64 app bundling an x86_64 helper needs
-        # Rosetta 2, which a clean Apple Silicon Mac does not have, so
-        # every audiobook render failed there with no useful message.
-        #
-        # Small single-server host like John Van Sickle's; same retry
-        # rationale as build-linux.yml — one transient connection
-        # timeout shouldn't fail the release.
-        #
-        # The file names carry FFmpeg's version (91 is 9.1), and the
-        # site takes the old files down when a new version comes out:
-        # ffmpeg9arm.zip answered 404 on 2026-11-28 and failed the
-        # 2.20.34 build. When this step fails with a 404, the current
-        # names are the "arm" links on https://www.osxexperts.net/.
+      # ffmpeg and ffprobe are vendored at tools/vendor/macos-arm64/. They
+      # are built from ffmpeg's own source by build-ffmpeg.yml with only
+      # the parts Ficary uses (tools/ffmpeg/build.sh, the recipe the
+      # Windows pair comes from), for Apple Silicon and macOS 11 on, and
+      # ask for nothing but the system's own library. Up to 2.21.2 this
+      # build downloaded them from osxexperts.net, a single small server
+      # that renamed its files with each ffmpeg release (a 404 failed the
+      # 2.20.34 build) and turned the 2.21.2 build away with 429s. See
+      # tools/vendor/README.md for what they were built
+      # from. Verify the pinned hashes so a swapped program can't ride a
+      # commit into the download unnoticed.
+      # tests/test_linux_and_mac_ffmpeg.py holds these pins to the files
+      # and to the README.
+      - name: Verify the vendored ffmpeg and ffprobe
         run: |
-          set -e
-          mkdir -p ffmpeg_bin
-          curl -L --fail \
-            --retry 5 --retry-delay 15 --retry-all-errors \
-            --connect-timeout 30 --max-time 300 \
-            -o ffmpeg.zip https://www.osxexperts.net/ffmpeg91arm.zip
-          curl -L --fail \
-            --retry 5 --retry-delay 15 --retry-all-errors \
-            --connect-timeout 30 --max-time 300 \
-            -o ffprobe.zip https://www.osxexperts.net/ffprobe91arm.zip
-          unzip -o ffmpeg.zip -d ffmpeg_bin/
-          unzip -o ffprobe.zip -d ffmpeg_bin/
-          rm -rf ffmpeg_bin/__MACOSX
-          chmod +x ffmpeg_bin/ffmpeg ffmpeg_bin/ffprobe
-          ls -la ffmpeg_bin/
+          check() {
+            actual="$(shasum -a 256 "tools/vendor/macos-arm64/$1" | cut -d ' ' -f 1)"
+            if [ "$actual" != "$2" ]; then
+              echo "::error::$1 SHA-256 mismatch: got $actual, pinned $2. See tools/vendor/README.md."
+              exit 1
+            fi
+          }
+          check ffmpeg eaa3162efe6000a6e85d6ac32b3add68bc55e24b501628803dfb94e466005113
+          check ffprobe bc13f36b3c994a9306bade184000888c8b3038fa5fc8e61ab5a9310c6fb5cb8e
 
       - name: Verify the helpers are native and runnable
-        # The whole point of the previous step is a helper this app can
-        # execute. Shipping the wrong architecture is invisible until a
-        # user tries to build an audiobook, so fail the build here
-        # instead: check the Mach-O architecture, then actually run
-        # each binary and mux a one-second file end to end.
+        # Shipping the wrong architecture is invisible until a user
+        # tries to build an audiobook, so fail the build here instead:
+        # check the Mach-O architecture, then actually run each program
+        # and mux a one-second file end to end.
         run: |
           set -e
           for helper in ffmpeg ffprobe; do
             echo "--- $helper ---"
-            file "ffmpeg_bin/$helper"
-            lipo -archs "ffmpeg_bin/$helper"
-            lipo -archs "ffmpeg_bin/$helper" | grep -qw arm64 || {
-              echo "::error::ffmpeg_bin/$helper is not an arm64 binary." \
+            file "tools/vendor/macos-arm64/$helper"
+            if [ "$(lipo -archs "tools/vendor/macos-arm64/$helper")" != "arm64" ]; then
+              echo "::error::tools/vendor/macos-arm64/$helper is not an arm64 program." \
                    "This build runs on Apple Silicon; a translated" \
                    "helper needs Rosetta 2, which a clean Mac lacks."
               exit 1
-            }
-            # Ad-hoc sign: a downloaded binary is unsigned and Gatekeeper
-            # kills it on first exec. PyInstaller signs what it bundles,
-            # but we need to run these right now to prove they work.
-            codesign --force --sign - "ffmpeg_bin/$helper"
-            "ffmpeg_bin/$helper" -version | head -n 1
+            fi
+            "tools/vendor/macos-arm64/$helper" -version | head -n 1
           done
-          ./ffmpeg_bin/ffmpeg -v error -f lavfi -i "sine=duration=1" \
-            -c:a aac -y /tmp/helper-check.m4a
-          ./ffmpeg_bin/ffprobe -v error -show_entries format=duration \
-            -of csv=p=0 /tmp/helper-check.m4a
+          ./tools/vendor/macos-arm64/ffmpeg -v error -f lavfi -i "anullsrc=r=44100:cl=mono" -t 1 \
+            -c:a aac -y "$RUNNER_TEMP/helper-check.m4a"
+          ./tools/vendor/macos-arm64/ffprobe -v error -show_entries format=duration \
+            -of csv=p=0 "$RUNNER_TEMP/helper-check.m4a"
 
       - name: Install Python dependencies
         # wxPython ships macOS wheels on PyPI for both arm64 and
@@ -130,10 +133,14 @@ jobs:
         # ``--collect-submodules ficary`` scoops up every submodule
         # under the package so new files land in the bundle without
         # maintaining a hidden-import list.
+        #
+        # ffmpeg-LICENSE.txt goes beside the two programs it is the
+        # licence of.
         run: |
           pyinstaller --onedir --name ficary --windowed \
-            --add-binary "ffmpeg_bin/ffmpeg:." \
-            --add-binary "ffmpeg_bin/ffprobe:." \
+            --add-binary "tools/vendor/macos-arm64/ffmpeg:." \
+            --add-binary "tools/vendor/macos-arm64/ffprobe:." \
+            --add-data "tools/vendor/macos-arm64/ffmpeg-LICENSE.txt:." \
             --collect-submodules ficary \
             --add-data "ficary/_cf_worker.py:ficary" \
             --hidden-import edge_tts \
@@ -162,6 +169,36 @@ jobs:
             | head -n 1
           find dist/ficary.app -name ffprobe -type f -exec {} -version \; \
             | head -n 1
+
+      - name: Run every job Ficary gives ffmpeg, with the bundled pair
+        # The bundle's own ffmpeg and ffprobe, not the files in
+        # tools/vendor: what is tested is what ships. They hold only the
+        # parts Ficary uses, so a Ficary change that asks ffmpeg for
+        # something new (a filter, an encoder, a file type) works with
+        # a full ffmpeg on a development machine and fails here. This
+        # step is what keeps such a build from being released.
+        # PyInstaller signs every program it bundles again, so the
+        # bundle's copies are held to the vendored ones with the
+        # signatures taken off both.
+        run: |
+          set -e
+          program="$(find dist/ficary.app -name ffmpeg -type f | head -n 1)"
+          if [ -z "$program" ]; then
+            echo "::error::There is no ffmpeg in the bundle."
+            exit 1
+          fi
+          bundled="$(dirname "$program")"
+          for name in ffmpeg ffprobe; do
+            cp "$bundled/$name" "$RUNNER_TEMP/bundled-$name"
+            cp "tools/vendor/macos-arm64/$name" "$RUNNER_TEMP/vendored-$name"
+            codesign --remove-signature "$RUNNER_TEMP/bundled-$name" "$RUNNER_TEMP/vendored-$name"
+            if ! cmp -s "$RUNNER_TEMP/bundled-$name" "$RUNNER_TEMP/vendored-$name"; then
+              echo "::error::$name in the bundle is not the file in tools/vendor/macos-arm64, signatures aside."
+              exit 1
+            fi
+          done
+          python -m pip install pytest
+          FICARY_FFMPEG_FOLDER="$bundled" python -m pytest tests/test_ffmpeg_does_every_job.py -v
 
       - name: Check the reader's sound library loads
         # Nothing is bundled for this on macOS: every Mac has Apple's
@@ -207,14 +244,52 @@ jobs:
           ditto -c -k --keepParent --sequesterRsrc ficary.app ficary-macos-arm64.zip
           ls -la ficary-macos-arm64.zip
 
+      # Every run fetches it, not only a release. The artifact below hands
+      # out the program too, to anyone who opens the run, so the source
+      # goes in it beside the download, and a trial build shows the
+      # source reaching this job before a release depends on it.
+      - name: Fetch the source of the bundled ffmpeg
+        uses: actions/download-artifact@v8
+        with:
+          name: ficary-ffmpeg-source
+          path: dist
+
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
           name: ficary-macos-arm64
-          path: dist/ficary-macos-arm64.zip
+          path: |
+            dist/ficary-macos-arm64.zip
+            dist/ficary-ffmpeg-source.tar
+
+      # The source of the ffmpeg in the download goes up first, in a step
+      # of its own, and the download only goes up once GitHub says the
+      # release holds it. The Windows and Linux builds put up the same
+      # file (build.sh packs it the same way every time), and a copy
+      # already on the release is left alone. Two builds can try at the
+      # same moment, and the release action fails the one that comes
+      # second instead of leaving the first one's copy alone, so a failed
+      # upload does not stop the job here: the check after it does,
+      # unless the release holds the source, whole and the same as this
+      # build's.
+      - name: Upload the source of the bundled ffmpeg to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        continue-on-error: true
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/ficary-ffmpeg-source.tar
+          fail_on_unmatched_files: true
+          overwrite_files: false
+
+      - name: Check the release carries the source of the bundled ffmpeg
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/check_release_asset.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" dist/ficary-ffmpeg-source.tar
 
       - name: Upload to release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
           files: dist/ficary-macos-arm64.zip
+          fail_on_unmatched_files: true

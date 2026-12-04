@@ -24,8 +24,28 @@ jobs:
     # happened to be green on a branch earlier.
     uses: ./.github/workflows/tests.yml
 
+  ffmpeg-source:
+    # The download carries ffmpeg and ffprobe, which are under the GPL,
+    # and the GPL asks that their source can be had from the same place
+    # as the programs. This packs it: the three source archives they are
+    # built from, checked against the hashes the recipe pins, and the
+    # recipe itself (tools/ffmpeg/build.sh says what is in the file).
+    # The build job needs this one, so no download is published without it.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Pack the source of the bundled ffmpeg
+        run: bash tools/ffmpeg/build.sh source dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ficary-ffmpeg-source
+          path: dist/ficary-ffmpeg-source.tar
+          retention-days: 7
+
   build:
-    needs: test
+    needs: [test, ffmpeg-source]
     # Pinned, not ubuntu-latest: wxPython's extras repo publishes Linux
     # wheels per Ubuntu release and has none for 26.04, which
     # ubuntu-latest became in November 2026. Move this when
@@ -60,55 +80,25 @@ jobs:
           # the "sound library loads" check below has a system copy to
           # find, the way a user's machine would.
 
-      - name: Install ffmpeg (static build)
-        # Static build, so the bundle works on any desktop Linux
-        # without the user apt-get installing ffmpeg separately.
-        #
-        # Same source as the Windows job. The previous source
-        # (johnvansickle.com) is a single small server that had
-        # frozen at ffmpeg 7.0.2 / August 2024 and served this job a
-        # sustained HTTP 415 on 2026-07-26, taking down the v2.18.0
-        # Linux release; it publishes no versioned URL to pin
-        # instead, so retry flags were the only available defence.
-        #
-        # ``master-latest`` rather than an ``nX.Y-latest`` release
-        # branch on purpose: a branch build stops being rebuilt once
-        # upstream moves on, which is the same silent-staleness trap
-        # we just left. Must stay a ``-gpl`` variant — ficary calls
-        # libx264, which the lgpl builds omit.
-        #
-        # GitHub's "/releases/download/latest/..." redirect is
-        # occasionally rate-limited or serves a small stub instead of
-        # the real tarball, and curl --retry only retries transport
-        # errors — so size-check the payload and loop, matching the
-        # Windows job.
+      # ffmpeg and ffprobe are vendored at tools/vendor/linux-x86_64/.
+      # They are built from ffmpeg's own source by build-ffmpeg.yml with
+      # only the parts Ficary uses (tools/ffmpeg/build.sh, the recipe the
+      # Windows pair comes from), and ask for nothing but glibc. See
+      # tools/vendor/README.md for what they were built from. Verify the
+      # pinned hashes so a swapped program can't ride a commit into the
+      # download unnoticed. tests/test_linux_and_mac_ffmpeg.py holds
+      # these pins to the files and to the README.
+      - name: Verify the vendored ffmpeg and ffprobe
         run: |
-          set -e
-          mkdir -p ffmpeg_bin
-          url=https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz
-          for attempt in 1 2 3 4 5; do
-            curl -L --fail --retry 3 --retry-delay 5 --retry-all-errors \
-              --connect-timeout 30 --max-time 300 \
-              -o ffmpeg.tar.xz "$url" || true
-            size=$(wc -c < ffmpeg.tar.xz 2>/dev/null || echo 0)
-            echo "Attempt $attempt: ffmpeg.tar.xz is $size bytes"
-            if [ "$size" -gt 1000000 ]; then
-              break
+          check() {
+            actual="$(sha256sum "tools/vendor/linux-x86_64/$1" | cut -d ' ' -f 1)"
+            if [ "$actual" != "$2" ]; then
+              echo "::error::$1 SHA-256 mismatch: got $actual, pinned $2. See tools/vendor/README.md."
+              exit 1
             fi
-            echo "Too small; retrying in 15s..."
-            sleep 15
-          done
-          if [ "$(wc -c < ffmpeg.tar.xz 2>/dev/null || echo 0)" -le 1000000 ]; then
-            echo "ffmpeg download never returned a full tarball" >&2
-            exit 1
-          fi
-          tar -xf ffmpeg.tar.xz
-          dir=$(find . -maxdepth 1 -type d \
-            -name "ffmpeg-master-latest-linux64-gpl" | head -1)
-          cp "$dir/bin/ffmpeg" "$dir/bin/ffprobe" ffmpeg_bin/
-          chmod +x ffmpeg_bin/ffmpeg ffmpeg_bin/ffprobe
-          ffmpeg_bin/ffmpeg -version | head -1
-          ls -la ffmpeg_bin/
+          }
+          check ffmpeg da9736daee97c19935eb1eba0c36ccfc91f17debbfc453bc935c299602c8255d
+          check ffprobe 1b7e2ab51da073bcd9b439c8ffa4dbe44783aed687e6bdd94c0129a653c4314e
 
       - name: Install Python dependencies
         # wxPython has no Linux wheel on PyPI. The script gets wxPython's
@@ -124,10 +114,13 @@ jobs:
           pip install pyinstaller
 
       - name: Build executable
+        # ffmpeg-LICENSE.txt goes beside the two programs it is the
+        # licence of.
         run: |
           pyinstaller --onedir --name ficary --console \
-            --add-binary "ffmpeg_bin/ffmpeg:." \
-            --add-binary "ffmpeg_bin/ffprobe:." \
+            --add-binary "tools/vendor/linux-x86_64/ffmpeg:." \
+            --add-binary "tools/vendor/linux-x86_64/ffprobe:." \
+            --add-data "tools/vendor/linux-x86_64/ffmpeg-LICENSE.txt:." \
             --collect-submodules ficary \
             --add-data "ficary/_cf_worker.py:ficary" \
             --hidden-import edge_tts \
@@ -153,6 +146,30 @@ jobs:
             | head -n 1
           find dist/ficary -name ffprobe -type f -exec {} -version \; \
             | head -n 1
+
+      - name: Run every job Ficary gives ffmpeg, with the bundled pair
+        # The bundle's own ffmpeg and ffprobe, not the files in
+        # tools/vendor: what is tested is what ships. They hold only the
+        # parts Ficary uses, so a Ficary change that asks ffmpeg for
+        # something new (a filter, an encoder, a file type) works with
+        # a full ffmpeg on a development machine and fails here. This
+        # step is what keeps such a build from being released.
+        run: |
+          set -e
+          program="$(find dist/ficary -name ffmpeg -type f | head -n 1)"
+          if [ -z "$program" ]; then
+            echo "::error::There is no ffmpeg in the bundle."
+            exit 1
+          fi
+          bundled="$(dirname "$program")"
+          for name in ffmpeg ffprobe; do
+            if ! cmp -s "$bundled/$name" "tools/vendor/linux-x86_64/$name"; then
+              echo "::error::$name in the bundle is not the file in tools/vendor/linux-x86_64."
+              exit 1
+            fi
+          done
+          python -m pip install pytest
+          FICARY_FFMPEG_FOLDER="$bundled" python -m pytest tests/test_ffmpeg_does_every_job.py -v
 
       - name: Check the reader's sound library loads
         # Nothing is bundled for this on Linux: the program uses the
@@ -194,14 +211,51 @@ jobs:
           cd dist && tar czf ficary-linux-x86_64.tar.gz ficary
           ls -la ficary-linux-x86_64.tar.gz
 
+      # Every run fetches it, not only a release. The artifact below hands
+      # out the program too, to anyone who opens the run, so the source
+      # goes in it beside the download, and a trial build shows the
+      # source reaching this job before a release depends on it.
+      - name: Fetch the source of the bundled ffmpeg
+        uses: actions/download-artifact@v8
+        with:
+          name: ficary-ffmpeg-source
+          path: dist
+
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
           name: ficary-linux-x86_64
-          path: dist/ficary-linux-x86_64.tar.gz
+          path: |
+            dist/ficary-linux-x86_64.tar.gz
+            dist/ficary-ffmpeg-source.tar
+
+      # The source of the ffmpeg in the download goes up first, in a step
+      # of its own, and the download only goes up once GitHub says the
+      # release holds it. The Windows and Mac builds put up the same file
+      # (build.sh packs it the same way every time), and a copy already
+      # on the release is left alone. Two builds can try at the same
+      # moment, and the release action fails the one that comes second
+      # instead of leaving the first one's copy alone, so a failed upload
+      # does not stop the job here: the check after it does, unless the
+      # release holds the source, whole and the same as this build's.
+      - name: Upload the source of the bundled ffmpeg to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        continue-on-error: true
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/ficary-ffmpeg-source.tar
+          fail_on_unmatched_files: true
+          overwrite_files: false
+
+      - name: Check the release carries the source of the bundled ffmpeg
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/check_release_asset.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" dist/ficary-ffmpeg-source.tar
 
       - name: Upload to release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
           files: dist/ficary-linux-x86_64.tar.gz
+          fail_on_unmatched_files: true

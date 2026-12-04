@@ -390,15 +390,21 @@ jobs:
           Get-Content release_notes.md
 
       # The source of the ffmpeg in the download goes up first, in a step
-      # of its own. If it is missing or does not upload, the job stops
-      # there and the download is not published without it. (One step
-      # with both files would upload them at the same time.) A source
-      # already on the release, from an earlier run of this tag, is left
-      # alone. Replacing it would mean deleting it and uploading it again
-      # while that run's download is still up, and if the new upload
-      # failed, the download would stay up without it.
+      # of its own, and the download only goes up once GitHub says the
+      # release holds it. (One step with both files would upload them at
+      # the same time.) A source already on the release, from an earlier
+      # run of this tag or from the Linux or Mac build, which put up the
+      # same file, is left alone. Replacing it would mean deleting it and
+      # uploading it again while a download that needs it is still up,
+      # and if the new upload failed, the download would stay up without
+      # it. Two builds can try at the same moment, and the release action
+      # fails the one that comes second instead of leaving the first
+      # one's copy alone, so a failed upload does not stop the job here:
+      # the check after it does, unless the release holds the source,
+      # whole and the same as this build's.
       - name: Upload the source of the bundled ffmpeg to the release
         if: startsWith(github.ref, 'refs/tags/')
+        continue-on-error: true
         uses: softprops/action-gh-release@v3
         with:
           files: dist/ficary-ffmpeg-source.tar
@@ -408,8 +414,10 @@ jobs:
 
       # The upload step can succeed without the release holding this
       # build's source: it skips a copy that is already there, whatever
-      # that copy is. So GitHub is asked whether the release has it,
-      # whole and byte for byte, before the download goes up.
+      # that copy is. And it can fail with the release holding it, put
+      # there by another build a moment before. So GitHub is asked
+      # whether the release has it, whole and byte for byte, before the
+      # download goes up.
       - name: Check the release carries the source of the bundled ffmpeg
         if: startsWith(github.ref, 'refs/tags/')
         shell: pwsh

@@ -1,8 +1,8 @@
 name: Build ffmpeg (vendored, cut down)
 
-# Rebuild-only workflow, not part of the release pipeline. It builds the small ffmpeg.exe and ffprobe.exe that the Windows download carries, from ffmpeg's own source (tools/ffmpeg/build.sh says what is in them and why), and then runs every job Ficary gives them on a real Windows machine.
+# Rebuild-only workflow, not part of the release pipeline. It builds the small ffmpeg and ffprobe that each download carries, for Windows, Linux and the Mac, from ffmpeg's own source (tools/ffmpeg/build.sh says what is in them and why), and then runs every job Ficary gives them on the kind of machine each pair is for.
 #
-# What it produces is committed to tools/vendor/ and its SHA-256 is pinned in build-windows.yml, so a release build compiles nothing. (It does fetch the three source archives again, to publish them beside the download: build.sh source.) Run this only to move to a newer ffmpeg or to change what is built in. tools/vendor/README.md has the steps.
+# What it produces is committed to tools/vendor/ and each pair's SHA-256 is pinned in the workflow that builds its download, so a release build compiles nothing. (It does fetch the three source archives again, to publish them beside the downloads: build.sh source.) Run this only to move to a newer ffmpeg or to change what is built in. tools/vendor/README.md has the steps.
 #
 # Run by hand once this file is on master:
 #   gh workflow run build-ffmpeg.yml --ref reader
@@ -17,7 +17,23 @@ permissions:
   contents: read
 
 jobs:
+  source:
+    # Each pair's artifact below hands out the programs to anyone who opens this run, and they are under the GPL, so their source goes in each artifact with them: the three archives and the recipe, the same file each release carries. Packed once, here, because packing it takes GNU tar, which a Mac does not have. It is not vendored; tools/vendor/README.md says which files are.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Pack the source of the pairs
+        run: bash tools/ffmpeg/build.sh source "$RUNNER_TEMP/source-out" "$RUNNER_TEMP/source-work"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ficary-ffmpeg-source
+          path: ${{ runner.temp }}/source-out/ficary-ffmpeg-source.tar
+          if-no-files-found: error
+
   build:
+    needs: source
     # A named Ubuntu release, not "latest": the cross-compiler comes from it, and moving to a newer one should be somebody's decision.
     runs-on: ubuntu-24.04
     steps:
@@ -47,9 +63,11 @@ jobs:
             ${{ runner.temp }}/ffmpeg-work/ffmpeg/ffbuild/config.log
           retention-days: 7
 
-      - name: Pack the source beside the programs
-        # The artifact below hands out the programs to anyone who opens this run, and they are under the GPL, so their source goes in it with them. This packs the archives the build above just used (they are in its work folder) with the recipe: the same file each release carries. It is not vendored; tools/vendor/README.md says which files are.
-        run: bash tools/ffmpeg/build.sh source "$RUNNER_TEMP/ffmpeg-out" "$RUNNER_TEMP/ffmpeg-work"
+      - name: Put the source beside the programs
+        uses: actions/download-artifact@v8
+        with:
+          name: ficary-ffmpeg-source
+          path: ${{ runner.temp }}/ffmpeg-out
 
       - uses: actions/upload-artifact@v7
         with:
@@ -93,3 +111,114 @@ jobs:
         # These go into tools/vendor/README.md and into the pin in build-windows.yml.
         shell: pwsh
         run: Get-FileHash ffmpeg-under-test\* -Algorithm SHA256 | Format-List
+
+  build-linux:
+    needs: source
+    # The release the Linux download is built on (build-linux.yml), so that the pair asks for no newer glibc than the rest of the download does.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc libc6-dev nasm make
+
+      - name: Write down what is building it
+        # For tools/vendor/README.md: these, with the three source archives pinned in build.sh, are everything that goes into the programs.
+        run: |
+          dpkg-query -W -f='${Package} ${Version}\n' gcc binutils libc6-dev nasm make
+          gcc --version | head -n 1
+          ld --version | head -n 1
+
+      - name: Build ffmpeg and ffprobe
+        run: bash tools/ffmpeg/build.sh linux-x86_64 "$RUNNER_TEMP/ffmpeg-out" "$RUNNER_TEMP/ffmpeg-work"
+
+      - name: Keep the build's logs if it failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ffmpeg-linux-build-logs
+          path: |
+            ${{ runner.temp }}/ffmpeg-work/*.log
+            ${{ runner.temp }}/ffmpeg-work/ffmpeg/ffbuild/config.log
+          retention-days: 7
+
+      - uses: actions/setup-python@v7
+        with:
+          # The version the Linux build uses.
+          python-version: "3.12"
+
+      - name: Install Ficary and pytest
+        # Only what the jobs below reach: no wxPython, which has no Linux wheel on PyPI.
+        run: pip install ".[audio,epub]" pytest
+
+      - name: Run every job Ficary gives ffmpeg
+        env:
+          FICARY_FFMPEG_FOLDER: ${{ runner.temp }}/ffmpeg-out
+        run: python -m pytest tests/test_ffmpeg_does_every_job.py -v
+
+      - name: Put the source beside the programs
+        uses: actions/download-artifact@v8
+        with:
+          name: ficary-ffmpeg-source
+          path: ${{ runner.temp }}/ffmpeg-out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ffmpeg-linux-x86_64
+          path: ${{ runner.temp }}/ffmpeg-out/
+          if-no-files-found: error
+
+  build-macos:
+    needs: source
+    # The Mac the Mac download is built on (build-macos.yml). build.sh tells the compiler the oldest macOS the programs are for, so they do not ask for this one.
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Write down what is building it
+        # For tools/vendor/README.md: Apple's compiler and the macOS it builds against, with the three source archives pinned in build.sh, are everything that goes into the programs.
+        run: |
+          sw_vers
+          xcodebuild -version
+          clang --version | head -n 1
+          echo "SDK: $(xcrun --show-sdk-version)"
+
+      - name: Build ffmpeg and ffprobe
+        run: bash tools/ffmpeg/build.sh macos-arm64 "$RUNNER_TEMP/ffmpeg-out" "$RUNNER_TEMP/ffmpeg-work"
+
+      - name: Keep the build's logs if it failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ffmpeg-macos-build-logs
+          path: |
+            ${{ runner.temp }}/ffmpeg-work/*.log
+            ${{ runner.temp }}/ffmpeg-work/ffmpeg/ffbuild/config.log
+          retention-days: 7
+
+      - uses: actions/setup-python@v7
+        with:
+          # The version the Mac build uses.
+          python-version: "3.12"
+
+      - name: Install Ficary and pytest
+        run: pip install ".[audio,epub]" pytest
+
+      - name: Run every job Ficary gives ffmpeg
+        env:
+          FICARY_FFMPEG_FOLDER: ${{ runner.temp }}/ffmpeg-out
+        run: python -m pytest tests/test_ffmpeg_does_every_job.py -v
+
+      - name: Put the source beside the programs
+        uses: actions/download-artifact@v8
+        with:
+          name: ficary-ffmpeg-source
+          path: ${{ runner.temp }}/ffmpeg-out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ffmpeg-macos-arm64
+          path: ${{ runner.temp }}/ffmpeg-out/
+          if-no-files-found: error

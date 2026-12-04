@@ -36,6 +36,23 @@
   voices and everything else beside ficary.exe are never touched. A
   copy updated from 2.21.1 to this version ends up with the same
   program files as a fresh download.
+* The Linux and Mac downloads carry the same small ffmpeg as the
+  Windows one, built by Ficary from FFmpeg's own source with only the
+  parts it uses, and each release carries that source beside the
+  downloads. The Linux download used to carry a full ffmpeg, almost
+  all of it video, and goes from 377 MB to 243 MB. The Mac download
+  used to fetch its ffmpeg from a small website at every release, a
+  site that renamed its files with each new FFmpeg and refused the
+  2.21.2 build outright. Now nothing is fetched, the Mac download goes
+  from 108 MB to 60 MB, and all three downloads can do the same things
+  with sound, covers and audiobook files.
+* On Linux with glibc 2.38, the system's C library, ffmpeg could not
+  start, so no audiobook could be made. The old ffmpeg asked for
+  libmvec, a part of glibc, and the download carried a copy of it built
+  for glibc 2.39, which ffmpeg loaded instead of the computer's own.
+  The new ffmpeg asks only for the parts of glibc that every Linux has
+  and the download never carries, and was tried on glibc 2.38 and
+  2.41. Nothing else in the download asks for a glibc newer than 2.38.
 
 ## 2.21.2 — 2026-12-03
 
