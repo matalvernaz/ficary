@@ -36,17 +36,70 @@ def shown_reader(wx_app):
 
     def open_(source):
         reader = ReaderFrame(None, Prefs(), source)
+        made.append(reader)
         reader.Show()
         reader.Raise()
+        bring_to_front(reader)
         reader.text.SetFocus()
         pump(0.5)
-        made.append(reader)
+        # Both: the focus wx reports is only this program's own, which a
+        # window behind another program's still has.
+        if not in_front(reader) or wx.Window.FindFocus() is not reader.text:
+            pytest.skip("the reader's window could not come to the front, so key presses would go elsewhere")
         return reader
 
     yield open_
     for reader in made:
         if reader:
             reader.Destroy()
+    pump(0.2)
+
+
+def in_front(frame):
+    """Whether ``frame`` is the window Windows sends key presses to."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.GetForegroundWindow.argtypes = []
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    return (user32.GetForegroundWindow() or 0) == frame.GetHandle()
+
+
+def bring_to_front(frame):
+    """Make ``frame`` the window Windows sends key presses to. Raise alone isn't enough: after the earlier steps of the Windows checks had shown windows of their own, the first reader window opened behind and its first key press went elsewhere (the [ and ] test failed only in the full run). The other key tests call SetForegroundWindow; when Windows refuses that to a program not in front, joining the input of the window that is lets it through."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    user32.GetForegroundWindow.argtypes = []
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+    user32.AttachThreadInput.restype = wintypes.BOOL
+    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    user32.SetForegroundWindow.restype = wintypes.BOOL
+    user32.BringWindowToTop.argtypes = [wintypes.HWND]
+    user32.BringWindowToTop.restype = wintypes.BOOL
+    kernel32.GetCurrentThreadId.argtypes = []
+    kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+
+    window = wintypes.HWND(frame.GetHandle())
+    user32.SetForegroundWindow(window)
+    pump(0.2)
+    if in_front(frame):
+        return
+    ours = kernel32.GetCurrentThreadId()
+    theirs = user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None)
+    joined = bool(theirs) and theirs != ours and user32.AttachThreadInput(ours, theirs, True)
+    try:
+        user32.BringWindowToTop(window)
+        user32.SetForegroundWindow(window)
+    finally:
+        if joined:
+            user32.AttachThreadInput(ours, theirs, False)
     pump(0.2)
 
 
