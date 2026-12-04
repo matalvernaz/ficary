@@ -39,6 +39,7 @@ from ..prefs import (
 )
 from . import theme as _theme
 from .document import (
+    CHAPTER_SEPARATOR,
     LoadedChapters,
     index_for_units,
     make_block,
@@ -62,6 +63,20 @@ _POSITION_SAVE_INTERVAL_S = 5  # debounce for reading-position autosave
 # the reader could see, so a timer is the only way to follow it.
 _FOLLOW_INTERVAL_MS = 400
 _END_OF_CHAPTER = 2 ** 62  # an offset past any chapter's end: the end, once clamped
+
+
+def _put_on_clipboard(text: str) -> bool:
+    """Put ``text`` on the clipboard, for good: wx takes what it put there back off when the program closes, unless it was flushed. False when the clipboard wouldn't take it."""
+    if not wx.TheClipboard.Open():
+        return False
+    try:
+        if not wx.TheClipboard.SetData(wx.TextDataObject(text)):
+            return False
+        # Best effort: on Linux it only stays if a clipboard manager runs.
+        wx.TheClipboard.Flush()
+    finally:
+        wx.TheClipboard.Close()
+    return True
 
 
 class ReaderFrame(wx.Frame):
@@ -92,6 +107,9 @@ class ReaderFrame(wx.Frame):
         self._jump_shows = 0
         self._buttons_show = None
         self._last_saved = None
+        # Where the caret was the last time nothing was selected, as a
+        # chapter and an offset: the reading place while something is.
+        self._unselected_place = None
         self._paused = False
         self._engine = get_engine()
         self._live = None
@@ -147,13 +165,16 @@ class ReaderFrame(wx.Frame):
         # which took the text box's own move-by-word keys.
         self._mi_prev = menu.Append(wx.ID_ANY, "&Previous chapter\t[")
         self._mi_next = menu.Append(wx.ID_ANY, "&Next chapter\t]")
+        # Paperback's table of contents key. It was the theme's until
+        # 2026-12-04; the theme keeps its menu item.
+        self._mi_chapter_list = menu.Append(wx.ID_ANY, "&Go to chapter list\tCtrl+T")
         menu.AppendSeparator()
         self._mi_add_bm = menu.Append(wx.ID_ANY, "&Add bookmark\tCtrl+B")
         self._mi_list_bm = menu.Append(wx.ID_ANY, "&Bookmarks...\tCtrl+Shift+B")
         menu.AppendSeparator()
         self._mi_bigger = menu.Append(wx.ID_ANY, "&Larger text\tCtrl+=")
         self._mi_smaller = menu.Append(wx.ID_ANY, "&Smaller text\tCtrl+-")
-        self._mi_theme = menu.Append(wx.ID_ANY, "Cycle &theme\tCtrl+T")
+        self._mi_theme = menu.Append(wx.ID_ANY, "Cycle &theme")
         menu.AppendSeparator()
         self._mi_play = menu.Append(wx.ID_ANY, "Play/Pause (app &voice)\tCtrl+P")
         self._mi_stop = menu.Append(wx.ID_ANY, "Stop &reading\tCtrl+.")
@@ -167,6 +188,7 @@ class ReaderFrame(wx.Frame):
 
         self.Bind(wx.EVT_MENU, lambda e: self._step_chapter(-1, speak=True), self._mi_prev)
         self.Bind(wx.EVT_MENU, lambda e: self._step_chapter(1, speak=True), self._mi_next)
+        self.Bind(wx.EVT_MENU, self._on_go_to_chapter_list, self._mi_chapter_list)
         self.Bind(wx.EVT_MENU, self._on_add_bookmark, self._mi_add_bm)
         self.Bind(wx.EVT_MENU, self._on_list_bookmarks, self._mi_list_bm)
         self.Bind(wx.EVT_MENU, lambda e: self._bump_font(1), self._mi_bigger)
@@ -206,6 +228,8 @@ class ReaderFrame(wx.Frame):
         self.text.SetName("Story text")
         self.text.Bind(wx.EVT_CHAR, self._on_text_char)
         self.text.Bind(wx.EVT_KEY_DOWN, self._on_text_key_down)
+        # Ctrl+C and Ctrl+Insert, and Copy on the box's own menu.
+        self.text.Bind(wx.EVT_TEXT_COPY, self._on_copy)
         # Loading the chapters before the caret moves every position in
         # the box, which would throw a say-all back to the top, so it waits
         # for a key press or a click: either one has already stopped one.
@@ -290,17 +314,34 @@ class ReaderFrame(wx.Frame):
     def _place_now(self):
         """The place worth saving: a chapter number and an offset into that chapter as the reader lays it out (heading, blank line, text), the same two numbers the reader has always stored.
 
-        While the app voice is reading, the spoken chunk is where the user actually is; the caret hasn't moved since they pressed Play. Otherwise the caret is, which is what screen-reader mode relies on. None before anything is loaded.
+        While the app voice is reading, the spoken chunk is where the user actually is; the caret hasn't moved since they pressed Play. Otherwise the caret is, which is what screen-reader mode relies on, and while text is selected, where the caret was before it was. None before anything is loaded.
         """
         block = self._listen_block
         if self._live is not None and block is not None:
             index = max(0, min(self._listen_offset, len(block.body)))
             return block.number, block.body_start + self.loaded.measure(block.body[:index])
+        self._note_place()
+        return self._unselected_place
+
+    def _selecting(self) -> bool:
+        """Whether any of the text is selected."""
+        try:
+            start, end = self.text.GetSelection()
+        except RuntimeError:
+            return False
+        return start != end
+
+    def _note_place(self) -> None:
+        """Remember where the caret is, unless text is selected. While it is, the caret is at the selection's start (that is all Windows' box reports), so after Ctrl+A it is at the very start of what is loaded; the place is still where it was before."""
+        if self._selecting():
+            return
         try:
             caret = self.text.GetInsertionPoint()
         except RuntimeError:
-            return None
-        return self.loaded.locate(caret)
+            return
+        place = self.loaded.locate(caret)
+        if place is not None:
+            self._unselected_place = place
 
     def _save_if_moved(self) -> None:
         if time.monotonic() - self._last_pos_save < _POSITION_SAVE_INTERVAL_S:
@@ -417,11 +458,15 @@ class ReaderFrame(wx.Frame):
         self.text.ShowPosition(position)
 
     def _reading_position(self) -> int:
-        """Where the reader is in the text box: where the app voice has got to while it is reading, otherwise the caret."""
+        """Where the reader is in the text box: where the app voice has got to while it is reading, otherwise the caret, or while text is selected, where the caret was before it was."""
         if self._live is not None:
             listening = self._listening_position()
             if listening is not None:
                 return listening
+        if self._selecting() and self._unselected_place is not None:
+            position = self.loaded.position_of(*self._unselected_place)
+            if position is not None:
+                return position
         return self.text.GetInsertionPoint()
 
     def _listening_position(self):
@@ -453,6 +498,46 @@ class ReaderFrame(wx.Frame):
     def _on_chapter_selected(self, event) -> None:
         self._go_to(event.GetIndex() + 1)
 
+    def _on_go_to_chapter_list(self, event) -> None:
+        """Ctrl+T: the chapter list, on the chapter being read, wherever the list was left. Enter there goes to the chapter picked; Tab goes back to the text, where it was."""
+        self._follow(force=True)
+        index = self._current_chapter - 1
+        if 0 <= index < self.chapter_list.GetItemCount():
+            # Here as well as in _follow, which leaves the list alone while
+            # it has the keyboard. Before the focus moves, so the screen
+            # reader reads the right chapter.
+            self.chapter_list.Select(index)
+            self.chapter_list.Focus(index)
+            self.chapter_list.EnsureVisible(index)
+            self._list_shows = self._current_chapter
+        self.chapter_list.SetFocus()
+
+    def _on_copy(self, event) -> None:
+        """Copy. Ctrl+A in a story too long to load at once selects only what is loaded, so with all of that selected the whole story is copied, as Paperback does. The box copies anything else itself."""
+        try:
+            start, end = self.text.GetSelection()
+            last = self.text.GetLastPosition()
+        except RuntimeError:
+            return
+        everything_loaded = self.loaded.first == 1 and self.loaded.last == self.source.chapter_count()
+        # Windows' box can count what select-all selects as past its last
+        # position.
+        if start >= end or start > 0 or end < last or everything_loaded:
+            event.Skip()
+            return
+        with wx.BusyCursor():
+            story = self._whole_story_text()
+        if not _put_on_clipboard(story):
+            self._reply("Couldn't put the story on the clipboard. Another program may be using it; try again in a moment.")
+
+    def _whole_story_text(self) -> str:
+        """The whole story as the box would show it with all of it loaded: each chapter's heading and text, with a blank line between chapters."""
+        texts = []
+        for number in range(1, self.source.chapter_count() + 1):
+            block = self.loaded.block(number) or self._make_block(number)
+            texts.append(block.text)
+        return CHAPTER_SEPARATOR.join(texts)
+
     def _on_jump(self, event) -> None:
         chosen = self.jump.GetSelection()
         if chosen < 0:
@@ -472,6 +557,9 @@ class ReaderFrame(wx.Frame):
 
     def _on_text_key_down(self, event) -> None:
         """Ctrl+Home and Ctrl+End go to the start and end of the story. The text box's own only reach the ends of what is loaded, which in a long story is somewhere in the middle of it."""
+        # Before the key does anything, in case it selects (Shift and an
+        # arrow, Ctrl+A): where the caret is now stays the reading place.
+        self._note_place()
         key = event.GetKeyCode()
         if event.GetModifiers() == wx.MOD_CONTROL:
             if key in (wx.WXK_HOME, wx.WXK_NUMPAD_HOME) and self.loaded.first > 1:
@@ -490,7 +578,10 @@ class ReaderFrame(wx.Frame):
 
     def _reload_if_behind(self) -> None:
         """Load the chapters before the caret when it has been moved close to the start of what is loaded and the story goes back further."""
-        if not self._alive:
+        if not self._alive or self._selecting():
+            # Loading again would throw the selection away. The caret is at
+            # its start, which after Ctrl+A is the very start of what is
+            # loaded and looks like a move back there.
             return
         try:
             caret = self.text.GetInsertionPoint()
@@ -507,7 +598,13 @@ class ReaderFrame(wx.Frame):
         return True
 
     def _reload_around_caret(self) -> None:
-        place = self.loaded.locate(self.text.GetInsertionPoint())
+        if self._selecting():
+            # A font change with text selected: the selection goes with the
+            # text it was in, and the caret goes back to where it was before
+            # anything was selected, not to the selection's start.
+            place = self._unselected_place
+        else:
+            place = self.loaded.locate(self.text.GetInsertionPoint())
         if place is None:
             return
         self._load_around(*place)
@@ -531,10 +628,17 @@ class ReaderFrame(wx.Frame):
             caret = self.text.GetInsertionPoint()
         except RuntimeError:
             return
+        self._note_place()
         listening = self._listening_position() if self._live is not None else None
-        furthest = max(caret, listening or 0)
-        if self.loaded.needs_more_after(furthest, self.source.chapter_count()):
-            self._load_more_after()
+        # Nothing is added while text is selected, unless it is ahead of the
+        # app voice: after Ctrl+A, Copy is asked for all of the text, which
+        # adding to it would change, and putting a selection back after
+        # adding to the text can turn it round, so Shift and an arrow then
+        # shrink it from the wrong end.
+        if listening is not None or not self._selecting():
+            furthest = max(caret, listening or 0)
+            if self.loaded.needs_more_after(furthest, self.source.chapter_count()):
+                self._load_more_after()
         self._follow()
         self._save_if_moved()
 

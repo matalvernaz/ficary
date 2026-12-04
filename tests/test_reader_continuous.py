@@ -46,7 +46,10 @@ def fifty_thousand(number):
 
 
 def run_the_event_loop(until, seconds=10.0):
-    """Run a real event loop, idle time included (a destroyed window is only deleted when the program is next idle), until ``until()`` is true or ``seconds`` have gone. Returns whether it came true."""
+    """Run a real event loop, idle time included (a destroyed window is only deleted when the program is next idle), until ``until()`` is true or ``seconds`` have gone. Returns whether it came true.
+
+    What ``wx.CallAfter`` queued runs too, as the program's own idle time runs it: the reader queues its look at the caret after a key is let go that way, and the loop's own idle step doesn't run those.
+    """
     import time
 
     import wx
@@ -58,6 +61,7 @@ def run_the_event_loop(until, seconds=10.0):
         while time.monotonic() < ends:
             while loop.Pending():
                 loop.Dispatch()
+            wx.GetApp().ProcessPendingEvents()
             loop.ProcessIdle()
             if until():
                 return True
@@ -425,6 +429,174 @@ def test_the_text_box_is_named_for_the_whole_story(open_reader):
     assert reader.text.GetName() == "Story text"
 
 
+# ── Ctrl+T, the chapter list ─────────────────────────────────────
+
+
+def menu_items_with_shortcut(reader, key_code, flags):
+    found = []
+    for menu, _ in reader.GetMenuBar().GetMenus():
+        for item in menu.GetMenuItems():
+            accel = item.GetAccel()
+            if accel is not None and (accel.GetKeyCode(), accel.GetFlags()) == (key_code, flags):
+                found.append(item)
+    return found
+
+
+def test_ctrl_t_puts_the_chapter_list_on_the_chapter_being_read(open_reader):
+    """Ctrl+T, which is Paperback's table of contents: Matt asked for it on 2026-12-04. It finds the chapter being read even when the list was left on another one (arrowed to and left without pressing Enter)."""
+    import wx
+
+    from ficary.prefs import KEY_READER_THEME
+
+    reader = open_reader(a_story(6, short))
+    reader.text.SetInsertionPoint(reader.loaded.position_of(4, 5))
+    reader._on_follow_timer(None)
+    reader.chapter_list.Select(0)
+    reader.chapter_list.Focus(0)
+    theme = reader.prefs.get(KEY_READER_THEME)
+    [item] = menu_items_with_shortcut(reader, ord("T"), wx.ACCEL_CTRL)
+    reader.ProcessCommand(item.GetId())
+    assert reader.chapter_list.GetFirstSelected() == 3
+    assert reader.chapter_list.GetFocusedItem() == 3
+    assert reader.prefs.get(KEY_READER_THEME) == theme
+    assert place_of_caret(reader) == (4, 5)
+
+
+def test_cycle_theme_keeps_its_menu_item_and_gives_ctrl_t_up(open_reader):
+    import wx
+
+    reader = open_reader(a_story(2, short))
+    assert reader._mi_theme.GetAccel() is None
+    [item] = menu_items_with_shortcut(reader, ord("T"), wx.ACCEL_CTRL)
+    assert item.GetItemLabelText() == "Go to chapter list"
+
+
+# ── Select all and copy ──────────────────────────────────────────
+
+
+def key_up(reader, key_code, *, control=False, shift=False):
+    """The release of a key in the text box, after the box has done what the key does."""
+    import wx
+
+    event = wx.KeyEvent(wx.wxEVT_KEY_UP)
+    event.SetKeyCode(key_code)
+    event.SetControlDown(control)
+    event.SetShiftDown(shift)
+    event.SetEventObject(reader.text)
+    reader.text.GetEventHandler().ProcessEvent(event)
+
+
+def put_on_clipboard(text):
+    import wx
+
+    assert wx.TheClipboard.Open()
+    try:
+        assert wx.TheClipboard.SetData(wx.TextDataObject(text))
+    finally:
+        wx.TheClipboard.Close()
+
+
+def clipboard_text():
+    import wx
+
+    assert wx.TheClipboard.Open()
+    try:
+        data = wx.TextDataObject()
+        if not wx.TheClipboard.GetData(data):
+            return None
+        return data.GetText()
+    finally:
+        wx.TheClipboard.Close()
+
+
+def copy_as_the_keys_do(reader):
+    """Ctrl+C or Ctrl+Insert in the text box, as far as the reader sees them: the copy event, sent the way wx sends it on each platform (GTK's own copy signal, Windows' copy message). True when the reader did the copying, False when it left it to the box. (wx's own Copy() can't be used: on GTK it only works on a one-line box.)"""
+    import wx
+
+    event = wx.ClipboardTextEvent(wx.wxEVT_TEXT_COPY, reader.text.GetId())
+    event.SetEventObject(reader.text)
+    return reader.text.GetEventHandler().ProcessEvent(event)
+
+
+def fingerprint(text):
+    """A long text's length and hash, so a failure doesn't print megabytes of story."""
+    import hashlib
+
+    if text is None:
+        return None
+    return len(text), hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def the_whole_story(source):
+    """Every chapter as the box shows it, from the story itself rather than from what the reader has loaded."""
+    from ficary.reader.document import CHAPTER_SEPARATOR, make_block
+
+    texts = []
+    for number in range(1, source.chapter_count() + 1):
+        chapter = source.load_chapter(number)
+        texts.append(make_block(number, chapter.heading, chapter.text).text)
+    return CHAPTER_SEPARATOR.join(texts)
+
+
+def test_select_all_and_copy_in_a_long_story_copies_the_whole_story_and_keeps_the_place(open_reader):
+    """Ctrl+A selects only what is loaded, so Copy with all of that selected puts the whole story on the clipboard, as Paperback does.
+
+    It also used to lose the selection: Ctrl+A leaves the caret at the very start of what is loaded, so letting go of the key loaded the chapters before it, which threw the selection away and saved the place as the start of what had been loaded.
+    """
+    story = a_story(40, fifty_thousand, key="test:copy-all")
+    reader = open_reader(story)
+    reader._go_to(20, 10)
+    first = reader.loaded.first
+    assert first > 1 and reader.loaded.last < 40
+    reader.text.SelectAll()
+    key_up(reader, ord("A"), control=True)
+    run_the_event_loop(lambda: False, seconds=1.0)
+    assert reader.loaded.first == first
+    start, end = reader.text.GetSelection()
+    # Windows' box puts the end of select-all one past its last position.
+    assert start == 0 and end >= reader.text.GetLastPosition()
+    assert reader._place_now() == (20, 10)
+    put_on_clipboard("Not copied yet.")
+    assert copy_as_the_keys_do(reader)
+    copied = clipboard_text()
+    assert copied is not None and copied != "Not copied yet."
+    from_the_start = copied.startswith(story.chapter_heading(1))
+    to_the_end = story.chapter_heading(40) in copied
+    assert from_the_start and to_the_end, f"copied {len(copied):,} characters, not the whole story"
+    assert fingerprint(copied) == fingerprint(the_whole_story(story))
+    reader.Close()
+    reopened = open_reader(a_story(40, fifty_thousand, key="test:copy-all"))
+    assert place_of_caret(reopened) == (20, 10)
+
+
+def test_selecting_back_to_the_start_of_what_is_loaded_keeps_the_selection(open_reader):
+    """Shift+Ctrl+Home, or Shift and an arrow most of the way back: the caret is at the very start of what is loaded, which used to load the chapters before it and lose the selection."""
+    import wx
+
+    reader = open_reader(a_story(40, fifty_thousand))
+    reader._go_to(20, 10)
+    first = reader.loaded.first
+    caret = reader.text.GetInsertionPoint()
+    reader.text.SetSelection(0, caret)
+    key_up(reader, wx.WXK_HOME, control=True, shift=True)
+    run_the_event_loop(lambda: False, seconds=1.0)
+    assert reader.loaded.first == first
+    assert reader.text.GetSelection() == (0, caret)
+    assert reader._place_now() == (20, 10)
+    assert reader.chapter_list.GetFirstSelected() == 19
+
+
+def test_copying_part_of_the_text_or_all_of_a_short_story_is_left_to_the_box(open_reader):
+    """The box copies those itself (on Windows, tests/test_reader_keys_on_windows.py presses the keys and reads what lands on the clipboard)."""
+    story = a_story(3, short)
+    reader = open_reader(story)
+    start = reader.loaded.position_of(2, 0)
+    reader.text.SetSelection(start, start + measure(reader, story.chapter_heading(2)))
+    assert not copy_as_the_keys_do(reader)
+    reader.text.SelectAll()
+    assert not copy_as_the_keys_do(reader)
+
+
 # ── The app voice ────────────────────────────────────────────────
 
 
@@ -518,6 +690,21 @@ def test_while_the_voice_reads_the_place_saved_is_the_voices(open_reader, record
     reader._highlight_chunk(SimpleNamespace(start=9, end=20, index=1), reader._playback_gen)
     first = reader.loaded.block(1)
     assert reader._place_now() == (1, first.body_start + 9)
+
+
+def test_text_selected_while_the_voice_reads_doesnt_stop_it_reading_on(open_reader, recorded_voice):
+    """The app voice never moves the caret, so text selected before or during Play stays selected all the while it reads. Nothing is added to the text while text is selected, except ahead of the voice, and the place saved is still the voice's."""
+    reader = open_reader(a_story(40, fifty_thousand, key="test:voice-selected"))
+    last = reader.loaded.last
+    reader.text.SetInsertionPoint(reader.loaded.position_of(last, 0))
+    start_the_voice(reader)
+    reader.text.SetSelection(0, 50)
+    reader._highlight_chunk(SimpleNamespace(start=9, end=20, index=1), reader._playback_gen)
+    reader._on_follow_timer(None)
+    assert reader.loaded.last > last
+    block = reader.loaded.block(last)
+    assert reader._place_now() == (last, block.body_start + 9)
+    assert reader.chapter_list.GetFirstSelected() == last - 1
 
 
 def test_a_reader_destroyed_without_being_closed_stops_its_timer(open_reader):

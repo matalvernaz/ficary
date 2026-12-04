@@ -315,11 +315,12 @@ downloaded story with **Reader → Open reader** (Ctrl+R).
 
 - **Read with your own screen reader.** The whole story sits in one
   plain read-only view, so say-all reads from one chapter straight
-  into the next, and line/word/character navigation work exactly as
-  they do in any standard text field. `]` and `[` go to the next and
-  previous chapter, and Ctrl+Home and Ctrl+End to the start and end of
-  the story. Chapter list, jump to, adjustable font, and light / dark
-  / high-contrast themes.
+  into the next, and line/word/character navigation, Ctrl+Home and
+  Ctrl+End, and select all and copy work exactly as they do in any
+  standard text field, over the whole story. `]` and `[` go to the
+  next and previous chapter, and Ctrl+T to the chapter list, on the
+  chapter you're in. Jump to, adjustable font, and light / dark /
+  high-contrast themes.
 - **Your place is saved.** Reading position and bookmarks are stored
   per story and restored when you come back.
 - **Or let the app read aloud.** Switch the reading mode to App voice

@@ -14,8 +14,15 @@
 * `]` goes to the start of the next chapter and `[` back to the start
   of this one, or of the one before when already at its start, and
   each says the heading it landed on. They were Ctrl+Right and
-  Ctrl+Left, which move by word again. Ctrl+Home and Ctrl+End go to
-  the start and end of the story.
+  Ctrl+Left, which move by word again. Ctrl+Home and Ctrl+End still go
+  to the start and end of the story, even a long one that is loaded a
+  stretch at a time.
+* Ctrl+T goes to the chapter list, on the chapter being read, as it
+  goes to the table of contents in Paperback. Enter there goes to the
+  chapter picked, and Tab goes back to the text where it was. Ctrl+T
+  was the key for Cycle theme, which stays in the Reader menu.
+* Ctrl+A then Ctrl+C copies the whole story, a long one included, and
+  what it copied stays on the clipboard after Ficary closes.
 * A long story loads a stretch at a time, as in Paperback, so it opens
   in about the same time however long it is, and more is added as the
   reading gets near the end of it without losing the place. Places

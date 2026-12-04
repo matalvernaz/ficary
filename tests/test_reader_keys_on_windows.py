@@ -1,4 +1,4 @@
-"""On Windows, with real key presses: [ and ] move between chapters, Ctrl+Home and Ctrl+End reach the ends of a long story, Ctrl+Left and Right move by word, and a long story loads and grows in good time.
+"""On Windows, with real key presses: [ and ] move between chapters, Ctrl+Home and Ctrl+End reach the ends of a long story, Ctrl+Left and Right move by word, Ctrl+T goes to the chapter list, Ctrl+A then Ctrl+C copies the whole of a long story, and a long story loads and grows in good time.
 
 Windows' rich text box is the one NVDA reads, and it is the one that counts an emoji as two positions and takes seconds to lay out a long text (Paperback measured about 2 seconds a half million characters). Menu shortcuts on a bare key, as [ and ] are, go through Windows' own accelerator table, which the Linux run never sees. The keys are pressed as tests/test_alt_letters_on_windows.py presses them, with an event loop running while it waits. The timings are printed (pytest -rP shows them); what is asserted is that positions agree and nothing is lost.
 """
@@ -15,7 +15,16 @@ wx = pytest.importorskip("wx")
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows' own text box and accelerator table are the question")
 
 from .test_alt_letters_on_windows import pump  # noqa: E402
-from .test_reader_continuous import EMOJI, a_story, fifty_thousand, place_of_caret, short  # noqa: E402
+from .test_reader_continuous import (  # noqa: E402
+    EMOJI,
+    a_story,
+    fifty_thousand,
+    fingerprint,
+    place_of_caret,
+    put_on_clipboard,
+    short,
+    the_whole_story,
+)
 
 
 @pytest.fixture
@@ -62,6 +71,45 @@ def press_character(character):
     pump(0.8)
 
 
+def clipboard_text():
+    """What is on the clipboard in Windows' own text format, line breaks as they are there (wx's own reading turns them into Linux ones)."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    user32.OpenClipboard.argtypes = [wintypes.HWND]
+    user32.OpenClipboard.restype = wintypes.BOOL
+    user32.GetClipboardData.argtypes = [wintypes.UINT]
+    user32.GetClipboardData.restype = wintypes.HANDLE
+    user32.CloseClipboard.argtypes = []
+    user32.CloseClipboard.restype = wintypes.BOOL
+    kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalUnlock.restype = wintypes.BOOL
+    unicode_text = 13
+    for _ in range(50):
+        if user32.OpenClipboard(None):
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError("the clipboard stayed busy")
+    try:
+        handle = user32.GetClipboardData(unicode_text)
+        if not handle:
+            return None
+        pointer = kernel32.GlobalLock(handle)
+        if not pointer:
+            return None
+        try:
+            return ctypes.wstring_at(pointer)
+        finally:
+            kernel32.GlobalUnlock(handle)
+    finally:
+        user32.CloseClipboard()
+
+
 def test_brackets_move_between_chapters_from_the_keyboard(shown_reader, monkeypatch):
     from ficary import announce
 
@@ -97,6 +145,57 @@ def test_ctrl_home_and_end_reach_the_ends_of_a_long_story(shown_reader):
     assert place_of_caret(reader) == (40, reader.loaded.block(40).length)
     press(wx.WXK_HOME, wx.MOD_CONTROL)
     assert place_of_caret(reader) == (1, 0)
+
+
+def test_ctrl_t_goes_to_the_chapter_list_and_enter_goes_to_the_chapter_picked(shown_reader):
+    reader = shown_reader(a_story(5, short, key="windows:chapter-list"))
+    reader.text.SetInsertionPoint(reader.loaded.position_of(3, 5))
+    pump(0.5)
+    press(ord("T"), wx.MOD_CONTROL)
+    assert wx.Window.FindFocus() is reader.chapter_list
+    assert reader.chapter_list.GetFocusedItem() == 2
+    assert reader.chapter_list.GetFirstSelected() == 2
+    press(wx.WXK_DOWN)
+    press(wx.WXK_RETURN)
+    assert wx.Window.FindFocus() is reader.text
+    assert place_of_caret(reader) == (4, 0)
+    press(ord("T"), wx.MOD_CONTROL)
+    assert reader.chapter_list.GetFocusedItem() == 3
+    # Tab goes back to the text, with nothing selected and the caret where it was.
+    press(wx.WXK_TAB)
+    assert wx.Window.FindFocus() is reader.text
+    start, end = reader.text.GetSelection()
+    assert start == end
+    assert place_of_caret(reader) == (4, 0)
+
+
+def test_select_all_and_copy_copy_the_whole_of_a_long_story(shown_reader):
+    """Ctrl+A selects only what is loaded, so Ctrl+C or Ctrl+Insert with all of it selected copies the whole story, as Paperback does, with the line breaks the box's own copy has. Letting go of Ctrl+A used to load the chapters before and throw the selection away."""
+    story = a_story(40, fifty_thousand, key="windows:copy-all")
+    reader = shown_reader(story)
+    reader._go_to(20, 10)
+    pump(0.3)
+    first = reader.loaded.first
+    assert first > 1 and reader.loaded.last < 40
+    whole = the_whole_story(story).replace("\n", "\r\n")
+    for copy_key in (ord("C"), wx.WXK_INSERT):
+        put_on_clipboard("Not copied yet.")
+        press(ord("A"), wx.MOD_CONTROL)
+        assert reader.loaded.first == first
+        start, end = reader.text.GetSelection()
+        assert start == 0 and end >= reader.text.GetLastPosition()
+        press(copy_key, wx.MOD_CONTROL)
+        copied = clipboard_text()
+        assert copied is not None and copied != "Not copied yet."
+        assert fingerprint(copied) == fingerprint(whole)
+    assert reader._place_now() == (20, 10)
+    # Part of it is the box's own copy.
+    heading = story.chapter_heading(20)
+    start = reader.loaded.position_of(20, 0)
+    reader.text.SetSelection(start, start + len(heading) + 2 + len("Part"))
+    press(ord("C"), wx.MOD_CONTROL)
+    assert clipboard_text() == f"{heading}\r\n\r\nPart"
+    assert reader.loaded.first == first
 
 
 def test_a_long_story_with_emoji_in_it_loads_grows_and_keeps_its_positions(shown_reader):
@@ -136,11 +235,23 @@ def test_a_long_story_with_emoji_in_it_loads_grows_and_keeps_its_positions(shown
     caret = reader.text.GetInsertionPoint()
     assert reader.text.GetRange(caret, caret + 6) == "begins"
 
+    # What Ctrl+A then Ctrl+C does here: the whole story onto the clipboard.
+    from ficary.reader import gui
+
+    began = time.perf_counter()
+    story_text = reader._whole_story_text()
+    gathered = time.perf_counter() - began
+    began = time.perf_counter()
+    assert gui._put_on_clipboard(story_text)
+    put = time.perf_counter() - began
+    assert fingerprint(clipboard_text()) == fingerprint(story_text.replace("\n", "\r\n"))
+
     began = time.perf_counter()
     reader._bump_font(1)
     restyled = time.perf_counter() - began
     print(
         f"\nOpening (loading {opened_size:,} positions at first): {opened:.2f}s; "
         f"adding the next chapters: {grew:.2f}s; loading again around chapter 55: {reloaded:.2f}s; "
-        f"a font change: {restyled:.2f}s"
+        f"a font change: {restyled:.2f}s; copying the whole story ({len(story_text):,} characters): "
+        f"{gathered:.2f}s to gather, {put:.2f}s onto the clipboard"
     )
