@@ -23,6 +23,20 @@
   model's download fails, pressing Install again now tries it again,
   where it used to take a restart. Both add-ons were installed and run
   in a Windows build of this version.
+* Updating from inside Ficary on Windows clears out what the old
+  version had and the new one does not. An update writes the new
+  files over the old ones, so a copy updated from 2.21.1 to 2.21.2
+  kept about 60 MB that 2.21.2 no longer used. Each download now
+  carries a list of the files it puts in the program's own folder,
+  _internal, and a list of what every earlier release had there. The
+  first start after an update, once it has checked that every new
+  file arrived whole, deletes a file only when an earlier version's
+  list names it and the new version's does not. Anything else stays,
+  even inside _internal, and settings, the chapter cache, add-ons,
+  voices and everything else beside ficary.exe are never touched. A
+  copy updated from 2.21.1 to this version ends up with the same
+  program files as a fresh download.
+
 ## 2.21.2 — 2026-12-03
 
 **The Windows download is a fifth of its old size**

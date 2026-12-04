@@ -254,6 +254,17 @@ jobs:
         shell: pwsh
         run: Copy-Item tools/vendor/ZipExtractor.exe dist/ficary/
 
+      # The download lists the files it puts in _internal, beside a list
+      # of what every release before the lists had there. An in-app
+      # update deletes nothing, so after one the next start finds the
+      # old version's list beside the new one's and clears only the files
+      # an earlier version left (self_update._sweep_leftovers); anything
+      # else in the folder stays. Last before the zip, so the list names
+      # everything the zip holds there. tests/test_update_leftovers.py
+      # keeps it in this place.
+      - name: List the program's own files
+        run: python tools/list_program_files.py dist/ficary
+
       # Pack the whole dist\ficary\ folder into a zip the user can
       # unpack anywhere. Compress-Archive with a trailing path segment
       # keeps "ficary" as the top-level folder inside the archive.

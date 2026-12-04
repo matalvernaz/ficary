@@ -169,6 +169,24 @@ ZIP_EXTRACTOR_EXE = "ZipExtractor.exe"
 # isn't worth the disk, and the new zip is the trusted artifact anyway.
 UPDATE_JOURNAL_NAME = "update-journal.json"
 
+# The folder beside ficary.exe where PyInstaller puts the program's own
+# files. The only place _sweep_leftovers deletes anything.
+INTERNAL_FOLDER = "_internal"
+
+# Every Windows download lists the files it puts in _internal, in a
+# file named for its version in this folder inside _internal
+# (write_program_file_list, which build-windows.yml runs just before
+# the zip is made). An update deletes nothing, so after one the old
+# version's list is still there beside the new one's, and the next
+# start can tell a file an earlier Ficary put in _internal from
+# anything else that is there.
+PROGRAM_FILE_LISTS = "ficary-program-files"
+
+# Shipped in that folder by every download since the lists began: the
+# files in _internal of every Windows release before them, which wrote
+# no list of their own. Its source is tools/program-files-before-lists.txt.
+EARLIER_RELEASES_LIST = "earlier-releases.txt"
+
 # A journal younger than this with a version mismatch is treated as
 # "extractor still working" rather than a failed update — the user may
 # have relaunched ficary manually while ZipExtractor was waiting on
@@ -536,6 +554,184 @@ def _verify_manifest(install_dir: Path, manifest: dict) -> list:
     return bad
 
 
+def _is_link(path: Path) -> bool:
+    """A symbolic link, or on Windows a junction: a way out of the folder."""
+    is_junction = getattr(os.path, "isjunction", None)
+    return path.is_symlink() or bool(is_junction and is_junction(path))
+
+
+def write_program_file_list(program_folder: Path, version: str, earlier_releases: Path) -> Path:
+    """List the files a build puts in _internal, for _sweep_leftovers.
+
+    build-windows.yml runs this on dist/ficary (through
+    tools/list_program_files.py) as its last step before the zip is
+    made, so the list names what the zip holds under _internal: every
+    file there, the earlier releases' list, which is copied in first,
+    and this list itself. One name a line, as the update's manifest
+    names it: from the folder ficary.exe is in, with forward slashes.
+    """
+    internal = program_folder / INTERNAL_FOLDER
+    if not internal.is_dir():
+        raise RuntimeError(f"There is no {INTERNAL_FOLDER} folder in {program_folder}.")
+    lists = internal / PROGRAM_FILE_LISTS
+    lists.mkdir(exist_ok=True)
+    shutil.copyfile(earlier_releases, lists / EARLIER_RELEASES_LIST)
+    own = lists / f"{version}.txt"
+    names = {own.relative_to(program_folder).as_posix()}
+    for path in internal.rglob("*"):
+        if path.is_file():
+            names.add(path.relative_to(program_folder).as_posix())
+    own.write_text("".join(name + "\n" for name in sorted(names)), encoding="utf-8", newline="\n")
+    return own
+
+
+_ASCII_LETTERS_IN_ONE_CASE = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def _without_case(name: str) -> str:
+    """A name with its letters A to Z in one case, and every other
+    character as it is: how the sweep recognises this version's files
+    and the lists whatever case Windows has kept them in. It never
+    decides what is deleted (that takes the very name a list gives).
+    str.casefold would go further than Windows does, turning the
+    ligature in "libﬃ-8.dll" into "ffi"; a listed name that is not
+    plain ASCII is never deleted, so where this and Windows could
+    differ, nothing goes."""
+    return name.translate(_ASCII_LETTERS_IN_ONE_CASE)
+
+
+def _program_file_list(path: Path) -> set:
+    """The names under _internal in one list, spelt as the list spells
+    them. A list that cannot be read names nothing; any line that is not
+    a name under _internal (a note at the top) is passed over."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return set()
+    prefix = _without_case(INTERNAL_FOLDER + "/")
+    return {line for line in text.splitlines() if _without_case(line).startswith(prefix)}
+
+
+def _sweep_leftovers(install_dir: Path, manifest: dict, version: str) -> None:
+    """Delete the files an earlier version left in the program's own folder.
+
+    ZipExtractor writes the new version's files over the old ones and
+    deletes none, so every file an earlier version had and this one
+    does not stays: 65 MB of 2.21.1 in a copy updated to 2.21.2. Run
+    once the update is verified against its manifest, this deletes a
+    file in _internal only when the list of an earlier Ficary names it
+    (see PROGRAM_FILE_LISTS) and this version does not. The lists that
+    count are the earlier releases' list the update brought, checked
+    against the download, and the list each older version wrote for
+    itself, named for its version and naming itself; any other file in
+    that folder is not a list. Anything else in _internal stays,
+    whoever put it there, and nothing beside ficary.exe (settings, the
+    chapter cache, add-ons, voices) is looked at.
+
+    This version's own list must be there, and the manifest must name
+    it, so it was checked against the download; without that nothing is
+    deleted. What stays is everything in that list or in the manifest,
+    so a manifest that names too little cannot make this version's own
+    files look left over.
+
+    A file the update wrote over keeps the case of its old name, so
+    this version's files are recognised whatever their case. A file is
+    deleted only under the very name a list gives it: a folder can be
+    set to tell case apart (WSL sets the folders it makes so), and in
+    one, _html.pyd and _HTML.pyd are two files. Links are not followed. A file that cannot be deleted
+    (in use, or in a folder this process may not change) is left. The
+    earlier versions' lists go last, so a sweep cut short still knows
+    at the next start what is left to clear.
+    """
+    internal = install_dir / INTERNAL_FOLDER
+    if _is_link(internal) or not internal.is_dir():
+        return
+    lists = internal / PROGRAM_FILE_LISTS
+    own_list = lists / f"{version}.txt"
+    prefix = _without_case(INTERNAL_FOLDER + "/")
+    in_manifest = {_without_case(name) for name in manifest if _without_case(name).startswith(prefix)}
+    own = set() if _is_link(lists) or _is_link(own_list) else _program_file_list(own_list)
+    if not own or _without_case(own_list.relative_to(install_dir).as_posix()) not in in_manifest:
+        logger.info(
+            "No checked list of this version's files in %s, so nothing an earlier version left there is cleared.",
+            internal,
+        )
+        return
+    keep = {_without_case(name) for name in own} | in_manifest
+    # Only the lists an earlier Ficary is known to have put here count:
+    # the earlier releases' list, when the update brought it and checked
+    # it against the download, and each list an older version wrote for
+    # itself, named for that version and naming itself. Any other file
+    # in the folder is not taken as a list, whatever it says, and no
+    # list that is a link counts.
+    earlier = set()
+    earlier_releases = lists / EARLIER_RELEASES_LIST
+    earlier_releases_name = _without_case(earlier_releases.relative_to(install_dir).as_posix())
+    if earlier_releases_name in in_manifest and not _is_link(earlier_releases):
+        earlier |= _program_file_list(earlier_releases)
+    running = _parse_version(version)
+    for each in lists.iterdir():
+        if _without_case(each.suffix) != ".txt" or _is_link(each) or not each.is_file():
+            continue
+        older = _parse_version(each.stem)
+        if older is None or running is None or older >= running:
+            continue
+        names = _program_file_list(each)
+        if _without_case(each.relative_to(install_dir).as_posix()) in {_without_case(name) for name in names}:
+            earlier |= names
+    # A listed name is left over when this version has no file by that
+    # name in any case. Plain ASCII names only: only for those is
+    # telling whether it is this version's file under another case
+    # sure to be what Windows does.
+    leftovers = {name for name in earlier if name.isascii() and _without_case(name) not in keep}
+    if not leftovers:
+        return
+
+    doomed = []
+    for folder, subfolders, files in os.walk(internal):
+        here = Path(folder)
+        subfolders[:] = [name for name in subfolders if not _is_link(here / name)]
+        for name in files:
+            path = here / name
+            if path.relative_to(install_dir).as_posix() in leftovers:
+                doomed.append(path)
+    # The earlier versions' lists last: they are what says what to clear.
+    lists_prefix = _without_case(lists.relative_to(install_dir).as_posix()) + "/"
+    doomed.sort(key=lambda path: _without_case(path.relative_to(install_dir).as_posix()).startswith(lists_prefix))
+
+    removed = 0
+    removed_bytes = 0
+    not_removed = 0
+    emptied = set()
+    for path in doomed:
+        try:
+            size = path.lstat().st_size
+            path.unlink()
+        except OSError as exc:
+            not_removed += 1
+            logger.debug("Could not remove %s left by an earlier version: %s", path, exc)
+            continue
+        removed += 1
+        removed_bytes += size
+        emptied.add(path.parent)
+
+    # The folders that held only what was removed, deepest first, and
+    # never _internal itself. rmdir refuses a folder that is not empty.
+    for folder in sorted(emptied, key=lambda each: len(each.parts), reverse=True):
+        while folder != internal and internal in folder.parents:
+            try:
+                folder.rmdir()
+            except OSError:
+                break
+            folder = folder.parent
+
+    if removed or not_removed:
+        logger.info(
+            "Removed %d files (%.1f MB) an earlier version left in %s; %d could not be removed.",
+            removed, removed_bytes / 1024 / 1024, internal, not_removed,
+        )
+
+
 def pending_update_status():
     """Check the update journal against the running install.
 
@@ -599,6 +795,14 @@ def pending_update_status():
             "Update to %s verified: all %d files match the manifest.",
             journal["target_tag"], len(manifest),
         )
+        # Before the journal goes, so a sweep cut short (Ficary closed
+        # in the middle) runs again at the next start. Windows only:
+        # the Mac update replaces the whole app.
+        if sys.platform == "win32":
+            try:
+                _sweep_leftovers(install_dir, manifest, __version__)
+            except Exception:
+                logger.warning("Could not clear the files an earlier version left", exc_info=True)
         _delete_update_journal()
         if flat_zip is not None:
             workdir = flat_zip.parent
