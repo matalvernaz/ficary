@@ -303,6 +303,34 @@ def test_the_macos_build_fetches_an_arm64_ffmpeg():
     assert "lipo -archs" in workflow, "the architecture must be verified"
 
 
+def test_linux_runs_get_wxpython_from_the_shared_script_with_a_token():
+    """tools/install_wxpython_linux.sh falls back to wxPython's GitHub release when its extras server, which has been down for hours at a time, does not answer.
+
+    It asks GitHub through gh, which needs GH_TOKEN; without it the fallback
+    fails. Both places must give the same version, or a run would test
+    another wxPython whenever the extras server was down.
+    """
+    import re
+    import yaml
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    script = (root / "tools" / "install_wxpython_linux.sh").read_text()
+    assert re.search(r'^WX_VERSION="\d+\.\d+\.\d+"$', script, flags=re.MULTILINE), "the script no longer pins one wxPython version"
+    assert '"wxPython==${WX_VERSION}"' in script, "the extras server is not held to the pinned version"
+    assert '"repos/wxWidgets/Phoenix/releases/tags/wxPython-${WX_VERSION}"' in script, "the GitHub fallback is not held to the pinned version"
+    workflows = root / ".github" / "workflows"
+    for name, job, step_name in (
+        ("tests.yml", "test", "Install package with dev deps"),
+        ("build-linux.yml", "build", "Install Python dependencies"),
+    ):
+        steps = yaml.safe_load((workflows / name).read_text())["jobs"][job]["steps"]
+        [step] = [step for step in steps if step.get("name") == step_name]
+        assert "bash tools/install_wxpython_linux.sh" in step["run"], f"{name} no longer installs wxPython with the shared script"
+        assert "extras.wxpython.org" not in step["run"], f"{name} goes to the extras server by itself again"
+        assert step.get("env", {}).get("GH_TOKEN") == "${{ github.token }}", f"{name} runs the script without GH_TOKEN, so it can only use the extras server"
+
+
 def test_a_synthesised_chapter_title_is_not_used_as_a_guard():
     """``"Chapter 2"`` comes from the ordinal, so it always matches the
     cached placeholder and would make the guard silently useless. The

@@ -11,6 +11,7 @@ import hashlib
 import importlib.util
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -18,12 +19,17 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "build-windows.yml"
+FFMPEG_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "build-ffmpeg.yml"
 RECIPE = REPO_ROOT / "tools" / "ffmpeg"
 VENDOR = REPO_ROOT / "tools" / "vendor"
 PROGRAMS = ("ffmpeg.exe", "ffprobe.exe")
 HOW_TO_VENDOR = "A new pair goes in together with its pins and its README entry, in one commit: see tools/vendor/README.md."
-# The source of the pair, which build.sh packs and each release carries beside the download.
+# The source of the pair, which build.sh packs and each release carries beside the download, and the step that puts it up.
 SOURCE_BUNDLE = "ficary-ffmpeg-source.tar"
+SOURCE_UPLOAD = "Upload the source of the bundled ffmpeg to the release"
+SOURCE_CHECK = "Check the release carries the source of the bundled ffmpeg"
+SOURCE_FETCH = "Fetch the source of the bundled ffmpeg"
+RELEASE_ONLY = "startsWith(github.ref, 'refs/tags/')"
 
 # The standard library modules the build names so that they stay in the bundle. Up to 2.21.1 they rode in with wx's tool scripts. Ficary does not import them, but the add-ons installed beside the program (BookNLP, fastcoref) are loaded into it, and they cannot reach a module of a standard library package that the bundle holds only part of. With these named, the bundle holds exactly the standard library modules 2.21.1 held, compared name by name on Windows when wx's unused parts were taken out.
 KEPT_WHOLE = {"xml.dom", "xml.etree", "tomllib"}
@@ -40,9 +46,9 @@ def build_steps():
     return workflow_jobs()["build"]["steps"]
 
 
-def step_named(steps, name):
+def step_named(steps, name, workflow="build-windows.yml"):
     matching = [step for step in steps if step.get("name") == name]
-    assert len(matching) == 1, f"expected one step named {name!r} in build-windows.yml, found {len(matching)}"
+    assert len(matching) == 1, f"expected one step named {name!r} in {workflow}, found {len(matching)}"
     return matching[0]
 
 
@@ -251,21 +257,64 @@ class TestTheSourceGoesOutWithTheDownload:
         assert uploads[0]["with"]["path"] == f"dist/{SOURCE_BUNDLE}"
         assert f'"$OUTPUT_FOLDER/$folder_name.tar"' in recipe_script() and 'local folder_name="ficary-ffmpeg-source"' in recipe_script(), f"build.sh no longer packs the source as {SOURCE_BUNDLE}, the file the workflow hands on"
 
-    def test_every_build_fetches_the_source_not_only_a_release(self):
-        """A trial build then shows the source reaching the build job, before a release depends on it."""
+    def test_every_build_hands_out_the_source_with_its_artifact(self):
+        """Every run's artifact holds the program, and anyone can download it from the run, so the source goes in it beside the zip. A trial build then also shows the source reaching the build job before a release depends on it."""
         steps = build_steps()
-        fetch = step_named(steps, "Fetch the source of the bundled ffmpeg")
-        assert "if" not in fetch, "the source is only fetched for a release, so nothing tries it first"
+        fetch = step_named(steps, SOURCE_FETCH)
+        assert "if" not in fetch, "the source is only fetched for a release, so a trial build's artifact goes without it"
         assert str(fetch["uses"]).startswith("actions/download-artifact@")
         assert fetch["with"] == {"name": "ficary-ffmpeg-source", "path": "dist"}
-        assert place_of(steps, "Fetch the source of the bundled ffmpeg") < place_of(steps, "Upload to release")
+        artifact = step_named(steps, "Upload artifact")
+        assert "if" not in artifact
+        assert artifact["with"]["path"].split() == ["dist/ficary-portable.zip", f"dist/{SOURCE_BUNDLE}"], "the build's artifact no longer carries the source beside the zip"
+        # Fetching fails when the source job's artifact is missing, and stops the job before the zip is handed out without it.
+        assert place_of(steps, SOURCE_FETCH) < place_of(steps, "Upload artifact"), "the artifact is uploaded before the source is fetched, so it goes without it"
+        assert place_of(steps, SOURCE_FETCH) < place_of(steps, SOURCE_UPLOAD)
 
-    def test_a_release_publishes_the_download_and_its_source_or_neither(self):
-        upload = step_named(build_steps(), "Upload to release")
-        assert upload["if"] == "startsWith(github.ref, 'refs/tags/')"
-        assert upload["with"]["files"].split() == ["dist/ficary-portable.zip", f"dist/{SOURCE_BUNDLE}"], "the release step no longer puts up the download and the source of its ffmpeg"
-        # Without this the action publishes whichever files it finds and only warns about the rest.
-        assert upload["with"]["fail_on_unmatched_files"] is True, "the release step would publish the download without its source if the source were missing"
+    def test_the_rebuilt_pair_is_handed_out_with_its_source(self):
+        """build-ffmpeg.yml's artifact holds the two programs, for anyone who opens its run, so their source goes in the same artifact."""
+        yaml = pytest.importorskip("yaml")
+        steps = yaml.safe_load(FFMPEG_WORKFLOW.read_text(encoding="utf-8"))["jobs"]["build"]["steps"]
+        build = step_named(steps, "Build ffmpeg.exe and ffprobe.exe", "build-ffmpeg.yml")
+        pack = step_named(steps, "Pack the source beside the programs", "build-ffmpeg.yml")
+        uploads = [step for step in steps if str(step.get("uses", "")).startswith("actions/upload-artifact@") and step["with"]["name"] == "ffmpeg-windows-x86_64"]
+        assert len(uploads) == 1, f"expected build-ffmpeg.yml to hand out the pair once, found {len(uploads)}"
+        built_with = shlex.split(build["run"])
+        assert built_with[:3] == ["bash", "tools/ffmpeg/build.sh", "windows-x86_64"]
+        # Into the folder the artifact is made from, with the archives the build used.
+        assert shlex.split(pack["run"]) == ["bash", "tools/ffmpeg/build.sh", "source", *built_with[3:]], "the source is not packed into the folder the pair is handed out from"
+        assert uploads[0]["with"]["path"].rstrip("/") == "${{ runner.temp }}/ffmpeg-out" and built_with[3] == "$RUNNER_TEMP/ffmpeg-out", "the pair is handed out from some other folder than the one it and its source are put in"
+        assert "if" not in pack and not pack.get("continue-on-error"), "the pair can be handed out without its source"
+        assert steps.index(build) < steps.index(pack) < steps.index(uploads[0]), "the pair is handed out before its source is packed beside it"
+
+    def test_a_release_publishes_the_source_before_the_download(self):
+        """One step with both files would upload them at the same time, and the download could go up while the source failed. In steps of their own, a source that is missing or fails to upload stops the job before the download goes up, and so does a release that does not end up holding this build's source."""
+        steps = build_steps()
+        source = step_named(steps, SOURCE_UPLOAD)
+        check = step_named(steps, SOURCE_CHECK)
+        download = step_named(steps, "Upload to release")
+        for step in (source, check, download):
+            assert step["if"] == RELEASE_ONLY, f"{step['name']} runs on a condition that is not just a release, so it could run after the source failed"
+            assert not step.get("continue-on-error"), f"{step['name']} lets the job go on when it fails"
+        for step in (source, download):
+            # Without this the action only warns about a missing file, and the step succeeds.
+            assert step["with"]["fail_on_unmatched_files"] is True, f"{step['name']} would succeed with its file missing"
+        assert source["with"]["files"].split() == [f"dist/{SOURCE_BUNDLE}"], "the source step no longer puts up the source of the download's ffmpeg"
+        assert download["with"]["files"].split() == ["dist/ficary-portable.zip"], "the download step puts up more than the download, so the source no longer goes up first"
+        assert place_of(steps, SOURCE_UPLOAD) < place_of(steps, SOURCE_CHECK) < place_of(steps, "Upload to release"), "the download can go up before its source is up and checked"
+
+    def test_a_rerun_of_a_release_leaves_its_source_alone(self):
+        """Replacing a file, the release action deletes it and uploads it again. On a rerun of a release that would take the source away while the first run's download is still up, and leave it gone if the new upload failed."""
+        source = step_named(build_steps(), SOURCE_UPLOAD)
+        assert source["with"].get("overwrite_files") is False, "a rerun of a release deletes the source and uploads it again, with the earlier download still up"
+
+    def test_the_check_asks_github_about_this_builds_source(self):
+        """Leaving a copy alone means the upload step succeeds whatever that copy is: a broken upload, or another commit's source. The check is what notices."""
+        check = step_named(build_steps(), SOURCE_CHECK)
+        assert (REPO_ROOT / "tools" / "check_release_asset.py").is_file(), "the check's script is gone, so a release stops before its download goes up"
+        assert check["shell"] == "pwsh", "the check names the repository and tag the way PowerShell reads the environment"
+        assert check["run"].split() == ["python", "tools/check_release_asset.py", "$env:GITHUB_REPOSITORY", "$env:GITHUB_REF_NAME", f"dist/{SOURCE_BUNDLE}"]
+        assert check["env"] == {"GH_TOKEN": "${{ github.token }}"}, "the check cannot ask GitHub without the workflow's token"
 
 
 class TestWhatIsLeftOutAndWhatIsKeptIn:

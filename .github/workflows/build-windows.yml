@@ -348,19 +348,23 @@ jobs:
           }
           exit 1
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: ficary-windows-portable
-          path: dist/ficary-portable.zip
-
-      # Every run fetches it, not only a release, so that a trial build
-      # shows the source reaching this job before a release depends on it.
+      # Every run fetches it, not only a release. The artifact below hands
+      # out the program too, to anyone who opens the run, so the source
+      # goes in it beside the zip, and a trial build shows the source
+      # reaching this job before a release depends on it.
       - name: Fetch the source of the bundled ffmpeg
         uses: actions/download-artifact@v8
         with:
           name: ficary-ffmpeg-source
           path: dist
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ficary-windows-portable
+          path: |
+            dist/ficary-portable.zip
+            dist/ficary-ffmpeg-source.tar
 
       # Fill the GitHub release body from CHANGELOG.md. The in-app
       # "changes since your version" changelog reads release bodies
@@ -374,14 +378,38 @@ jobs:
           python tools/extract_changelog.py CHANGELOG.md "${{ github.ref_name }}" release_notes.md
           Get-Content release_notes.md
 
+      # The source of the ffmpeg in the download goes up first, in a step
+      # of its own. If it is missing or does not upload, the job stops
+      # there and the download is not published without it. (One step
+      # with both files would upload them at the same time.) A source
+      # already on the release, from an earlier run of this tag, is left
+      # alone. Replacing it would mean deleting it and uploading it again
+      # while that run's download is still up, and if the new upload
+      # failed, the download would stay up without it.
+      - name: Upload the source of the bundled ffmpeg to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/ficary-ffmpeg-source.tar
+          fail_on_unmatched_files: true
+          overwrite_files: false
+          body_path: release_notes.md
+
+      # The upload step can succeed without the release holding this
+      # build's source: it skips a copy that is already there, whatever
+      # that copy is. So GitHub is asked whether the release has it,
+      # whole and byte for byte, before the download goes up.
+      - name: Check the release carries the source of the bundled ffmpeg
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/check_release_asset.py $env:GITHUB_REPOSITORY $env:GITHUB_REF_NAME dist/ficary-ffmpeg-source.tar
+
       - name: Upload to release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
-          # The download and the source of the ffmpeg in it. If either
-          # file is missing, the action stops before it publishes anything.
-          files: |
-            dist/ficary-portable.zip
-            dist/ficary-ffmpeg-source.tar
+          files: dist/ficary-portable.zip
           fail_on_unmatched_files: true
           body_path: release_notes.md

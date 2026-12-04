@@ -47,6 +47,10 @@ jobs:
             ${{ runner.temp }}/ffmpeg-work/ffmpeg/ffbuild/config.log
           retention-days: 7
 
+      - name: Pack the source beside the programs
+        # The artifact below hands out the programs to anyone who opens this run, and they are under the GPL, so their source goes in it with them. This packs the archives the build above just used (they are in its work folder) with the recipe: the same file each release carries. It is not vendored; tools/vendor/README.md says which files are.
+        run: bash tools/ffmpeg/build.sh source "$RUNNER_TEMP/ffmpeg-out" "$RUNNER_TEMP/ffmpeg-work"
+
       - uses: actions/upload-artifact@v7
         with:
           name: ffmpeg-windows-x86_64

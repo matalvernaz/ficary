@@ -61,7 +61,11 @@ nearly all of it video.
   release carries `ficary-ffmpeg-source.tar` beside the download: the
   three archives above and the recipe, packed by `build.sh source` in
   `build-windows.yml`'s `ffmpeg-source` job. The build waits for that
-  job, and the release step publishes neither file if either is missing.
+  job and puts the file in its own artifact beside the zip. A release
+  puts it up first, leaves alone a copy an earlier run of the same tag
+  put up, and asks GitHub (`tools/check_release_asset.py`) whether the
+  release holds this build's copy, whole, before the zip goes up.
+  `build-ffmpeg.yml` puts the same file in its artifact beside the pair.
 - Recipe: `tools/ffmpeg/build.sh` and the four lists beside it
   (`left-out-demuxers.txt` says which file formats are out, and why).
   `ffmpeg-parts.txt` is what the build says went in, part by part.
@@ -93,7 +97,9 @@ To move to a newer FFmpeg or change what is built in: edit
 `build-ffmpeg` branch (or dispatch `build-ffmpeg.yml`), download the
 `ffmpeg-windows-x86_64` artifact once both of its jobs are green,
 replace the four files here (`ffmpeg.exe`, `ffprobe.exe`,
-`ffmpeg-parts.txt`, `ffmpeg-LICENSE.txt`), and update the entries
+`ffmpeg-parts.txt`, `ffmpeg-LICENSE.txt`; the artifact's
+`ficary-ffmpeg-source.tar` stays out, as each release carries its
+own), and update the entries
 above and the two pinned hashes in `build-windows.yml`, all in one
 commit. `tests/test_windows_build_contents.py` fails until the
 recipe, the files, the pins and this page agree.
