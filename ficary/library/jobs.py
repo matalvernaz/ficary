@@ -371,6 +371,7 @@ class LibraryJobs:
             progress=queue_progress,
             cannot_check=cannot_check,
             routine_skip=routine_skips.append,
+            retry_cannot_update=force,
         )
         try:
             if only_waiting:
@@ -444,6 +445,14 @@ class LibraryJobs:
                 # Saved and indexed by now (cli._auto_index_exported).
                 wx.CallAfter(self._story_saved)
 
+            def on_cannot_update(url: str, path: Path, why: str) -> None:
+                """Leave the story out of later updates while its book is unchanged: every launch counted it as having new chapters, and every update failed on it again (Matt, 2026-12-04)."""
+                with stamp_lock:
+                    try:
+                        LibraryIndex.load().mark_cannot_update(root, url, why, path)
+                    except Exception:  # noqa: BLE001 - it is tried again next time, no worse than before
+                        logger.warning("Could not note that %s can't be updated", url, exc_info=True)
+
             cli._run_update_queue(
                 probe_queue, args, args.probe_workers,
                 skipped_count=len(skipped),
@@ -451,6 +460,7 @@ class LibraryJobs:
                 progress=self._post_update_line,
                 on_probe_complete=on_probe_complete,
                 on_download_complete=on_download_complete,
+                on_cannot_update=on_cannot_update,
                 cancel_event=cancel_event,
                 # A line when each story starts and one when it ends; its
                 # chapters go to the status bar.

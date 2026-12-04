@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .index import LibraryIndex
+from .index import LibraryIndex, cannot_update_reason
 
 
 @dataclass
@@ -48,7 +48,9 @@ class LibraryStats:
     """Probed more than ``STALE_PROBE_DAYS`` ago."""
 
     pending_updates: int = 0
-    """Entries where ``remote_chapter_count`` > local ``chapter_count``."""
+    """Entries where ``remote_chapter_count`` > local ``chapter_count``,
+    leaving out those updates skip because their last update failed in a
+    way that repeats (``index.cannot_update_reason``)."""
 
     newest_checked: str | None = None
     oldest_checked: str | None = None
@@ -208,8 +210,14 @@ def compute_stats(root: Path, index: LibraryIndex) -> LibraryStats:
                 # probed so the report never aborts on one bad field.
                 stats.never_probed += 1
 
+        # Not a story updates leave out because its last update failed in
+        # a way that repeats: its chapters are owed for good, not pending.
         remote = entry.get("remote_chapter_count")
-        if remote is not None and _to_int(remote) > _to_int(entry.get("chapter_count")):
+        if (
+            remote is not None
+            and _to_int(remote) > _to_int(entry.get("chapter_count"))
+            and not cannot_update_reason(entry, root / str(entry.get("relpath") or ""))
+        ):
             stats.pending_updates += 1
 
         # Track the extrema of last_checked for "when was this library

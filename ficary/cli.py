@@ -1157,6 +1157,27 @@ def _checking_sentence(checked: int, total: int, waiting: int) -> str:
     return sentence + "."
 
 
+class BookCannotTakeUpdate(ValueError):
+    """An update can't add to this book, and won't be able to until the book
+    is replaced: a series saved as one book that doesn't say which parts it
+    has, or whose parts can't be read from it. A ``ValueError``, so it is
+    reported as one always was. ``why`` is the reason in a few words, for
+    the note that leaves the story out of later updates."""
+
+    def __init__(self, message: str, *, why: str):
+        super().__init__(message)
+        self.why = why
+
+
+def _paywall_why(exc: BaseException) -> str:
+    """A paywall's reason in its first sentence, for the note that leaves
+    the story out of later updates. The rest is advice, given in full when
+    the update failed."""
+    text = " ".join(str(exc).split())
+    head, found, _rest = text.partition(". ")
+    return head if found else text.rstrip(".")
+
+
 def _download_one(
     url: str,
     args: argparse.Namespace,
@@ -1169,6 +1190,7 @@ def _download_one(
     cancel_event: "threading.Event | None" = None,
     brief: BriefReport | None = None,
     on_nothing_new: Callable[[], None] | None = None,
+    on_cannot_update: Callable[[str], None] | None = None,
 ) -> bool:
     """Download and export a single story. Returns True on success, False on error.
 
@@ -1202,6 +1224,13 @@ def _download_one(
 
     ``on_nothing_new`` (if given) is called when an update finds no new
     chapters, so the caller can stop counting the story as having some.
+
+    ``on_cannot_update`` (if given) is called with the reason in a few
+    words when the story failed in a way that will repeat while its book
+    is unchanged: a paywall over every chapter asked for, or a book an
+    update can't add to (:class:`BookCannotTakeUpdate`). Anything that
+    may pass, a site blocking or rate-limiting the request say, is not
+    reported to it.
     """
     scraper = _build_scraper(url, args)
     status = status_callback if status_callback is not None else print
@@ -1421,14 +1450,22 @@ def _download_one(
             try:
                 keeping = _parts_in_merged_book(read_chapters(update_path))
             except ChaptersNotReadableError as exc:
-                raise ValueError(
+                raise BookCannotTakeUpdate(
                     f"its parts could not be read from the book ({exc}), so "
-                    "it was left as it was"
+                    "it was left as it was",
+                    why=(
+                        "its parts could not be read from the book; download "
+                        "the series again to have the new parts"
+                    ),
                 ) from exc
             if not keeping:
-                raise ValueError(
+                raise BookCannotTakeUpdate(
                     "the book doesn't say which parts it has, so it was left "
-                    "as it was. Download the series again to have the new parts."
+                    "as it was. Download the series again to have the new parts.",
+                    why=(
+                        "the book doesn't say which parts it has; download "
+                        "the series again to have the new parts"
+                    ),
                 )
             story, series_parts = _download_series_as_one(
                 scraper, url, report_part=report_part, cancel_event=cancel_event,
@@ -1701,6 +1738,8 @@ def _download_one(
 
     except (ValueError, FileNotFoundError) as exc:
         report_failure("Error", exc)
+        if isinstance(exc, BookCannotTakeUpdate) and on_cannot_update is not None:
+            on_cannot_update(exc.why)
         return False
     except StoryNotFoundError as exc:
         report_failure("Error", exc)
@@ -1708,11 +1747,10 @@ def _download_one(
     except AO3LockedError as exc:
         report_failure("Locked", exc)
         return False
-    except WattpadPaidStoryError as exc:
+    except (WattpadPaidStoryError, WebnovelLockedStoryError) as exc:
         report_failure("Paywalled", exc)
-        return False
-    except WebnovelLockedStoryError as exc:
-        report_failure("Paywalled", exc)
+        if on_cannot_update is not None:
+            on_cannot_update(_paywall_why(exc))
         return False
     except CloudflareBlockError as exc:
         report_failure("Blocked", exc)
@@ -2232,6 +2270,7 @@ def _run_update_queue(
     progress=print,
     on_probe_complete=None,
     on_download_complete=None,
+    on_cannot_update=None,
     cancel_event: "threading.Event | None" = None,
     probe_guard=None,
     chapters_in_status_bar: bool = False,
@@ -2254,6 +2293,13 @@ def _run_update_queue(
     Failures are not reported because the TTL should allow a retry
     on the next update. Runs from inside the probe thread pool, so
     the callback must be thread-safe.
+
+    ``on_cannot_update`` (optional) is called with the story's URL, its
+    book's path and the reason in a few words when its download failed
+    in a way that repeats while the book is unchanged (see
+    :func:`_download_one`), so the caller can leave it out of later
+    updates instead of counting it as having new chapters for good.
+    Runs on a download worker thread, so it must be thread-safe.
 
     ``cancel_event`` (optional) is a ``threading.Event`` the caller
     may set to request an early, cooperative abort — worker probes
@@ -2683,6 +2729,8 @@ def _run_update_queue(
             )
         # Set when the site had no chapters past the book's after all.
         nothing_new: list[bool] = []
+        # Set when it failed in a way that repeats while the book is unchanged.
+        cannot_update: list[str] = []
         try:
             ok = _download_one(
                 entry["url"], per_args, Path(per_args.output),
@@ -2690,6 +2738,7 @@ def _run_update_queue(
                 status_callback=progress,
                 cancel_event=cancel_event,
                 on_nothing_new=lambda: nothing_new.append(True),
+                on_cannot_update=cannot_update.append,
                 **brief_report,
             )
             if not ok:
@@ -2758,6 +2807,11 @@ def _run_update_queue(
                 updated.append(name)
             else:
                 failed.append((name, failure_reason or "unknown failure", entry["rel"]))
+        if not ok and cannot_update and on_cannot_update is not None:
+            try:
+                on_cannot_update(entry["url"], path, cannot_update[0])
+            except Exception:  # noqa: BLE001 - the failure is reported either way
+                logger.debug("on_cannot_update callback raised", exc_info=True)
         # Library-update hands us a callback here that re-hashes the
         # freshly-written file and persists the list to the library
         # index — that way ``--scan-edits`` always has a current
@@ -3972,6 +4026,7 @@ def _handle_update_library(args: argparse.Namespace) -> None:
         skip_complete=skip_complete_eff,
         recheck_interval_s=recheck_interval,
         skip_stale_complete_days=stale_complete_days,
+        retry_cannot_update=bool(args.force_recheck),
     )
     if not probe_queue and not skipped:
         print(
@@ -4066,12 +4121,24 @@ def _handle_update_library(args: argparse.Namespace) -> None:
                     exc_info=True,
                 )
 
+    def _on_cannot_update(url: str, path: "Path", why: str) -> None:
+        # Leaves the story out of later updates while its book is unchanged.
+        if args.dry_run:
+            return
+        with _index_lock:
+            try:
+                from .library.index import LibraryIndex
+                LibraryIndex.load().mark_cannot_update(root_resolved, url, why, path)
+            except (OSError, ValueError):
+                logger.debug("Could not note that %s can't be updated", url, exc_info=True)
+
     exit_code = _run_update_queue(
         probe_queue, args, workers,
         skipped_count=len(skipped),
         label="Library update",
         on_probe_complete=_on_probe_complete,
         on_download_complete=_on_download_complete,
+        on_cannot_update=_on_cannot_update,
     )
 
     # Final flush of any stamps under the batch threshold, plus a

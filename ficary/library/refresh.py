@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..updater import count_chapters, extract_status
-from .index import LibraryIndex
+from .index import LibraryIndex, cannot_update_reason
 
 
 def _parse_iso_to_epoch(iso: str) -> float:
@@ -156,14 +156,18 @@ def build_refresh_queue(
     now: Callable[[], float] = time.time,
     cannot_check: list | None = None,
     routine_skip: Callable[[str], None] | None = None,
+    retry_cannot_update: bool = False,
 ) -> tuple[list[dict], list[str]]:
     """Build (probe_queue, skipped) from the library index for ``root``.
 
     ``cannot_check``, if given, collects ``(name, why)`` for each story
     skipped because an update can't check it at all (see
-    ``_why_updates_cannot_check``), for a caller that lists them where
+    ``_why_updates_cannot_check``), or because its last update failed in
+    a way that repeats while its book is unchanged (see
+    ``index.cannot_update_reason``), for a caller that lists them where
     they can be found rather than among every other skip line; such a
-    caller gets no line for them here.
+    caller gets no line for them here. The second kind are kept, and
+    tried again, when ``retry_cannot_update`` is on (Force recheck).
 
     ``routine_skip``, if given, takes the line for each story skipped as
     a matter of course (finished, abandoned, or checked recently) in
@@ -237,6 +241,16 @@ def build_refresh_queue(
             continue
 
         why_not = _why_updates_cannot_check(url)
+        if not why_not and not retry_cannot_update:
+            # Ahead of the owed-chapters branch below, and with no bypass
+            # for owed chapters like the abandoned gate's: those chapters
+            # are the ones the last update could not get.
+            failed_because = cannot_update_reason(entry, path)
+            if failed_because:
+                why_not = (
+                    "its last update failed and would fail again "
+                    f"({failed_because}); a forced recheck tries it again"
+                )
         if why_not:
             if cannot_check is None:
                 progress(f"  [skip] {display_rel}: {why_not}")

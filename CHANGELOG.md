@@ -13,6 +13,23 @@
   folder there too. A first start after updating from an earlier
   version gets it right as well.
 
+**Stories that can't be updated stop being offered**
+
+* A story whose update fails in a way that would happen again, while
+  its book stays as it is, is left out of later updates. That is a
+  paywall over every new chapter (webnovel.com, Wattpad's Paid
+  Stories), or a series book an update can't add to: one saved by
+  another program, or one that doesn't say which parts it has. Such a
+  story was counted at every launch as having new chapters, and
+  Download New Chapters failed on it every time. Now the launch line
+  doesn't count it, Download New Chapters and Check All Stories for
+  Updates don't try it, and the list at the end of an update names it
+  with the reason. It is tried again once its book changes, downloaded
+  again say, or by Check for Updates with Options with Force recheck
+  on (`--force-recheck` on the command line). A site blocking or
+  slowing requests, or any other failure that may pass, still leaves
+  the story to be tried next time.
+
 ## 2.22.0 — 2026-12-04
 
 **The reader shows a story as one text**

@@ -126,7 +126,11 @@ def library_roots(prefs) -> list[Path]:
 def stories_waiting(root: Path, *, index_path: Optional[Path] = None) -> int:
     """How many stories in ``root`` have more chapters on their site than
     in their file, counted the way Ctrl+U will find them: unfinished
-    stories whose last check found more chapters than the file has."""
+    stories whose last check found more chapters than the file has. A
+    story whose last update failed in a way that repeats while its book
+    is unchanged (a paywall, a book an update can't add to) is left out,
+    as updates leave it out: counted, it was announced at every launch
+    and failed at every update (Matt, 2026-12-04)."""
     from .refresh import build_refresh_queue
 
     queue, _skipped = build_refresh_queue(

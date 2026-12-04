@@ -29,6 +29,11 @@ Schema is versioned. v1:
               "last_checked": "<ISO-8601 UTC>",
               "last_probed": "<ISO-8601 UTC>",      # optional
               "remote_chapter_count": N,            # optional — latest probe's upstream count
+              "cannot_update": {                    # optional — the last update failed in a
+                "why": "...",                       # way that repeats while the book is the
+                "at": "<ISO-8601 UTC>",             # one it read (paywall, a book it can't
+                "file": [<mtime>, <size>]           # add to); see cannot_update_reason
+              },
               "chapter_hashes": ["<sha256>", ...]   # optional — per-chapter
                                                     # content hashes for silent-
                                                     # edit detection; populated
@@ -124,6 +129,10 @@ KEPT_ACROSS_RESCANS = (
     # (revive_abandoned, the browser's adult toggle).
     "abandoned_at",
     "adult",
+    # An update that failed in a way that repeats. Nothing in the file
+    # says it, and a rescan doesn't change the file; the note records
+    # the file it was about, and stops counting once that changes.
+    "cannot_update",
 )
 """The fields of a story's entry that a rescan keeps from the entry the
 story already had, since nothing in its file says them again.
@@ -151,6 +160,29 @@ def _stat_signature(path: Path) -> "tuple[float, int] | None":
         return (st.st_mtime, st.st_size)
     except OSError:
         return None
+
+
+def cannot_update_reason(entry: dict, path: Path) -> str | None:
+    """Why the story can't be updated, when its last update failed in a
+    way that repeats (see :meth:`LibraryIndex.mark_cannot_update`) and its
+    book at ``path`` is still the one that update read; otherwise None.
+
+    A book that has changed since, downloaded again say, may take an
+    update, so the note no longer counts. Updates leave a story out while
+    it does: every launch counted such a story as having new chapters,
+    and every update failed on it again (Matt, 2026-12-04: a paywalled
+    webnovel.com book and four Literotica series saved by another
+    program).
+    """
+    note = entry.get("cannot_update") if isinstance(entry, dict) else None
+    if not isinstance(note, dict):
+        return None
+    saved = note.get("file")
+    current = _stat_signature(Path(path))
+    if not isinstance(saved, list) or current is None or list(current) != saved:
+        return None
+    why = note.get("why")
+    return why.strip() if isinstance(why, str) and why.strip() else "its last update failed"
 
 
 class LibraryIndex:
@@ -543,6 +575,24 @@ class LibraryIndex:
 
     def mark_scan_complete(self, root: Path) -> None:
         self._library(root)["last_scan"] = _now_iso()
+
+    def mark_cannot_update(self, root: Path, url: str, why: str, path: Path) -> bool:
+        """Note that the story's update failed in a way that repeats for as
+        long as its book is the one at ``path`` now (a paywall, a book an
+        update can't add to), so updates leave it out until the book
+        changes or the person forces a recheck (see
+        :func:`cannot_update_reason`). ``why`` is the reason in a few words.
+        Returns whether the story was found and the note saved.
+        """
+        entry = self._library(root)["stories"].get(url)
+        if entry is None:
+            return False
+        signature = _stat_signature(Path(path))
+        if signature is None:
+            return False
+        entry["cannot_update"] = {"why": why, "at": _now_iso(), "file": list(signature)}
+        self.save()
+        return True
 
     def mark_probed(
         self,
