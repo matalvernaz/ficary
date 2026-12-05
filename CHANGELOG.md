@@ -1,5 +1,96 @@
 # Changelog
 
+## 2.22.2 — 2026-12-05
+
+**Royal Road's lists and search get through, and its form is easier to browse**
+
+* A Royal Road search or list often ended at "HTTP 403" in the Windows
+  download. The search asked as one browser, Chrome 152, which Royal
+  Road's Cloudflare check challenged about four times in ten whatever
+  was asked for, and it made one try. It now asks as a browser the
+  check lets through, and when it is challenged it tries again as
+  another, up to five times with a short wait between. Tried against
+  the site that day, 24 searches and lists out of 24 came back, while
+  the old way was challenged 9 times in the same minutes. When no try
+  gets through, the message says to search again in a minute or two.
+  Every challenge is written to the status pane and the log file.
+* The Royal Road form has a Browse box and a Genre box straight after
+  the query box. Browse chooses between searching all stories and one
+  of Royal Road's lists, such as Trending, Best Rated and Rising
+  Stars, and Genre narrows either to one genre. A list takes a genre
+  and nothing else, so while one is chosen the query box and the
+  other filters are switched off, a line under the box says so, and a
+  screen reader is told once. They used to be sent with a list all
+  the same, where the site took no notice of them, and a title typed
+  with a list chosen put the Browse box back to the search without a
+  word.
+* Enter searches from the Browse and Genre boxes, as it does from the
+  query box.
+* Every Alt letter on the Royal Road form is its own: Alt+B Browse,
+  Alt+G Genre, Alt+T Status, Alt+Y Type, Alt+O Sort by, Alt+W Min
+  words, Alt+X Max words, Alt+I Min rating, Alt+N Warnings, Alt+K
+  Pick tags and Alt+C Pick warnings. Status, Type and Sort by shared
+  Alt+T and every Pick button had Alt+K, which on Windows only moves
+  between the controls that share a letter and presses none of them.
+* The Genres picker is the Genre box, which holds one genre: a second
+  can be typed among the tags, where the search counts it the same.
+  The Min pages and Max pages boxes are gone. Royal Road counts
+  length in pages either way, and Min words and Max words are sent
+  to it as pages. What an earlier version saved in those boxes moves
+  to the ones that replace them.
+* The lists go by Royal Road's own names (Ongoing Fictions, Popular
+  This Week, Newest Fictions) and there is a Writathon list. Royal
+  Road has dropped its monthly list: a saved Browse box that was on
+  it goes to the weekly one, and asking for it by name is refused
+  with the weekly one named.
+* Royal Road's genres, tags, warnings, statuses and sorts are the
+  ones the site has now. Warnings are searched as tags, which is how
+  the site takes them. A tag the site has dropped is refused, and the
+  nearest one it still has is named when there is one.
+* A list's results show each story's star rating, which read "?", and
+  the Complete list's stories say Complete, where they said
+  In-Progress. Load More on Trending or Rising Stars, which are one
+  page each, no longer adds the same page a second time.
+* Royal Road results come twenty at a time, the size of the site's
+  page, so a search is one request where it was two.
+* Royal Road's tag and warning pickers leave in the box what was
+  typed there that they have no tick box for.
+* On every site, a search with nothing to search for says what to
+  fill in, in the Summary box and through the screen reader. It used
+  to write "Error: Please enter a search query." to the status pane,
+  and on the form itself nothing happened.
+* On the command line, a Royal Road list asked for with filters it
+  takes no notice of prints which ones, `--status in-progress`
+  reaches Royal Road as ongoing, and the help for the `--rr-` options
+  says what the site takes now.
+
+**A new download goes in the folder its fandom's stories are already in**
+
+* A new story is sorted into a folder named after its fandom as the
+  site names it. In a library whose folders were named by hand, a
+  fandom's stories can all be in a folder of another name: the
+  stories FanFiction.net files under "A Song of Ice and Fire" in a
+  folder called "Game of Thrones". The next download of that fandom
+  found no folder of the site's name, asked to make one, and a
+  second folder for the same fandom appeared beside the first. The
+  library's index knows which folder each story is in, so the story
+  now goes where the fandom's other stories are, a line in the status
+  pane says so, and nothing is asked.
+* A folder is taken as a fandom's when it holds two or more of its
+  stories and they are at least one in four of the folder's stories,
+  or when it holds one and the two names agree, as "Game of Thrones"
+  and "Game of Thrones (TV)" do. That covers the longer names Archive
+  of Our Own gives fandoms, "A Song of Ice and Fire - George R. R.
+  Martin" for one. One stray story in another fandom's folder does
+  not take later downloads there. Crossovers are not counted, and the
+  misc, adult and original stories folders are never a fandom's.
+* A folder named after the fandom is still used when there is one. A
+  library that already has both keeps sorting into that one until its
+  stories are moved to the other folder and it is deleted.
+* When no folder can be said to be the fandom's, the story is sorted
+  by the site's name as before, and the main window still asks before
+  it makes that folder.
+
 ## 2.22.1 — 2026-12-04
 
 **Claude Code finds its sign-in**
