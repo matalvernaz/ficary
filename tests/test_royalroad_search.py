@@ -486,15 +486,161 @@ def test_the_site_not_answering_is_tried_again_too(monkeypatch):
     assert len(site.connections) == 2
 
 
-def test_an_answer_that_is_neither_the_page_nor_a_challenge_is_named(monkeypatch):
+# ── Answers that are not the check ────────────────────────────────
+
+# What Cloudflare sends when it turns a browser away outright and makes no check of it.
+TURNED_AWAY = "error code: 1010"
+
+
+def test_an_answer_that_is_neither_the_page_nor_a_challenge_is_named(monkeypatch, a_fresh_start):
+    """A site that is down has answered by the second time. It used to be asked five times, as every browser in the chain."""
     site = serve(monkeypatch, [Answer(503, "busy") for _try in range(5)])
     with pytest.raises(RuntimeError) as failed:
         search_royalroad("dungeon")
     assert str(failed.value) == (
-        "Royal Road search failed after 5 tries: the last answer was HTTP 503. "
+        "Royal Road search failed after 2 tries: the last answer was HTTP 503. "
         "Search again in a minute or two."
     )
+    assert len(site.asked) == 2
+    assert a_fresh_start == [0.5]
+
+
+def test_a_refusal_that_is_not_the_check_gets_one_more_try_as_another_browser(monkeypatch, a_fresh_start):
+    """Cloudflare can turn a browser away with a plain 403, and the next browser may be let in."""
+    site = serve(monkeypatch, [Answer(403, TURNED_AWAY), page("royalroad_best_rated.html")])
+    assert len(search_royalroad("", list="Best Rated")) == 3
+    assert site.browsers == ["chrome146", "safari"]
+    assert len(site.connections) == 2
+    assert a_fresh_start == [0.5]
+
+
+def test_a_site_that_says_no_twice_is_not_asked_a_third_time(monkeypatch, a_fresh_start):
+    """Every refusal used to be taken for the check and asked for again as the next browser, five times over, whatever the site had said."""
+    site = serve(monkeypatch, [Answer(403, TURNED_AWAY) for _try in range(5)])
+    with pytest.raises(RuntimeError) as failed:
+        search_royalroad("dungeon")
+    assert str(failed.value) == (
+        "Royal Road search failed after 2 tries: the last answer was HTTP 403. "
+        "Search again in a minute or two."
+    )
+    assert len(site.asked) == 2
+    assert a_fresh_start == [0.5]
+
+
+def test_the_site_not_answering_twice_ends_the_search(monkeypatch, a_fresh_start):
+    """Each try waits up to 30 seconds for an answer, so five of them were two and a half minutes of nothing."""
+    site = serve(monkeypatch, [OSError("Connection timed out") for _try in range(5)])
+    with pytest.raises(RuntimeError) as failed:
+        search_royalroad("dungeon")
+    assert "failed after 2 tries: the last answer was no answer (Connection timed out)" in str(failed.value)
+    assert len(site.asked) == 2
+    assert a_fresh_start == [0.5]
+
+
+def test_one_answer_that_is_not_the_check_does_not_end_a_search_the_check_is_holding_up(monkeypatch):
+    site = serve(monkeypatch, [challenge(), Answer(503, "busy"), challenge(), page("royalroad_best_rated.html")])
+    assert len(search_royalroad("", list="Best Rated")) == 3
+    assert len(site.asked) == 4
+
+
+def test_the_second_answer_that_is_not_the_check_ends_the_search_wherever_it_comes(monkeypatch):
+    site = serve(monkeypatch, [Answer(503, "busy"), challenge(), OSError("Connection reset"), page("royalroad_best_rated.html")])
+    with pytest.raises(RuntimeError) as failed:
+        search_royalroad("", list="Best Rated")
+    assert "failed after 3 tries: the last answer was no answer (Connection reset)" in str(failed.value)
+    assert len(site.asked) == 3
+
+
+def test_the_check_sent_without_its_header_is_still_the_check(monkeypatch, a_fresh_start):
+    """The page is the check's own, so it is worth every browser in the chain, whatever the status and with or without the header."""
+    site = serve(monkeypatch, [Answer(403, CHALLENGE_PAGE) for _try in range(5)])
+    with pytest.raises(RuntimeError) as failed:
+        search_royalroad("dungeon")
+    assert "Royal Road's Cloudflare check turned the search away 5 times running" in str(failed.value)
     assert len(site.asked) == 5
+    assert a_fresh_start == [0.5, 1.0, 2.0, 3.0]
+
+
+def test_the_check_is_known_by_its_header_whatever_page_comes_with_it(monkeypatch):
+    """The header is what Cloudflare says to go by. The words on its page are its own to change."""
+    answers = [Answer(403, "<html><title>One moment, please</title></html>", {"cf-mitigated": "challenge"}) for _try in range(5)]
+    site = serve(monkeypatch, answers)
+    with pytest.raises(RuntimeError) as failed:
+        search_royalroad("dungeon")
+    assert "Royal Road's Cloudflare check turned the search away 5 times running" in str(failed.value)
+    assert len(site.asked) == 5
+
+
+@pytest.mark.parametrize("opening", ["<!-- scripts from cdnjs.cloudflare.com -->", "<!-- Just a moment: a story's title -->"])
+def test_a_page_that_only_mentions_the_check_is_the_page(monkeypatch, opening):
+    """The check's page says both, "Just a moment" and Cloudflare. A page of results can say either: Royal Road's pages load scripts from Cloudflare's servers, and a story can be called anything."""
+    site = serve(monkeypatch, [Answer(200, opening + read_fixture("royalroad_best_rated.html"))])
+    assert len(search_royalroad("", list="Best Rated")) == 3
+    assert len(site.asked) == 1
+
+
+def test_told_to_slow_down_the_search_ends_there_and_says_how_long_for(monkeypatch, a_fresh_start, caplog):
+    """A 429 was asked for again four more times, half a second later as the next browser: the one thing it says not to do."""
+    site = serve(monkeypatch, [Answer(429, "Too many requests", {"retry-after": "120"})] + [page("royalroad_best_rated.html")])
+    with caplog.at_level(logging.WARNING, logger="ficary.search"):
+        with pytest.raises(RuntimeError) as failed:
+            search_royalroad("", list="Best Rated")
+    assert str(failed.value) == (
+        "Royal Road says it is getting too many requests from here (HTTP 429). "
+        "Wait 2 minutes before searching again."
+    )
+    assert len(site.asked) == 1
+    assert a_fresh_start == []
+    assert [record.getMessage() for record in caplog.records] == [
+        "Royal Road search: HTTP 429 for https://www.royalroad.com/fictions/best-rated (wait asked for: 2 minutes)",
+    ]
+
+
+@pytest.mark.parametrize(
+    "retry_after, said",
+    [
+        ("1", "1 second"),
+        ("30", "30 seconds"),
+        ("89", "89 seconds"),
+        # Rounded up, so the time said is never shorter than the time asked.
+        ("90", "2 minutes"),
+        ("121", "3 minutes"),
+        ("7140", "119 minutes"),
+        ("7200", "2 hours"),
+        ("7201", "3 hours"),
+        # No time named: no header, a wait of nothing, or what is no number of seconds (the header may hold a date).
+        (None, "a few minutes"),
+        ("0", "a few minutes"),
+        ("-5", "a few minutes"),
+        ("Wed, 21 Oct 2026 07:28:00 GMT", "a few minutes"),
+        ("\N{SUPERSCRIPT TWO}", "a few minutes"),
+    ],
+)
+def test_the_wait_a_429_asks_for_is_said_in_words(monkeypatch, retry_after, said):
+    headers = {} if retry_after is None else {"retry-after": retry_after}
+    serve(monkeypatch, [Answer(429, "", headers)])
+    with pytest.raises(RuntimeError) as failed:
+        search_royalroad("dungeon")
+    assert str(failed.value).endswith(f"Wait {said} before searching again.")
+
+
+def test_told_to_slow_down_is_not_taken_for_the_check_however_it_is_dressed(monkeypatch):
+    """Cloudflare can make its check the answer to too many requests. The 429 is what counts."""
+    site = serve(monkeypatch, [Answer(429, CHALLENGE_PAGE, {"cf-mitigated": "challenge"}), page("royalroad_best_rated.html")])
+    with pytest.raises(RuntimeError) as failed:
+        search_royalroad("", list="Best Rated")
+    assert "HTTP 429" in str(failed.value)
+    assert len(site.asked) == 1
+
+
+def test_a_later_page_told_to_slow_down_ends_there_and_keeps_no_connection(monkeypatch):
+    site = serve(monkeypatch, [page("royalroad_best_rated.html"), Answer(429, "", {"retry-after": "30"}), page("royalroad_best_rated_page_2.html")])
+    with pytest.raises(RuntimeError) as failed:
+        fetch_until_limit(search_royalroad, "", limit=6, list="Best Rated")
+    assert "Wait 30 seconds before searching again." in str(failed.value)
+    assert len(site.asked) == 2
+    assert len(site.connections) == 1
+    assert getattr(search._rr_this_thread, "session", None) is None
 
 
 def test_a_page_the_site_does_not_have_is_not_asked_for_again(monkeypatch, a_fresh_start):

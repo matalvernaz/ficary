@@ -2196,8 +2196,28 @@ def _parse_rr_results(html):
 # headers are added. The connection that gets through is kept for the
 # rest of that search (its later pages, its stubbed stories), and the
 # browser that got through goes first next time.
+#
+# Only that check is worth the whole chain: it is the one answer that
+# was measured to depend on the browser, and every refusal in those
+# trials was one. The others are taken as the site's own answer:
+#
+#   HTTP 404, no such page            the search ends there
+#   HTTP 429, too many requests       the search ends there, and says
+#                                     how long the site asked for
+#   anything else, or no answer       one more try as the next browser,
+#                                     then the search ends
+#
+# The one more try is for a refusal that is Cloudflare's and is not its
+# check: it can turn a browser away outright, with a plain 403, and the
+# next browser may be let in. A site that says no twice, or does not
+# answer twice, has answered. Without that limit a search of a site
+# that was down waited through all five tries, 30 seconds each.
 
 _RR_IMPERSONATE_CHAIN = ("chrome146", "safari", "chrome146", "chrome", "safari")
+
+# How many more tries an answer that is neither the page nor
+# Cloudflare's check gets, over the whole of one fetch.
+_RR_MORE_TRIES_WHEN_IT_IS_NOT_THE_CHECK = 1
 
 # Seconds to wait after each refusal before the next try. A search
 # that never gets through has waited 6.5 seconds in all, plus the
@@ -2227,19 +2247,50 @@ def _rr_browsers_to_try():
     return chain
 
 
+def _rr_is_cloudflares_check(response):
+    """Whether an answer is Cloudflare's check and not the site's own:
+    it carries the header Cloudflare puts on the check, or it is the
+    page Cloudflare sends with it. The status does not say. The check
+    came with a 403 every time it was measured, and Cloudflare can
+    send it with a 200."""
+    headers = getattr(response, "headers", None) or {}
+    if (headers.get("cf-mitigated") or "").lower() == "challenge":
+        return True
+    start = (response.text or "")[:_SEARCH_CF_CHALLENGE_BODY_PREFIX].lower()
+    return "just a moment" in start and "cloudflare" in start
+
+
 def _rr_refusal(response):
     """What is wrong with a Royal Road answer, in a few words, or None
     when it is the page asked for."""
-    headers = getattr(response, "headers", None) or {}
-    if (headers.get("cf-mitigated") or "").lower() == "challenge":
+    if _rr_is_cloudflares_check(response):
         return f"a Cloudflare challenge (HTTP {response.status_code})"
     if response.status_code != 200:
         return f"HTTP {response.status_code}"
-    # Cloudflare can send the same check with a 200.
-    start = response.text[:_SEARCH_CF_CHALLENGE_BODY_PREFIX].lower()
-    if "just a moment" in start and "cloudflare" in start:
-        return "a Cloudflare challenge (HTTP 200)"
     return None
+
+
+def _rr_wait_asked_for(response):
+    """How long an answer asks the search to wait before the next
+    request, in words, or None when it names no time: its Retry-After
+    header, when that is a number of seconds. (The header may hold a
+    date instead, which is read as no time named.)"""
+    headers = getattr(response, "headers", None) or {}
+    try:
+        seconds = int(str(headers.get("retry-after") or "").strip())
+    except ValueError:
+        return None
+    if seconds <= 0:
+        return None
+    if seconds == 1:
+        return "1 second"
+    if seconds < 90:
+        return f"{seconds} seconds"
+    # Rounded up, so the time said is never shorter than the time asked.
+    minutes = -(-seconds // 60)
+    if minutes < 120:
+        return f"{minutes} minutes"
+    return f"{-(-seconds // 3600)} hours"
 
 
 def _forget_rr_connection():
@@ -2260,6 +2311,9 @@ def _fetch_rr_listing(url):
     address, the browser and which try it was: the search form's own
     messages never reach the log file, and without these lines a
     search that failed on someone's machine left nothing to go on.
+
+    Which answers are asked for again, and how often, is set out above
+    ``_RR_IMPERSONATE_CHAIN``.
     """
     global _rr_browser_that_last_got_through
     from curl_cffi.requests.exceptions import ImpersonateError
@@ -2283,7 +2337,10 @@ def _fetch_rr_listing(url):
         # usual ones. Otherwise the last two tries ran back to back.
         pauses.insert(0, pauses[0])
     refusals = []
+    # How many of them were not Cloudflare's check.
+    not_the_check = 0
     for number, (browser, session) in enumerate(tries, start=1):
+        is_the_check = False
         try:
             if session is None:
                 session = curl_requests.Session(impersonate=browser)
@@ -2315,11 +2372,30 @@ def _fetch_rr_listing(url):
                     "Royal Road search failed (HTTP 404): it has no page "
                     f"at {url}."
                 )
+            if response.status_code == 429:
+                # Told to slow down, whatever else the answer carries.
+                # Asking again at once, as another browser, is the one
+                # thing it was told not to do.
+                wait = _rr_wait_asked_for(response)
+                logger.warning(
+                    "Royal Road search: HTTP 429 for %s (wait asked for: %s)",
+                    url, wait or "none named",
+                )
+                raise RuntimeError(
+                    "Royal Road says it is getting too many requests from "
+                    f"here (HTTP 429). Wait {wait or 'a few minutes'} "
+                    "before searching again."
+                )
+            is_the_check = _rr_is_cloudflares_check(response)
         refusals.append(problem)
         logger.warning(
             "Royal Road search: %s on try %d of %d, as %s, for %s",
             problem, number, len(tries), browser, url,
         )
+        if not is_the_check:
+            not_the_check += 1
+            if not_the_check > _RR_MORE_TRIES_WHEN_IT_IS_NOT_THE_CHECK:
+                break
         if pauses and number < len(tries):
             time.sleep(pauses.pop(0))
 
