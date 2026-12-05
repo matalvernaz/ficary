@@ -798,6 +798,126 @@ def test_the_status_lookups_stop_at_the_first_one_the_site_refuses(monkeypatch, 
     ]
 
 
+# The same three stubbed stories on a page that is not the last: the row of page numbers under them offers a second.
+STUBBED_LISTING_WITH_A_PAGE_AFTER_IT = STUBBED_LISTING + (
+    '<ul class="pagination"><li class="page-active"><a data-page="1" href="/fictions/search?title=stub&amp;page=1">1</a></li>'
+    '<li><a data-page="2" href="/fictions/search?title=stub&amp;page=2">2</a></li></ul>'
+)
+
+
+@pytest.mark.parametrize(
+    "told_to_slow_down, wait_in_the_log",
+    [
+        pytest.param(Answer(429, "Too many requests", {"retry-after": "120"}), "2 minutes", id="plainly"),
+        # Cloudflare can make its check the answer to too many requests. The 429 is what counts.
+        pytest.param(Answer(429, CHALLENGE_PAGE, {"cf-mitigated": "challenge"}), "none named", id="dressed as the check"),
+    ],
+)
+def test_told_to_slow_down_on_a_storys_own_page_nothing_more_is_asked_for(monkeypatch, a_fresh_start, caplog, told_to_slow_down, wait_in_the_log):
+    """The stories' own pages stopped being asked for, and then the next page of results was asked for straight away: one more request of a site that had just said it was getting too many, and a refusal of that one threw away the results already got."""
+    site = serve(monkeypatch, [
+        Answer(200, STUBBED_LISTING_WITH_A_PAGE_AFTER_IT), Answer(200, STORY_PAGE), told_to_slow_down, page("royalroad_best_rated_page_2.html"),
+    ])
+    with caplog.at_level(logging.WARNING, logger="ficary.search"):
+        rows, next_page = fetch_until_limit(search_royalroad, "stub", limit=6)
+    # The page of results and the first two stories' own pages. Not the third story's, and not the second page of results.
+    assert [url for _browser, url in site.asked] == [
+        "https://www.royalroad.com/fictions/search?title=stub",
+        "https://www.royalroad.com/fiction/1/one",
+        "https://www.royalroad.com/fiction/2/two",
+    ]
+    # What had come is kept, and the second page is still there to be asked for later.
+    assert [row["status"] for row in rows] == ["Complete (Stubbed)", "Stubbed", "Stubbed"]
+    assert next_page == 2
+    assert not rows.exhausted
+    assert a_fresh_start == []
+    assert [record.getMessage() for record in caplog.records] == [
+        f"Royal Road search: HTTP 429 for https://www.royalroad.com/fiction/2/two (wait asked for: {wait_in_the_log})",
+    ]
+
+
+@pytest.mark.parametrize(
+    "refused",
+    [
+        pytest.param(challenge(), id="the check"),
+        pytest.param(Answer(403, TURNED_AWAY), id="turned away"),
+        pytest.param(OSError("Connection timed out"), id="no answer"),
+    ],
+)
+def test_a_storys_own_page_refused_any_other_way_leaves_the_next_page_to_be_asked_for(monkeypatch, refused):
+    """Only being told to slow down ends the asking. Any other refusal of a story's own page ends those lookups, and the results go on."""
+    site = serve(monkeypatch, [
+        Answer(200, STUBBED_LISTING_WITH_A_PAGE_AFTER_IT), Answer(200, STORY_PAGE), refused, page("royalroad_best_rated_page_2.html"),
+    ])
+    rows, next_page = fetch_until_limit(search_royalroad, "stub", limit=6)
+    assert [row["status"] for row in rows[:3]] == ["Complete (Stubbed)", "Stubbed", "Stubbed"]
+    assert len(rows) == 6
+    assert next_page == 3
+    assert [url for _browser, url in site.asked][-1] == "https://www.royalroad.com/fictions/search?title=stub&page=2"
+
+
+@pytest.mark.parametrize(
+    "label_on_the_last_storys_page, status",
+    [
+        ("COMPLETED", "Complete (Stubbed)"),
+        ("ONGOING", "In-Progress (Stubbed)"),
+        ("HIATUS", "Hiatus (Stubbed)"),
+        # A page that says nothing of whether the story is finished.
+        ("STUB", "Stubbed"),
+    ],
+)
+def test_stories_whose_own_pages_all_came_leave_the_next_page_to_be_asked_for(monkeypatch, label_on_the_last_storys_page, status):
+    """Whatever a story's own page says, it is not that the site asked for a wait."""
+    last_storys_page = Answer(200, STORY_PAGE.replace("COMPLETED", label_on_the_last_storys_page))
+    site = serve(monkeypatch, [
+        Answer(200, STUBBED_LISTING_WITH_A_PAGE_AFTER_IT), Answer(200, STORY_PAGE), Answer(200, STORY_PAGE), last_storys_page, page("royalroad_best_rated_page_2.html"),
+    ])
+    rows, next_page = fetch_until_limit(search_royalroad, "stub", limit=6)
+    assert [row["status"] for row in rows[:3]] == ["Complete (Stubbed)", "Complete (Stubbed)", status]
+    assert len(rows) == 6
+    assert next_page == 3
+    assert len(site.asked) == 5
+
+
+@pytest.mark.parametrize("rows_on_the_page", [1, 0])
+def test_a_page_that_says_the_site_asked_for_a_wait_is_the_last_one_asked_for(rows_on_the_page):
+    """The other half of the same rule, and for any site: a search that was told to wait while it put a page together says so on the page, and the pages after it are left for the next time more is asked for. A page with nothing on it says it as well as any."""
+    asked_for = []
+
+    def search_fn(query, page=1):
+        asked_for.append(page)
+        rows = [{"url": f"https://example.org/{page}/{number}", "title": "A story"} for number in range(rows_on_the_page)]
+        return SearchPage(rows, asked_to_wait=page == 2)
+
+    rows, next_page = fetch_until_limit(search_fn, "anything", limit=10)
+    assert asked_for == [1, 2]
+    assert len(rows) == 2 * rows_on_the_page
+    assert next_page == 3
+    assert not rows.exhausted
+
+
+def test_a_search_that_hands_back_plain_lists_is_paged_as_it_was():
+    """Most sites' searches hand back a plain list, which says nothing of a wait."""
+    asked_for = []
+
+    def search_fn(query, page=1):
+        asked_for.append(page)
+        return [{"url": f"https://example.org/{page}", "title": "A story"}] if page < 3 else []
+
+    rows, next_page = fetch_until_limit(search_fn, "anything", limit=10)
+    assert asked_for == [1, 2, 3]
+    assert len(rows) == 2
+    assert next_page == 4
+    assert rows.exhausted
+
+
+def test_a_page_says_nothing_of_a_wait_unless_it_is_told_to():
+    assert SearchPage([]).asked_to_wait is False
+    assert SearchPage([], exhausted=True).asked_to_wait is False
+    assert SearchPage([], asked_to_wait=True).asked_to_wait is True
+    assert SearchPage([], asked_to_wait=True).exhausted is False
+
+
 # ── The command line ──────────────────────────────────────────────
 
 

@@ -36,11 +36,18 @@ class SearchPage(list):
     ``search_*`` function is treated as ``exhausted=True`` — the
     fetcher can only know the page is "really empty" or "filtered to
     empty" if the search function tells it.
+
+    ``asked_to_wait=True`` says the site asked for a wait while this
+    page was being put together (Royal Road's "too many requests" for
+    a story's own page). What is on the page is good, and there may
+    be pages after it, but ``fetch_until_limit`` asks for none of
+    them in the same call.
     """
 
-    def __init__(self, iterable=(), *, exhausted: bool = False):
+    def __init__(self, iterable=(), *, exhausted: bool = False, asked_to_wait: bool = False):
         super().__init__(iterable)
         self.exhausted: bool = bool(exhausted)
+        self.asked_to_wait: bool = bool(asked_to_wait)
 
 
 def _page_exhausted(page_results) -> bool:
@@ -2425,29 +2432,39 @@ def _fetch_rr_fiction_status(session, fiction_url):
     from a Royal Road fiction page. Used to fill in the status for
     stubbed search results, whose cards don't carry completion info.
 
-    Returns the label, or None when the page has none, and whether the
-    site answered with the page at all. One try, on the connection the
-    listing came over: this is a nicety, not worth a wait.
+    Returns three things: the label, or None when the page has none;
+    whether the site answered with the page at all; and whether what
+    it said instead was that it is getting too many requests (HTTP
+    429). One try, on the connection the listing came over: this is a
+    nicety, not worth a wait.
     """
     try:
         resp = session.get(fiction_url, timeout=_RR_REQUEST_TIMEOUT_S)
     except Exception as error:
         logger.info("Royal Road search: no answer for %s (%s)", fiction_url, error)
-        return None, False
+        return None, False, False
+    # Before anything else is made of the answer, as for a page of
+    # results: Cloudflare can dress a 429 as its check.
+    if resp.status_code == 429:
+        logger.warning(
+            "Royal Road search: HTTP 429 for %s (wait asked for: %s)",
+            fiction_url, _rr_wait_asked_for(resp) or "none named",
+        )
+        return None, False, True
     problem = _rr_refusal(resp)
     if problem is not None:
         logger.info("Royal Road search: %s for %s", problem, fiction_url)
-        return None, False
+        return None, False, False
     soup = BeautifulSoup(resp.text, "lxml")
     for lbl in soup.find_all("span", class_="label"):
         text = lbl.get_text(strip=True).upper()
         if text == "COMPLETED":
-            return "Complete", True
+            return "Complete", True, False
         if text == "ONGOING":
-            return "In-Progress", True
+            return "In-Progress", True, False
         if text in ("HIATUS", "DROPPED", "INACTIVE"):
-            return text.title(), True
-    return None, True
+            return text.title(), True, False
+    return None, True, False
 
 
 def _fill_in_stubbed_statuses(rows, session):
@@ -2458,8 +2475,15 @@ def _fill_in_stubbed_statuses(rows, session):
     The lookups stop at the first one the site doesn't answer, and the
     rows left keep "Stubbed": the listing itself is what was asked
     for, and it has arrived.
+
+    Returns whether the site said it is getting too many requests.
+    That is for more than these lookups to heed: the next page of
+    results would be one more request (2026-12-05, from a review: it
+    was asked for straight away, and its refusal threw away the page
+    that had come).
     """
     site_is_answering = True
+    told_to_slow_down = False
     left_as_stubbed = 0
     for row in rows:
         if not row.pop("_stubbed_unknown", False):
@@ -2467,7 +2491,7 @@ def _fill_in_stubbed_statuses(rows, session):
         if not site_is_answering:
             left_as_stubbed += 1
             continue
-        status, site_is_answering = _fetch_rr_fiction_status(session, row["url"])
+        status, site_is_answering, told_to_slow_down = _fetch_rr_fiction_status(session, row["url"])
         if status:
             row["status"] = f"{status} (Stubbed)"
         elif not site_is_answering:
@@ -2478,6 +2502,7 @@ def _fill_in_stubbed_statuses(rows, session):
             "site having stopped answering for their own pages.",
             left_as_stubbed, "y" if left_as_stubbed == 1 else "ies",
         )
+    return told_to_slow_down
 
 
 def search_royalroad(query, *, page=1, **filters):
@@ -2524,8 +2549,8 @@ def search_royalroad(query, *, page=1, **filters):
         html, page=page,
         every_story_is_complete=(list_slug == _RR_LIST_OF_COMPLETE_STORIES),
     )
-    _fill_in_stubbed_statuses(rows, session)
-    return SearchPage(rows, exhausted=not has_a_later_page)
+    told_to_slow_down = _fill_in_stubbed_statuses(rows, session)
+    return SearchPage(rows, exhausted=not has_a_later_page, asked_to_wait=told_to_slow_down)
 
 
 # ── Literotica search ─────────────────────────────────────────────
@@ -2885,14 +2910,24 @@ def fetch_until_limit(search_fn, query, *, limit, start_page=1, **kwargs):
     Bounded by :data:`_FETCH_UNTIL_LIMIT_MAX_PAGES` and a "no new
     results between consecutive pages" check so a site that keeps
     serving the same page forever can't peg the worker thread.
+
+    A page that says the site asked for a wait
+    (``SearchPage.asked_to_wait``) is the last one asked for in this
+    call, however few results have come. That alone does not mark
+    them exhausted: ``next_page`` is the page after, for when the
+    caller asks for more.
     """
     collected: list[dict] = []
     page = max(1, int(start_page))
     end_page = page + _FETCH_UNTIL_LIMIT_MAX_PAGES
     seen_signatures: set[tuple] = set()
     exhausted = False
-    while len(collected) < limit and page < end_page:
+    asked_to_wait = False
+    while len(collected) < limit and page < end_page and not asked_to_wait:
         page_results = search_fn(query, page=page, **kwargs)
+        # A plain list from a legacy search function says nothing of
+        # a wait.
+        asked_to_wait = bool(getattr(page_results, "asked_to_wait", False))
         # _page_exhausted handles legacy ``[]`` (treated as exhausted)
         # vs SearchPage(exhausted=False) (a filtered-empty page that
         # may have keepers later).
