@@ -44,9 +44,13 @@ import contextlib
 import contextvars
 import io
 import logging
+import logging.handlers
+import os
+import sys
 import threading
+import time
 import uuid
-from typing import Generator, Optional
+from typing import Callable, Generator, Optional
 
 _current_cid: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
     "ficary_correlation_id", default=None,
@@ -364,3 +368,159 @@ class LoggingStream(io.TextIOBase):
             pass
         finally:
             self._local.emitting = False
+
+
+# What the status pane is told, once each time the trouble starts. Both
+# say what went wrong and what to do about it.
+LOG_FILE_NOT_MOVED_ASIDE = (
+    "A new log file could not be started, because {path} could not be moved aside ({reason}). "
+    "Another copy of Ficary, or another program, probably has it open. "
+    "Lines go on into the same file, and a new one is tried again every minute, so closing the other copy is all it takes."
+)
+OLD_LOGS_NOT_MOVED_ALONG = (
+    "A new log file could not be started, because its older copies could not be moved along ({reason}). "
+    "Nothing is lost: the latest lines are in {kept}. "
+    "A new one is tried again every minute, so closing whatever has an old log open is all it takes."
+)
+LOG_FILE_NOT_WRITTEN = (
+    "The log file {path} could not be written to ({reason}), so lines are left out of it for now. "
+    "Ficary tries it again every minute; check that its folder can be reached, or choose another in Preferences."
+)
+
+
+class LogFile(logging.handlers.RotatingFileHandler):
+    """Ficary's log file: a ``RotatingFileHandler`` that goes on logging when the file can't be moved aside or written to.
+
+    Windows won't rename a file another program has open. With two copies of Ficary writing to one log (Matt, 2026-12-05), the standard handler's rollover failed on every line once the file was full: each line was lost, and a traceback took its place in the status pane, for over an hour. Every failed try also moved the older copies along and deleted the oldest, before finding the file couldn't be moved.
+
+    Here the full file is moved aside under a name of its own first, and the older copies are moved along only once that has worked: the order concurrent-log-handler uses. When the file can't be moved, lines go on into it, the move is tried again a minute later, and the status pane is told once. A file that can't be written to at all (its network drive gone) is told once as well, and tried again a minute later, instead of a traceback for every line.
+    """
+
+    TRY_AGAIN_AFTER_S = 60.0
+
+    def __init__(self, filename, *, max_bytes: int, backup_count: int, encoding: str = "utf-8", clock: Callable[[], float] = time.monotonic):
+        super().__init__(filename, maxBytes=max_bytes, backupCount=backup_count, encoding=encoding)
+        self._clock = clock
+        # While these are set, a rollover or a write waits until the time they hold.
+        self._no_rollover_until: Optional[float] = None
+        self._no_writing_until: Optional[float] = None
+        # Each trouble is told once, until it clears.
+        self._troubles_told: set[str] = set()
+        # What to tell, held until this handler's lock is let go: telling is logging, which comes back here.
+        self._to_tell: list[tuple[int, str]] = []
+        self._failed_while_writing = False
+
+    def handle(self, record):
+        handled = super().handle(record)
+        self._tell_what_is_held()
+        return handled
+
+    def emit(self, record):
+        # A file that couldn't be written to is left alone until it is tried again.
+        if self._no_writing_until is not None:
+            if self._clock() < self._no_writing_until:
+                return
+            self._no_writing_until = None
+        self._failed_while_writing = False
+        super().emit(record)
+        if not self._failed_while_writing:
+            self._clear_troubles(("write",), "The log file could be written to again.")
+
+    def shouldRollover(self, record):
+        if self._no_rollover_until is not None and self._clock() < self._no_rollover_until:
+            return False
+        return super().shouldRollover(record)
+
+    def doRollover(self):
+        if self.stream:
+            self.stream.close()
+            self.stream = None
+        if self.backupCount > 0 and self._start_a_new_file():
+            self._no_rollover_until = None
+            self._clear_troubles(("move aside", "move along"), "A new log file was started.")
+        if not self.delay:
+            self.stream = self._open()
+
+    def handleError(self, record):
+        trouble = sys.exc_info()[1]
+        self._failed_while_writing = True
+        # Anything but the file's own trouble is a mistake in a log call, shown as the standard handler shows it.
+        if not isinstance(trouble, OSError):
+            super().handleError(record)
+            return
+        # The file is opened afresh when it is tried again, which is what finds a network drive that has come back.
+        stream = self.stream
+        self.stream = None
+        if stream is not None:
+            try:
+                stream.close()
+            except Exception:  # noqa: BLE001 - closing a file that can't be written can fail the same way
+                pass
+        self._no_writing_until = self._clock() + self.TRY_AGAIN_AFTER_S
+        self._tell_once("write", logging.WARNING, LOG_FILE_NOT_WRITTEN.format(path=self.baseFilename, reason=_reason(trouble)))
+
+    def _start_a_new_file(self) -> bool:
+        """Move the full file aside under a name of its own, which tests whether it can be moved at all, then the older copies along, the oldest dropped, and the full file to ``.1``. Returns whether that all happened; when it didn't, the full file is back where it was and lines go on into it."""
+        moved_aside = f"{self.baseFilename}.rotating-{uuid.uuid4().hex[:8]}"
+        try:
+            os.rename(self.baseFilename, moved_aside)
+        except FileNotFoundError:
+            # Nothing to move: the new file is simply opened.
+            return True
+        except OSError as trouble:
+            self._try_again_later("move aside", LOG_FILE_NOT_MOVED_ASIDE.format(path=self.baseFilename, reason=_reason(trouble)))
+            return False
+        try:
+            for number in range(self.backupCount - 1, 0, -1):
+                newer = self.rotation_filename(f"{self.baseFilename}.{number}")
+                older = self.rotation_filename(f"{self.baseFilename}.{number + 1}")
+                if os.path.exists(newer):
+                    os.replace(newer, older)
+            os.replace(moved_aside, self.rotation_filename(f"{self.baseFilename}.1"))
+        except OSError as trouble:
+            # The full file goes back where it was, so that lines go on into it rather than a new file being left behind each time this fails.
+            kept = moved_aside
+            try:
+                os.rename(moved_aside, self.baseFilename)
+                kept = self.baseFilename
+            except OSError:
+                # Something has made a new file in its place meanwhile: the full one keeps the name it was moved to.
+                pass
+            self._try_again_later("move along", OLD_LOGS_NOT_MOVED_ALONG.format(reason=_reason(trouble), kept=kept))
+            return False
+        return True
+
+    def _try_again_later(self, trouble: str, text: str) -> None:
+        self._no_rollover_until = self._clock() + self.TRY_AGAIN_AFTER_S
+        self._tell_once(trouble, logging.WARNING, text)
+
+    def _tell_once(self, trouble: str, level: int, text: str) -> None:
+        if trouble in self._troubles_told:
+            return
+        self._troubles_told.add(trouble)
+        self._to_tell.append((level, text))
+
+    def _clear_troubles(self, troubles: tuple[str, ...], text: str) -> None:
+        """The troubles are over: said in the log file only, and each is told again if it comes back."""
+        cleared = self._troubles_told.intersection(troubles)
+        if not cleared:
+            return
+        self._troubles_told.difference_update(cleared)
+        self._to_tell.append((logging.DEBUG, text))
+
+    def _tell_what_is_held(self) -> None:
+        if not self._to_tell:
+            return
+        self.acquire()
+        try:
+            held = self._to_tell
+            self._to_tell = []
+        finally:
+            self.release()
+        for level, text in held:
+            logging.getLogger(__name__).log(level, "%s", text)
+
+
+def _reason(trouble: OSError) -> str:
+    """What the system said, without the error number in front: "The process cannot access the file because it is being used by another process"."""
+    return trouble.strerror or str(trouble)

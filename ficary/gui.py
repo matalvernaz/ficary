@@ -7,7 +7,6 @@ screen readers can read every widget natively.
 from __future__ import annotations
 
 import logging
-import logging.handlers
 import os
 import subprocess
 import sys
@@ -1453,11 +1452,12 @@ class MainFrame(wx.Frame):
         have_file = self._file_log_handler is not None
         if want_file and not have_file:
             try:
-                fh = logging.handlers.RotatingFileHandler(
+                from .logging_utils import LogFile
+
+                fh = LogFile(
                     self._log_file(),
-                    maxBytes=_LOG_FILE_MAX_BYTES,
-                    backupCount=_LOG_FILE_BACKUPS,
-                    encoding="utf-8",
+                    max_bytes=_LOG_FILE_MAX_BYTES,
+                    backup_count=_LOG_FILE_BACKUPS,
                 )
                 fh.setFormatter(fmt)
                 fh.setLevel(level)

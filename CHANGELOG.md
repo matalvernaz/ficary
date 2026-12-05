@@ -2,12 +2,22 @@
 
 ## Unreleased
 
-**The Search in box keeps the cursor**
+**The Search in box keeps the cursor, and a full log file can't flood the status pane**
 
 * Arrowing through the Search tab's Search in box moved the cursor
   into the form of the site it showed, so the next arrow key went to
   that site's query box and the box never got past the second site.
   The cursor now stays in the box, on Windows and on Linux.
+* With two copies of Ficary open, the log file could not be started
+  afresh once it was full, since Windows won't rename a file another
+  program has open. Every line after that was left out of the log and
+  showed in the status pane as a traceback instead, and each try
+  deleted one of the log's older copies. Lines now go on into the same
+  file, a new one is tried again every minute, the older copies are
+  moved along only once the new file can be started, and the status
+  pane says once what happened and what to do. A log file that can't
+  be written to at all, such as one on a network drive that has gone,
+  is said once as well, instead of a traceback for every line.
 
 ## 2.22.2 — 2026-12-05
 

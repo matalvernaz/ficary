@@ -37,6 +37,9 @@ name: Windows checks
 # box are all Windows' own. The search itself asks as the browsers the
 # Windows download's curl_cffi knows, which the Linux run's may not.
 #
+# The log file is started afresh when it is full, by renaming it, which
+# Windows refuses while another copy of Ficary has it open.
+#
 # A new download is sorted into the folder its fandom's stories are
 # already in, which is read from the library's index. Windows writes
 # that index's paths with a backslash, finds a library in it by the
@@ -128,13 +131,15 @@ jobs:
           DISPLAY: windows
         run: python -m pytest tests/test_fandom_folder_already_there.py tests/test_library_refresh_autosort.py -v
 
-      - name: Saving a file while something else has it open, and summaries read back from files
+      - name: Saving a file while something else has it open, the log file's too, and summaries read back from files
         # Windows refuses to replace a file another thread has open,
         # as the story list has the library index while it reads it.
+        # It refuses to rename the log file while another copy of
+        # Ficary has it open, which is when a new log file is due.
         # A story's summary is read back from the files Ficary wrote,
         # whose line endings and text encoding differ on Windows.
         if: success() || failure()
-        run: python -m pytest tests/test_atomic.py tests/test_story_summaries.py -v -rPs
+        run: python -m pytest tests/test_atomic.py tests/test_log_file.py tests/test_story_summaries.py -v -rPs
 
       - name: An update's clear-out, and the add-ons beside the program
         if: success() || failure()
