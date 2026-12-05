@@ -767,8 +767,26 @@ def search_tab_on(site_key):
     return main_window
 
 
+def royal_road_on_a_list(window):
+    """Royal Road's form with its Browse box on a list, which switches off everything a list takes no notice of."""
+    panel = main_window.search_area.panel_for("royalroad")
+    browse = panel.filter_ctrls["list"]
+    browse.SetSelection(browse.FindString("Trending"))
+    panel._refresh_rr_controls()
+    panel.Layout()
+    settle()
+    snap("search-royalroad-list", window)
+    (controls / "search-royalroad-list.txt").write_text("\n".join(tab_order(window)) + "\n", encoding="utf-8")
+    browse.SetSelection(0)
+    panel._refresh_rr_controls()
+    panel.Layout()
+
+
 for _accelerator, site_key, _label in main_window._SEARCH_MENU_ITEMS:
-    walk(f"search-{site_key}", lambda site_key=site_key: search_tab_on(site_key), keep=True)
+    walk(
+        f"search-{site_key}", lambda site_key=site_key: search_tab_on(site_key), keep=True,
+        then=royal_road_on_a_list if site_key == "royalroad" else None,
+    )
 
 # The watchlist: the main window's Watchlist tab, and its two Add dialogs.
 from ficary import gui_watchlist  # noqa: E402

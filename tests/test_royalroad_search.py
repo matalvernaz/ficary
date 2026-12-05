@@ -566,14 +566,18 @@ def test_the_browser_that_got_through_goes_first_next_time(monkeypatch):
 def test_every_refusal_is_written_to_the_log(monkeypatch, caplog):
     """The search form's own messages never reach the log file, so a search that failed on someone's machine left nothing to go on."""
     serve(monkeypatch, [challenge(), page("royalroad_best_rated.html")])
-    with caplog.at_level(logging.INFO, logger="ficary.search"):
+    with caplog.at_level(logging.DEBUG, logger="ficary.search"):
         search_royalroad("", list="Best Rated")
-    lines = [record.getMessage() for record in caplog.records]
+    lines = [(record.levelname, record.getMessage()) for record in caplog.records]
     assert lines == [
-        "Royal Road search: https://www.royalroad.com/fictions/best-rated",
-        "Royal Road search: a Cloudflare challenge (HTTP 403) on try 1 of 5, as chrome146, "
-        "for https://www.royalroad.com/fictions/best-rated",
-        "Royal Road search: got through on try 2, as safari.",
+        # The address of every search is kept for the Debug level, which goes to the log file only: anything at Info or above is shown in the status pane as well.
+        ("DEBUG", "Royal Road search: https://www.royalroad.com/fictions/best-rated"),
+        (
+            "WARNING",
+            "Royal Road search: a Cloudflare challenge (HTTP 403) on try 1 of 5, as chrome146, "
+            "for https://www.royalroad.com/fictions/best-rated",
+        ),
+        ("INFO", "Royal Road search: got through on try 2, as safari."),
     ]
 
 

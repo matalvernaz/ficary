@@ -27,6 +27,10 @@ from wx.lib import scrolledpanel
 from .gui_dialogs import MultiPickerDialog, SeriesPartsDialog
 from .gui_ffn_browse import FFNBrowseMixin, saved_section
 from .gui_help import set_help
+from .gui_royalroad_form import (
+    RoyalRoadFormMixin, entries_the_picker_cannot_show,
+    saved_state_as_this_version_reads_it,
+)
 
 
 @dataclass(frozen=True)
@@ -174,34 +178,42 @@ def _ao3_search_spec():
 
 
 def _royalroad_search_spec():
+    """Royal Road's form. Its Browse and Genre boxes are not here: ``RoyalRoadFormMixin`` builds those two, because the Browse box switches the rest of these on and off.
+
+    Every letter is different from every other on the form, the Search, Results and Summary letters included, so each one goes where it says. Type and Sort by used to share Status's T, Min rating had Results' R, and every Pick button had K, which on Windows only moves between the controls that share a letter and presses none of them. Tags has no letter, there being none left in the word: its Pick tags button has K."""
     from .search import (
-        RR_GENRES, RR_LISTS, RR_ORDER_BY, RR_STATUS, RR_TAGS, RR_TYPE,
-        RR_WARNINGS, search_royalroad,
+        RR_ORDER_BY, RR_STATUS, RR_TAGS, RR_TYPE, RR_WARNINGS,
+        search_royalroad,
     )
     return {
         "label": "Search Royal Road",
         "search_fn": search_royalroad,
+        # Royal Road sends twenty stories to a page, so twenty is what a search asks for: one request. Asking for the usual twenty-five fetched a second page for the other five, and every request is one more chance of a Cloudflare challenge.
+        "page_size": 20,
         "filters": [
-            ("&Browse:", "list", list(RR_LISTS)),
             ("S&tatus:", "status", list(RR_STATUS)),
-            ("&Type:", "type", list(RR_TYPE)),
-            ("Sor&t by:", "order_by", list(RR_ORDER_BY)),
+            ("T&ype:", "type", list(RR_TYPE)),
+            ("S&ort by:", "order_by", list(RR_ORDER_BY)),
         ],
+        "text_filters": [
+            ("Min &words:", "min_words"),
+            ("Ma&x words:", "max_words"),
+            ("Min rat&ing:", "min_rating"),
+        ],
+        # All three on one row: two to a row left Min rating on a row of its own.
+        "text_filters_to_a_row": 3,
         "multi_pickers": [
-            ("&Genres:", "genres", "Pick Royal Road genres", list(RR_GENRES)),
-            ("Ta&gs:", "tags_picked", "Pick Royal Road tags", list(RR_TAGS)),
+            ("Tags:", "tags_picked", "Pick Royal Road tags", list(RR_TAGS)),
             (
                 "War&nings:", "warnings",
                 "Pick content warnings to require", list(RR_WARNINGS),
             ),
         ],
-        "text_filters": [
-            ("Min &words:", "min_words"),
-            ("Ma&x words:", "max_words"),
-            ("Min &pages:", "min_pages"),
-            ("Max p&ages:", "max_pages"),
-            ("Min &rating:", "min_rating"),
-        ],
+        # Each picker's button says what it picks, and has a letter of its own.
+        "picker_buttons": {
+            "tags_picked": "Pic&k tags...",
+            "warnings": "Pi&ck warnings...",
+        },
     }
 
 
@@ -314,7 +326,7 @@ SEARCH_WAITS_MESSAGE = (
 )
 
 
-class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
+class SearchPanel(FFNBrowseMixin, RoyalRoadFormMixin, scrolledpanel.ScrolledPanel):
     """One site's search form and its results.
 
     The Search tab shows one site at a time (``SearchArea``): Ctrl+1 to Ctrl+5 or its Search in box choose which. Each site's panel is made the first time it is shown and kept after that, so its filters, its results and a search it is running are all still there when it is shown again. Its filters are saved for next time when the window closes.
@@ -355,6 +367,11 @@ class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
         self.filter_ctrls = {}
         self.text_ctrls = {}
         self.checkbox_ctrls = {}
+        # The label in front of each box, and the Pick button after a
+        # box that has one, by the box's key: a site whose form switches
+        # boxes off (Royal Road's lists) switches these off with them.
+        self.label_ctrls = {}
+        self.picker_buttons = {}
         # Multi-picker option lists, keyed by field. Held mutably so the
         # erotica frame can re-scope the tag picker to the selected site
         # (see ``_on_erotica_site_change``); the picker button reads the
@@ -431,8 +448,9 @@ class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
 
         # Query row
         q_row = wx.BoxSizer(wx.HORIZONTAL)
+        self.query_label = wx.StaticText(panel, label="&Query:")
         q_row.Add(
-            wx.StaticText(panel, label="&Query:"),
+            self.query_label,
             0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4,
         )
         self.query_ctrl = wx.TextCtrl(panel, style=wx.TE_PROCESS_ENTER)
@@ -445,12 +463,16 @@ class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
         q_row.Add(self.search_btn, 0)
         sizer.Add(q_row, 0, wx.EXPAND | wx.ALL, pad)
 
+        if self.site_key == "royalroad":
+            self._build_rr_browse_row(panel, sizer, pad)
+
         # Choice filters
         if self.spec.get("filters"):
             fgrid = wx.FlexGridSizer(rows=0, cols=8, hgap=4, vgap=4)
             for label, key, choices in self.spec["filters"]:
+                self.label_ctrls[key] = wx.StaticText(panel, label=label)
                 fgrid.Add(
-                    wx.StaticText(panel, label=label),
+                    self.label_ctrls[key],
                     0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4,
                 )
                 ctrl = wx.Choice(panel, choices=choices)
@@ -462,10 +484,13 @@ class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
 
         # Free-text filters
         if self.spec.get("text_filters"):
-            tgrid = wx.FlexGridSizer(rows=0, cols=4, hgap=4, vgap=4)
+            # Two boxes to a row, each with its label, unless the site asks for another number.
+            boxes_to_a_row = self.spec.get("text_filters_to_a_row", 2)
+            tgrid = wx.FlexGridSizer(rows=0, cols=2 * boxes_to_a_row, hgap=4, vgap=4)
             for label, key in self.spec["text_filters"]:
+                self.label_ctrls[key] = wx.StaticText(panel, label=label)
                 tgrid.Add(
-                    wx.StaticText(panel, label=label),
+                    self.label_ctrls[key],
                     0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4,
                 )
                 ctrl = wx.TextCtrl(panel, size=(140, -1))
@@ -476,17 +501,20 @@ class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
 
         # Multi-pickers (checkable-list dialogs for tags/genres/warnings)
         if self.spec.get("multi_pickers"):
+            picker_button_labels = self.spec.get("picker_buttons", {})
             for mp_label, mp_key, mp_title, mp_options in self.spec["multi_pickers"]:
                 row = wx.BoxSizer(wx.HORIZONTAL)
+                self.label_ctrls[mp_key] = wx.StaticText(panel, label=mp_label)
                 row.Add(
-                    wx.StaticText(panel, label=mp_label),
+                    self.label_ctrls[mp_key],
                     0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4,
                 )
                 ctrl = wx.TextCtrl(panel, size=(320, -1))
                 ctrl.SetName(mp_label.replace("&", "").rstrip(":"))
                 row.Add(ctrl, 1, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
                 self.multi_options[mp_key] = list(mp_options)
-                btn = wx.Button(panel, label="Pic&k...")
+                btn = wx.Button(panel, label=picker_button_labels.get(mp_key, "Pic&k..."))
+                self.picker_buttons[mp_key] = btn
                 if self.site_key == "ffn" and mp_key == "fandom":
                     self._ffn_fandom_picker = btn
                 btn.Bind(
@@ -659,6 +687,8 @@ class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
             return
         if not isinstance(state, dict):
             return
+        if self.site_key == "royalroad":
+            state = saved_state_as_this_version_reads_it(state)
         # Ignore any legacy "query" a previous version wrote — query is
         # intentionally not persisted.
         for key, value in saved_section(state, "filters").items():
@@ -683,6 +713,9 @@ class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
                 ctrl.SetValue(bool(value))
         if self.site_key == "ffn":
             self._load_ffn_state(state)
+        if self.site_key == "royalroad":
+            # A list saved in the Browse box switches the other boxes off again.
+            self._refresh_rr_controls()
 
     def save_state(self):
         state = {
@@ -758,8 +791,15 @@ class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
             if self.results_ctrl.GetItemCount():
                 self.results_ctrl.SetFocus()
             else:
-                self.query_ctrl.SetFocus()
+                self._first_box(about_to_be_switched_off=ctrl).SetFocus()
         ctrl.Enable(on)
+
+    def _first_box(self, about_to_be_switched_off=None):
+        """The box the cursor goes to when it is put on the form: the query box, or Royal Road's Browse box while a list has the query box switched off (or is about to: the box named is one that is still on but won't be). The cursor can't be put on a box that is switched off: it stays wherever it was, which may be a site out of sight."""
+        query_box_is_off = about_to_be_switched_off is self.query_ctrl or not self.query_ctrl.IsThisEnabled()
+        if self.site_key == "royalroad" and query_box_is_off:
+            return self.filter_ctrls["list"]
+        return self.query_ctrl
 
     # ── Multi-picker ──────────────────────────────────────────
 
@@ -770,7 +810,11 @@ class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
         dlg = MultiPickerDialog(self, title, list(options), initial=current)
         try:
             if dlg.ShowModal() == wx.ID_OK:
-                ctrl.SetValue(", ".join(dlg.picked_labels()))
+                picked = list(dlg.picked_labels())
+                if self.site_key == "royalroad":
+                    # What the box holds that the picker has no entry for stays in the box: a genre typed among the tags, or a tag Royal Road has added since. (Only here: the erotica form's entries carry a count that changes with the site chosen, and its own code prunes them.)
+                    picked += entries_the_picker_cannot_show(current, list(options))
+                ctrl.SetValue(", ".join(picked))
         finally:
             dlg.Destroy()
 
@@ -824,8 +868,10 @@ class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
 
     def _collect_filters(self):
         filters = {}
+        # A box the form has switched off is left out. FFN's directories and Royal Road's lists switch boxes off.
+        leaves_out_what_is_off = self.site_key in ("ffn", "royalroad")
         for key, ctrl in self.filter_ctrls.items():
-            if self.site_key == "ffn" and not ctrl.IsEnabled():
+            if leaves_out_what_is_off and not ctrl.IsEnabled():
                 continue
             idx = ctrl.GetSelection()
             if idx <= 0:
@@ -833,7 +879,7 @@ class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
                 continue
             filters[key] = ctrl.GetString(idx)
         for key, ctrl in self.text_ctrls.items():
-            if self.site_key == "ffn" and not ctrl.IsEnabled():
+            if leaves_out_what_is_off and not ctrl.IsEnabled():
                 continue
             value = ctrl.GetValue().strip()
             if value:
@@ -877,26 +923,24 @@ class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
         # Most searches need a free-text query, but several site/filter
         # combinations are valid without one:
         #   • RR list browse (Rising Stars, Best Rated, …)
-        #   • RR filter-only browse (tags, genres, warnings, numeric bounds)
+        #   • RR filter-only browse (genre, tags, warnings, numeric bounds)
         #   • Literotica category browse — the category slug IS the target.
-        selected_list_browse = (
-            self.site_key == "royalroad"
-            and filters.get("list")
-            and filters["list"].strip().lower() != "search"
-        )
-        list_browse = selected_list_browse and not query
-        if selected_list_browse and query:
-            filters.pop("list", None)
-            self.filter_ctrls["list"].SetSelection(0)
+        list_browse = self.site_key == "royalroad" and bool(filters.get("list"))
+        if list_browse:
+            # A list can't be searched by title, and its query box is
+            # switched off. What was typed there before the list was
+            # chosen is no part of this search. (A title typed with a
+            # list chosen used to put the Browse box back to the search
+            # without a word.)
+            query = ""
         rr_filter_only = (
             self.site_key == "royalroad"
             and any(
                 filters.get(k)
                 for k in (
-                    "tags", "tags_picked", "genres", "warnings",
+                    "genre", "tags_picked", "warnings",
                     "status", "type", "order_by",
-                    "min_words", "max_words", "min_pages", "max_pages",
-                    "min_rating",
+                    "min_words", "max_words", "min_rating",
                 )
             )
         )
@@ -949,7 +993,7 @@ class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
             list_browse or rr_filter_only or erotica_filter_only
             or ao3_filter_only or ffn_filter_only
         ):
-            self._log("Error: Please enter a search query.")
+            self._say_there_is_nothing_to_search_for()
             return
         self._busy_token = object()
         self.main_frame._set_busy(
@@ -970,30 +1014,32 @@ class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
             if filters else ""
         )
         site_label = self._SITE_LABELS.get(self.site_key, self.site_key)
-        self._log(f"Searching {site_label} for: {query}{filter_str}")
-        if selected_list_browse and query:
-            self._log(
-                "  Browse reset to Search because a title query was entered."
-            )
-        # Royal Road browse-list mode (Rising Stars / Best Rated / etc.)
-        # uses a different URL shape and the URL builder silently drops
-        # most other RR filters. Surface the dropped names so users
-        # aren't left guessing why min_words wasn't honoured.
         if list_browse:
-            list_ignored = [
-                k for k in (
-                    "status", "type", "order_by",
-                    "min_words", "max_words", "min_pages", "max_pages",
-                    "min_rating",
-                )
-                if filters.get(k)
-            ]
-            if list_ignored:
-                self._log(
-                    "  Note: Royal Road browse-list mode ignores "
-                    + ", ".join(list_ignored)
-                )
+            genre = filters.get("genre")
+            narrowed = f", {genre} only" if genre else ""
+            self._log(f"Loading Royal Road's {filters['list']} list{narrowed}.")
+        else:
+            self._log(f"Searching {site_label} for: {query}{filter_str}")
         self._spawn_search_worker(query, filters, page=1, append=False)
+
+    # What a search with nothing to search for is told, by site: what would make it one.
+    _NOTHING_TO_SEARCH_FOR = {
+        "ffn": "Nothing to search for yet. Type something in the Query box, or name a fandom or a community.",
+        "ao3": "Nothing to search for yet. Type something in the Query box, or fill in a filter.",
+        "royalroad": (
+            "Nothing to search for yet. Type a title in the Query box, choose a genre or another filter, "
+            "or choose one of Royal Road's lists in the Browse box."
+        ),
+        "wattpad": "Nothing to search for yet. Type something in the Query box.",
+        "erotica": "Nothing to search for yet. Type something in the Query box, or pick a tag, a site or a category.",
+    }
+
+    def _say_there_is_nothing_to_search_for(self) -> None:
+        """Answer a search that has nothing to search for, here: in the summary box, and spoken. It used to be one line in the main window's status pane, "Error: Please enter a search query.", so on the form itself Search did nothing at all."""
+        message = self._NOTHING_TO_SEARCH_FOR[self.site_key]
+        self._log(message)
+        self.summary_ctrl.SetValue(message)
+        self._reply(message)
 
     def _on_load_more(self):
         if self.last_query is None:
@@ -1063,7 +1109,8 @@ class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
             else:
                 page_results, next_page = fetch_until_limit(
                     self.search_fn, job.query,
-                    limit=25, start_page=job.page, **job.filters,
+                    limit=self.spec.get("page_size", 25),
+                    start_page=job.page, **job.filters,
                 )
         except Exception as exc:
             import traceback
@@ -1109,6 +1156,8 @@ class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
                 self._log(f"Search error: {error}")
                 if tb:
                     self._log(tb.rstrip())
+                # ``_log`` writes to the status pane and nowhere else, so a search that failed on someone's machine left nothing in their log file. At Debug, which goes to the file only: at Info or above the status pane would show it a second time.
+                logger.debug("The %s search failed: %s\n%s", self.site_label, error, (tb or "").rstrip())
                 self._show_search_error(error)
                 return
             self._populate_results(page_results, next_page, job.append)
@@ -1769,8 +1818,8 @@ class SearchPanel(FFNBrowseMixin, scrolledpanel.ScrolledPanel):
         return max(self.GetSizer().GetMinSize().width, columns + beside)
 
     def focus_query(self) -> None:
-        """Put the cursor in the query box, where Ctrl+1 to Ctrl+5 land."""
-        self.query_ctrl.SetFocus()
+        """Put the cursor in the query box, where Ctrl+1 to Ctrl+5 land (Royal Road's Browse box while it is on a list: see ``_first_box``)."""
+        self._first_box().SetFocus()
 
     def shutdown(self) -> None:
         """The search window is closing: give up this site's search, if one is running, and save its filters for next time.

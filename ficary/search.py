@@ -1701,8 +1701,9 @@ RR_TAG_OLD_NAMES = {
     "Harem": "Multiple Lovers",
 }
 
-# Content warnings. The search takes them as warningsAdd, apart from
-# the tags.
+# Content warnings. The search takes them the way it takes tags, as
+# tagsAdd (see _collect_rr_tag_slugs); they are kept apart here because
+# the form asks for them apart.
 RR_WARNINGS = {
     "Profanity": "profanity",
     "Sexual Content": "sexuality",
@@ -2263,7 +2264,10 @@ def _fetch_rr_listing(url):
     global _rr_browser_that_last_got_through
     from curl_cffi.requests.exceptions import ImpersonateError
 
-    logger.info("Royal Road search: %s", url)
+    # At Debug only. Whatever the logging module is told at Info or above
+    # is shown in the main window's status pane too, and an address for
+    # every search doesn't belong there. The refusals below do.
+    logger.debug("Royal Road search: %s", url)
     # The connection kept from this search's earlier page goes first.
     tries = []
     kept_session = getattr(_rr_this_thread, "session", None)

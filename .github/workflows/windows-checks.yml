@@ -30,6 +30,12 @@ name: Windows checks
 # one NVDA reads: it counts an emoji as two positions, drops some
 # characters, and takes seconds to lay out a long text. Its [ and ] are
 # menu shortcuts on a bare key, which go through Windows' own table.
+#
+# Royal Road's search form switches boxes off while it is on one of the
+# site's lists. What a label's Alt letter does then, a closed drop-down
+# box changing as the arrow keys are pressed, and Enter in a drop-down
+# box are all Windows' own. The search itself asks as the browsers the
+# Windows download's curl_cffi knows, which the Linux run's may not.
 # Run by hand once this file is on master:
 #   gh workflow run windows-checks.yml --ref reader
 # or from any commit, by pushing it to the windows-checks branch:
@@ -100,6 +106,16 @@ jobs:
         env:
           DISPLAY: windows
         run: python -m pytest tests/test_tabs.py tests/test_one_search_window.py -v -rP
+
+      - name: Royal Road's search form, with real key presses, and its search
+        # -rP prints every check the key presses made, right or wrong.
+        # The time limit is for a window that waits for an answer no
+        # one is there to give.
+        if: success() || failure()
+        timeout-minutes: 15
+        env:
+          DISPLAY: windows
+        run: python -m pytest tests/test_royalroad_form_on_windows.py tests/test_royalroad_form.py tests/test_royalroad_search.py -v -rP
 
       - name: Saving a file while something else has it open, and summaries read back from files
         # Windows refuses to replace a file another thread has open,
