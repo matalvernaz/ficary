@@ -1857,6 +1857,20 @@ class SearchPanel(FFNBrowseMixin, RoyalRoadFormMixin, scrolledpanel.ScrolledPane
             logger.debug("save_state on close failed", exc_info=True)
 
 
+def _put_the_cursor_back(window) -> None:
+    """Put the cursor back on ``window`` if it has been moved off it and ``window`` can still take it.
+
+    Showing a site's form puts the cursor in it: wxWidgets does that when a page of the book is shown, whatever had the cursor before, on Windows and on Linux. One Down arrow in the Search in box showed AO3 and left the cursor in AO3's query box, where every arrow key after it went, so the box never got past AO3 (Matt, 2026-12-05; the Windows checks saw the same with real keys)."""
+    if window is None or wx.Window.FindFocus() is window:
+        return
+    try:
+        can_take_it = bool(window) and window.IsShownOnScreen() and window.IsEnabled()
+    except RuntimeError:
+        can_take_it = False
+    if can_take_it:
+        window.SetFocus()
+
+
 # The sites the search window searches, in the order of the Search menu and
 # of Ctrl+1 to Ctrl+5: the key, the name in the Search in box, and the
 # function that makes the site's form.
@@ -1948,9 +1962,10 @@ class SearchArea(wx.Panel):
         return None
 
     def show_site(self, site_key, *, focus_query=True):
-        """Show the site's form, made now the first time, with the cursor in its query box unless ``focus_query`` is False; returns its panel."""
+        """Show the site's form, made now the first time, with the cursor in its query box, or where it was if ``focus_query`` is False; returns its panel."""
         panel = self.panel_for(site_key)
         page = self.book.FindPage(panel)
+        cursor_was_on = wx.Window.FindFocus()
         if self.book.GetSelection() != page:
             self.book.ChangeSelection(page)
         self.site_choice.SetSelection(self._site_number(site_key))
@@ -1959,6 +1974,8 @@ class SearchArea(wx.Panel):
             self._on_site_shown(site_key, panel)
         if focus_query:
             panel.focus_query()
+        else:
+            _put_the_cursor_back(cursor_was_on)
         return panel
 
     def _on_site_choice(self, event):
