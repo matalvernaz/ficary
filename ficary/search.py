@@ -4,6 +4,7 @@ import datetime
 import logging
 import random
 import re
+import threading
 import time
 from urllib.parse import urlencode, urlparse
 
@@ -1520,53 +1521,89 @@ def search_ao3(query, *, page=1, **filters):
 
 
 # ── Royal Road search ─────────────────────────────────────────────
+#
+# Royal Road lists stories two ways. Its search (/fictions/search)
+# takes a title, tags, content warnings, a status, a type, bounds on
+# pages and rating, and a sort. Its lists (Best Rated, Trending and
+# the rest) take one genre and nothing else. Every name and slug below
+# was read off the site's own forms on 2026-12-05.
+#
+# Each table maps the name shown to the value the site wants. A second
+# table beside it holds names earlier versions used, so the command
+# line and saved settings written by them keep working.
 
 RR_STATUS = {
     "any": None,
     "ongoing": "ONGOING",
     "hiatus": "HIATUS",
     "completed": "COMPLETED",
-    "complete": "COMPLETED",
     "dropped": "DROPPED",
+    "inactive": "INACTIVE",
     "stub": "STUB",
+}
+# Other names a status goes by: "complete" is what an earlier version
+# of the search form called it, and the command line's --status is
+# shared with sites that say "complete" and "in-progress".
+RR_STATUS_OTHER_NAMES = {
+    "complete": "completed",
+    "in-progress": "ongoing",
+    "in progress": "ongoing",
 }
 
 RR_TYPE = {
     "any": None,
-    "original": "ORIGINAL",
-    "fanfiction": "FANFICTION",
+    "original": "original",
+    "fanfiction": "fanfiction",
 }
 
 RR_ORDER_BY = {
     "relevance": "relevance",
     "popularity": "popularity",
-    "last update": "last_update",
-    "pages": "pages",
     "rating": "rating",
+    "last update": "last_update",
+    "release date": "release_date",
+    "followers": "followers",
+    "pages": "length",
+    "views": "views",
     "title": "title",
+    "author": "author",
 }
 
-# RR's curated discovery lists. When one of these is picked, the search
-# switches from /fictions/search?title=... to /fictions/<slug>, which
-# doesn't accept a free-text query but does accept tagsAdd.
+# The first entry is the search itself; the others are Royal Road's
+# lists, under the names its own menu gives them. A list is fetched
+# from /fictions/<slug>.
+RR_SEARCH_NOT_A_LIST = "All stories (search)"
 RR_LISTS = {
-    "search": None,
-    "best rated": "best-rated",
-    "trending": "trending",
-    "active popular": "active-popular",
-    "weekly popular": "weekly-popular",
-    "monthly popular": "monthly-popular",
-    "latest updates": "latest-updates",
-    "new releases": "new-releases",
-    "complete": "complete",
-    "rising stars": "rising-stars",
+    RR_SEARCH_NOT_A_LIST: None,
+    "Best Rated": "best-rated",
+    "Trending": "trending",
+    "Ongoing Fictions": "active-popular",
+    "Complete": "complete",
+    "Popular This Week": "weekly-popular",
+    "Latest Updates": "latest-updates",
+    "Newest Fictions": "new",
+    "Rising Stars": "rising-stars",
+    "Writathon": "writathon",
+}
+RR_LIST_OLD_NAMES = {
+    "search": RR_SEARCH_NOT_A_LIST,
+    "active popular": "Ongoing Fictions",
+    "weekly popular": "Popular This Week",
+    "new releases": "Newest Fictions",
+}
+# Lists Royal Road used to have. Asking for one says so, instead of
+# quietly searching for everything.
+RR_LISTS_NO_LONGER_THERE = {
+    "monthly popular": "Popular This Week",
 }
 
-# Royal Road genres and content tags. On RR these are the same field
-# under the hood (tagsAdd=<slug>) — "genres" is just the first 15 RR
-# assigns top-billing to. Split here for UX: users recognize "Fantasy"
-# as a genre and "LitRPG" as a tag.
-# Key = human-readable label; value = RR's slug for the tagsAdd param.
+# The list whose cards carry no status label, because every story on
+# it has the same one.
+_RR_LIST_OF_COMPLETE_STORIES = "complete"
+
+# Royal Road's genres and its tags. The search treats them alike
+# (tagsAdd=<slug>), but only a genre can narrow a list (genre=<slug>),
+# so they are kept apart: the genres are the sixteen the lists offer.
 RR_GENRES = {
     "Action": "action",
     "Adventure": "adventure",
@@ -1578,19 +1615,29 @@ RR_GENRES = {
     "Horror": "horror",
     "Mystery": "mystery",
     "Psychological": "psychological",
-    "Romance": "romance",
+    "Romance": "romance_main",
     "Satire": "satire",
     "Sci-fi": "sci_fi",
     "Short Story": "one_shot",
+    "Thriller": "thriller",
     "Tragedy": "tragedy",
 }
 
 RR_TAGS = {
     "Anti-Hero Lead": "anti-hero_lead",
+    "Anti-Villain Lead": "antivillain_lead",
+    "Apocalypse": "apocalypse",
     "Artificial Intelligence": "artificial_intelligence",
     "Attractive Lead": "attractive_lead",
+    "Chivalry": "chivalry",
+    "Competing Love Interest": "competing_love",
+    "Cozy": "cozy",
+    "Crafting": "crafting",
+    "Cultivation": "cultivation",
     "Cyberpunk": "cyberpunk",
-    "Dungeon": "dungeon",
+    "Deck Building": "deck_building",
+    "Dungeon Core": "dungeon_core",
+    "Dungeon Crawler": "dungeon_crawler",
     "Dystopia": "dystopia",
     "Female Lead": "female_lead",
     "First Contact": "first_contact",
@@ -1599,23 +1646,33 @@ RR_TAGS = {
     "Genetically Engineered": "genetically_engineered",
     "Grimdark": "grimdark",
     "Hard Sci-fi": "hard_sci-fi",
-    "Harem": "harem",
-    "Hero": "hero",
     "High Fantasy": "high_fantasy",
+    "Kingdom Building": "kingdom_building",
+    "Lesbian Romance": "lesbian_romance",
     "LitRPG": "litrpg",
+    "Local Protagonist": "local_protagonist",
     "Low Fantasy": "low_fantasy",
     "Magic": "magic",
+    "Magical Girl": "magical_girl",
+    "Magitech": "magitech",
+    "Male Gay Romance": "gay_romance",
     "Male Lead": "male_lead",
     "Martial Arts": "martial_arts",
-    "Military": "military",
+    "Mecha": "mecha",
+    "Modern Knowledge": "modern_knowledge",
+    "Monster Evolution": "monster_evolution",
     "Multiple Lead Characters": "multiple_lead",
+    "Multiple Lovers": "harem",
     "Mythos": "mythos",
     "Non-Human Lead": "non-human_lead",
+    "Non-Humanoid Lead": "nonhumanoid_lead",
+    "Otome": "otome",
     "Portal Fantasy / Isekai": "summoned_hero",
     "Post Apocalyptic": "post_apocalyptic",
     "Progression": "progression",
     "Reader Interactive": "reader_interactive",
     "Reincarnation": "reincarnation",
+    "Romance Subplot": "romance",
     "Ruling Class": "ruling_class",
     "School Life": "school_life",
     "Secret Identity": "secret_identity",
@@ -1628,52 +1685,159 @@ RR_TAGS = {
     "Strong Lead": "strong_lead",
     "Super Heroes": "super_heroes",
     "Supernatural": "supernatural",
+    "Survival": "survival",
+    "System Invasion": "system_invasion",
     "Technologically Engineered": "technologically_engineered",
     "Time Loop": "loop",
     "Time Travel": "time_travel",
+    "Tower": "tower",
     "Urban Fantasy": "urban_fantasy",
     "Villainous Lead": "villainous_lead",
     "Virtual Reality": "virtual_reality",
     "War and Military": "war_and_military",
     "Wuxia": "wuxia",
-    "Xianxia": "xianxia",
+}
+RR_TAG_OLD_NAMES = {
+    "Harem": "Multiple Lovers",
 }
 
-# Content warnings — RR submits these as warningsAdd params (separate
-# bucket from tagsAdd, though the UI looks identical).
+# Content warnings. The search takes them as warningsAdd, apart from
+# the tags.
 RR_WARNINGS = {
     "Profanity": "profanity",
     "Sexual Content": "sexuality",
-    "Gore": "gore",
-    "Traumatising Content": "traumatising",
-    "AI-Assisted Content": "ai_assisted",
+    "Graphic Violence": "graphic_violence",
+    "Sensitive Content": "sensitive",
+    "AI-Assisted": "ai_assisted",
     "AI-Generated Content": "ai_generated",
+    "AI-Translated": "ai_translated",
+}
+RR_WARNING_OLD_NAMES = {
+    "Gore": "Graphic Violence",
+    "Traumatising Content": "Sensitive Content",
+    "AI-Assisted Content": "AI-Assisted",
 }
 
 
-def _rr_slug_list(raw, lookup=None):
-    """Split a comma/semicolon list into slugs, translating labels via
-    `lookup` (label → slug) when possible. Unknown entries pass through
-    verbatim so power users can hand-write RR's raw slugs.
+# Tags Royal Road has dropped, each with the nearest tag it has now (or
+# None). The site takes no notice of a slug it doesn't know (asked on
+# 2026-12-05, each of these came back as the unfiltered list), so a
+# search for one is refused with the reason instead.
+RR_TAGS_NO_LONGER_THERE = {
+    "Dungeon": "Dungeon Core or Dungeon Crawler",
+    "Hero": None,
+    "Military": "War and Military",
+    "Xianxia": "Cultivation",
+}
+
+# What a list takes no notice of. Asked on 2026-12-05, a list given
+# tags came back unchanged; given a genre it came back narrowed.
+_RR_FILTERS_A_LIST_IGNORES = (
+    "status", "type", "order_by", "tags", "tags_picked", "warnings",
+    "min_words", "max_words", "min_pages", "max_pages", "min_rating",
+)
+
+
+def _rr_named(value, names, old_names, plural):
+    """Which of ``names`` the caller means by ``value``.
+
+    Capitals don't matter, and a name an earlier version used counts as
+    the one that replaced it. Returns None when nothing was given. A
+    name that is none of them raises ValueError, so a mistyped sort is
+    said instead of quietly left out of the search.
     """
-    if not raw:
-        return []
-    out = []
-    for piece in re.split(r"[,;]", str(raw)):
-        s = piece.strip()
-        if not s:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    wanted = text.lower()
+    for old_name, name in old_names.items():
+        if old_name.lower() == wanted:
+            wanted = name.lower()
+            break
+    for name in names:
+        if name.lower() == wanted:
+            return name
+    raise ValueError(
+        f"{text!r} is not one of Royal Road's {plural}. They are: "
+        + ", ".join(names) + "."
+    )
+
+
+def _rr_list_slug(filters):
+    """The slug of the list asked for, or None for the search itself."""
+    asked = str(filters.get("list") or "").strip()
+    for gone_name, nearest in RR_LISTS_NO_LONGER_THERE.items():
+        if asked.lower() == gone_name.lower():
+            raise ValueError(
+                f"Royal Road no longer has a {asked} list. "
+                f"The nearest it has now is {nearest}."
+            )
+    name = _rr_named(asked, RR_LISTS, RR_LIST_OLD_NAMES, "lists")
+    if name is None:
+        return None
+    return RR_LISTS[name]
+
+
+def _rr_pieces(raw):
+    """The entries of a comma or semicolon list, blanks left out."""
+    pieces = []
+    for piece in re.split(r"[,;]", str(raw or "")):
+        piece = piece.strip()
+        if piece:
+            pieces.append(piece)
+    return pieces
+
+
+def _rr_refuse_a_dropped_tag(name):
+    """Raise ValueError if ``name`` is a tag Royal Road no longer has."""
+    for gone_name, nearest in RR_TAGS_NO_LONGER_THERE.items():
+        if name.lower() != gone_name.lower():
             continue
-        if lookup:
-            # Case-insensitive label lookup
-            matched = None
-            for label, slug in lookup.items():
-                if label.lower() == s.lower():
-                    matched = slug
+        message = f"Royal Road no longer has a {gone_name} tag."
+        if nearest:
+            message += f" The nearest it has now is {nearest}."
+        raise ValueError(message + " Take it out of the tags and search again.")
+
+
+def _rr_slugs(raw, *name_tables, old_names=None):
+    """The slugs for a comma or semicolon list of names.
+
+    A name is matched whatever its capitals, in each of ``name_tables``
+    in turn, by today's name or an earlier one. Anything else is taken
+    to be a slug already and passed on as typed, so a tag Royal Road
+    adds later can be used before these tables learn it. A tag Royal
+    Road has dropped raises ValueError (see RR_TAGS_NO_LONGER_THERE).
+    """
+    slugs = []
+    for piece in _rr_pieces(raw):
+        _rr_refuse_a_dropped_tag(piece)
+        wanted = piece.lower()
+        for old_name, name in (old_names or {}).items():
+            if old_name.lower() == wanted:
+                wanted = name.lower()
+                break
+        slug = None
+        for table in name_tables:
+            for name, table_slug in table.items():
+                if name.lower() == wanted:
+                    slug = table_slug
                     break
-            out.append(matched if matched else s)
-        else:
-            out.append(s)
-    return out
+            if slug is not None:
+                break
+        slugs.append(slug if slug is not None else piece)
+    return slugs
+
+
+def _rr_genre_slugs(filters):
+    """Slugs of the genres asked for, each once: the one from the
+    search form's Genre box (``genre``) and any from the older comma
+    list (``genres``), which the command line still takes."""
+    slugs = []
+    one_genre = str(filters.get("genre") or "").strip()
+    if one_genre.lower() != "any":
+        slugs.extend(_rr_slugs(one_genre, RR_GENRES))
+    slugs.extend(_rr_slugs(filters.get("genres"), RR_GENRES))
+    return list(dict.fromkeys(slugs))
 
 
 def _rr_positive_int(value, name):
@@ -1691,69 +1855,106 @@ def _rr_positive_int(value, name):
     return n
 
 
-def _collect_rr_tag_slugs(filters):
-    """Gather tagsAdd slugs from the three filter surfaces — genres,
-    tags, and the legacy free-text `tags` field — in a single list.
-    De-dupes so a user who selects "Fantasy" in genres and then also
-    types "fantasy" in tags doesn't send it twice.
+def _rr_page_bounds(filters):
+    """The fewest and the most pages asked for, either of them None.
+
+    Royal Road measures a story in pages and takes no bound in words:
+    asked on 2026-12-05 it took no notice of minWords, while minPages
+    narrowed the results. So a bound in words is turned into pages at
+    the site's own rate (RR_WORDS_PER_PAGE, which the Words column of
+    the results is worked out with too). Given a bound in words and
+    one in pages, the tighter wins.
     """
-    seen = []
-    for source, lookup in (
-        ("genres", RR_GENRES),
-        ("tags_picked", RR_TAGS),
-        ("tags", None),
-    ):
-        for slug in _rr_slug_list(filters.get(source), lookup):
-            if slug and slug not in seen:
-                seen.append(slug)
-    return seen
+    from .royalroad import RR_WORDS_PER_PAGE
+
+    fewest = _rr_positive_int(filters.get("min_pages"), "min_pages")
+    most = _rr_positive_int(filters.get("max_pages"), "max_pages")
+    min_words = _rr_positive_int(filters.get("min_words"), "min_words")
+    max_words = _rr_positive_int(filters.get("max_words"), "max_words")
+    if min_words is not None:
+        # Rounded up: a story a page short of the bound is too short.
+        pages_for_min_words = -(-min_words // RR_WORDS_PER_PAGE)
+        fewest = pages_for_min_words if fewest is None else max(fewest, pages_for_min_words)
+    if max_words is not None:
+        pages_for_max_words = max_words // RR_WORDS_PER_PAGE
+        most = pages_for_max_words if most is None else min(most, pages_for_max_words)
+    return fewest, most
+
+
+def _collect_rr_tag_slugs(filters):
+    """Everything the search takes as tagsAdd, each slug once: the
+    genres, the tags picked by name, the older list of raw slugs
+    (``tags``), and the content warnings.
+
+    The warnings go the same way as the tags. They used to be sent as
+    warningsAdd, which Royal Road took no notice of when asked on
+    2026-12-05; its own form sends them as tagsAdd.
+    """
+    slugs = list(_rr_genre_slugs(filters))
+    # A genre typed among the tags counts: the search treats them alike.
+    slugs.extend(_rr_slugs(
+        filters.get("tags_picked"), RR_TAGS, RR_GENRES,
+        old_names=RR_TAG_OLD_NAMES,
+    ))
+    slugs.extend(_rr_slugs(filters.get("tags")))
+    slugs.extend(_rr_slugs(
+        filters.get("warnings"), RR_WARNINGS,
+        old_names=RR_WARNING_OLD_NAMES,
+    ))
+    return list(dict.fromkeys(slug for slug in slugs if slug))
+
+
+def _build_rr_list_url(list_slug, filters, page):
+    """The address of one page of a Royal Road list. A list takes one
+    genre and a page number, nothing else."""
+    genre_slugs = _rr_genre_slugs(filters)
+    if len(genre_slugs) > 1:
+        raise ValueError(
+            "Royal Road's lists take one genre at a time, and "
+            f"{len(genre_slugs)} were given ({', '.join(genre_slugs)}). "
+            "Give one, or leave the list out to search, which takes several."
+        )
+    parameters = []
+    if page and page > 1:
+        parameters.append(("page", int(page)))
+    if genre_slugs:
+        parameters.append(("genre", genre_slugs[0]))
+    suffix = "?" + urlencode(parameters) if parameters else ""
+    return RR_BASE + f"/fictions/{list_slug}" + suffix
 
 
 def _build_rr_search_url(query, filters, page=1):
-    list_key = (filters.get("list") or "").strip().lower()
-    list_slug = RR_LISTS.get(list_key)
-    tag_slugs = _collect_rr_tag_slugs(filters)
-    warning_slugs = _rr_slug_list(filters.get("warnings"), RR_WARNINGS)
-
+    list_slug = _rr_list_slug(filters)
     if list_slug and not query:
-        # List endpoints ignore `title=`. Keep tagsAdd / warningsAdd
-        # working so users can browse e.g. "Rising Stars tagged
-        # progression with gore warnings filtered in".
-        params = {}
-        if page and page > 1:
-            params["page"] = int(page)
-        query_parts = (
-            list(params.items())
-            + [("tagsAdd", t) for t in tag_slugs]
-            + [("warningsAdd", w) for w in warning_slugs]
-        )
-        suffix = "?" + urlencode(query_parts) if query_parts else ""
-        return RR_BASE + f"/fictions/{list_slug}" + suffix
+        return _build_rr_list_url(list_slug, filters, page)
 
+    # A title can't be looked for in a list, so with both given it is
+    # the search that runs (rr_search_notes says so for a caller to
+    # pass on). The title-only address must stay exactly as it is:
+    # saved-search watches compare what it returns from one poll to
+    # the next.
     params = {}
     if query:
         params["title"] = query
     if page and page > 1:
         params["page"] = int(page)
-    status = (filters.get("status") or "").strip().lower()
-    if status and status in RR_STATUS and RR_STATUS[status]:
+    status = _rr_named(
+        filters.get("status"), RR_STATUS, RR_STATUS_OTHER_NAMES, "statuses",
+    )
+    if status and RR_STATUS[status]:
         params["status"] = RR_STATUS[status]
-    type_ = (filters.get("type") or "").strip().lower()
-    if type_ and type_ in RR_TYPE and RR_TYPE[type_]:
+    type_ = _rr_named(filters.get("type"), RR_TYPE, {}, "types")
+    if type_ and RR_TYPE[type_]:
         params["type"] = RR_TYPE[type_]
-    order = (filters.get("order_by") or "").strip().lower()
-    if order and order in RR_ORDER_BY and RR_ORDER_BY[order] != "relevance":
+    order = _rr_named(filters.get("order_by"), RR_ORDER_BY, {}, "sorts")
+    if order and RR_ORDER_BY[order] != "relevance":
         params["orderBy"] = RR_ORDER_BY[order]
 
-    for key, param in (
-        ("min_words", "minWords"),
-        ("max_words", "maxWords"),
-        ("min_pages", "minPages"),
-        ("max_pages", "maxPages"),
-    ):
-        n = _rr_positive_int(filters.get(key), key)
-        if n is not None:
-            params[param] = n
+    fewest_pages, most_pages = _rr_page_bounds(filters)
+    if fewest_pages is not None:
+        params["minPages"] = fewest_pages
+    if most_pages is not None:
+        params["maxPages"] = most_pages
 
     # Rating is 0.0–5.0 on RR; pass through as-is when non-empty.
     rating_raw = filters.get("min_rating")
@@ -1766,20 +1967,91 @@ def _build_rr_search_url(query, filters, page=1):
             raise ValueError(f"min_rating must be between 0 and 5, got {rating}")
         params["minRating"] = rating
 
-    if tag_slugs or warning_slugs:
-        return (
-            RR_BASE + "/fictions/search?" +
-            urlencode(
-                list(params.items())
-                + [("tagsAdd", t) for t in tag_slugs]
-                + [("warningsAdd", w) for w in warning_slugs]
-            )
-        )
-    return RR_BASE + "/fictions/search?" + urlencode(params)
+    tag_slugs = _collect_rr_tag_slugs(filters)
+    return RR_BASE + "/fictions/search?" + urlencode(
+        list(params.items()) + [("tagsAdd", slug) for slug in tag_slugs]
+    )
 
 
-def _parse_rr_results(html):
+def rr_search_notes(query, filters):
+    """Sentences about anything asked for that this Royal Road search
+    will not use, for a caller to pass on. Empty when it uses it all.
+
+    The search form switches off what a list can't use, so it has
+    nothing to say; the command line prints these.
+    """
+    filters = filters or {}
+    list_slug = _rr_list_slug(filters)
+    if not list_slug:
+        return []
+    list_name = next(name for name, slug in RR_LISTS.items() if slug == list_slug)
+    if query:
+        return [
+            f"Royal Road's lists can't be searched by title, so this is a "
+            f"title search and the {list_name} list is not used."
+        ]
+    ignored = [key for key in _RR_FILTERS_A_LIST_IGNORES if filters.get(key)]
+    if not ignored:
+        return []
+    return [
+        "Royal Road's lists take a genre and nothing else, so these are "
+        "not used: " + ", ".join(ignored) + "."
+    ]
+
+
+_RR_RATING_LABEL_RE = re.compile(r"^\s*Rating:\s*([0-9]+(?:\.[0-9]+)?)\s+out of 5")
+
+
+def _rr_page_showing(soup):
+    """The number of the page Royal Road sent, read from its row of
+    page numbers, or None when the page has no such row."""
+    pagination = soup.find("ul", class_="pagination")
+    if pagination is None:
+        return None
+    active = pagination.find("li", class_="page-active")
+    link = active.find("a", attrs={"data-page": True}) if active else None
+    if link is None:
+        return None
+    try:
+        return int(link["data-page"])
+    except (TypeError, ValueError):
+        return None
+
+
+def _rr_has_a_later_page(soup, page):
+    """Whether Royal Road's row of page numbers offers a page after
+    ``page``. A page without the row is the only one: Trending and
+    Rising Stars are a single page of fifty."""
+    pagination = soup.find("ul", class_="pagination")
+    if pagination is None:
+        return False
+    for link in pagination.find_all("a", attrs={"data-page": True}):
+        try:
+            number = int(link["data-page"])
+        except (TypeError, ValueError):
+            continue
+        if number > page:
+            return True
+    return False
+
+
+def _parse_rr_page(html, *, page=1, every_story_is_complete=False):
+    """The result rows on a Royal Road listing page, and whether the
+    site has a page after it.
+
+    ``every_story_is_complete`` is for the Complete list, whose cards
+    leave the status label off because it would be the same on all of
+    them.
+    """
+    from .royalroad import RR_WORDS_PER_PAGE
+
     soup = BeautifulSoup(html, "lxml")
+    # Asked for a page a one-page list doesn't have, Royal Road sends
+    # page 1 again. Those rows are not page 2's, and Load More used to
+    # add them a second time.
+    if page > 1 and _rr_page_showing(soup) != page:
+        return [], False
+
     results = []
     for item in soup.find_all("div", class_="fiction-list-item"):
         title_link = item.find("h2", class_="fiction-title")
@@ -1802,10 +2074,9 @@ def _parse_rr_results(html):
         # the card only carries STUB with no completion label (common for
         # stubbed works), flag the result for later enrichment from the
         # fiction page — see search_royalroad().
-        status = "In-Progress"
+        status = "Complete" if every_story_is_complete else "In-Progress"
         stubbed = False
-        completion_from_card = False
-        rating = "?"
+        completion_from_card = every_story_is_complete
         labels = [
             lbl.get_text(strip=True).upper()
             for lbl in item.find_all("span", class_="label")
@@ -1828,6 +2099,15 @@ def _parse_rr_results(html):
         elif stubbed:
             status = "Stubbed"
 
+        # Readers' average rating, out of five. Royal Road's cards have
+        # no age rating to put in this column, and leave the stars off
+        # a story with too few ratings ("Too Few Ratings").
+        rating = ""
+        rated = item.find(attrs={"aria-label": _RR_RATING_LABEL_RE})
+        if rated is not None:
+            stars = _RR_RATING_LABEL_RE.match(rated["aria-label"]).group(1)
+            rating = f"{stars} stars"
+
         # Genre tags
         tag_links = item.find_all("a", class_="fiction-tag")
         genre_or_fandom = ", ".join(a.get_text(strip=True) for a in tag_links[:5])
@@ -1844,7 +2124,7 @@ def _parse_rr_results(html):
         chapters_m = re.search(r"(\d[\d,]*)\s+Chapters", stats_text)
         if pages_m:
             pages = int(pages_m.group(1).replace(",", ""))
-            words = f"~{pages * 275:,}"
+            words = f"~{pages * RR_WORDS_PER_PAGE:,}"
         else:
             words = "?"
         chapters = chapters_m.group(1) if chapters_m else "?"
@@ -1880,78 +2160,292 @@ def _parse_rr_results(html):
             "_stubbed_unknown": stubbed_unknown,
         })
 
-    return results
+    return results, _rr_has_a_later_page(soup, page)
+
+
+def _parse_rr_results(html):
+    """The result rows on the first page of a Royal Road listing."""
+    rows, _has_a_later_page = _parse_rr_page(html)
+    return rows
+
+
+# ── Royal Road: getting a listing past Cloudflare ─────────────────
+#
+# Royal Road sits behind Cloudflare, which answers some requests with
+# its "Just a moment..." check (HTTP 403, ``cf-mitigated: challenge``)
+# instead of the page. Whether it does depends on which browser the
+# request looks like. Measured on 2026-12-05 from one home connection,
+# slowly, against the listings, with curl_cffi 0.17.0:
+#
+#   chrome146 (what plain "chrome" meant up to 0.15)   0 of 5 challenged
+#   safari                                             0 of 5
+#   chrome (Chrome 152 there, on Windows or a Mac)    15 of 39
+#   firefox                                            3 of 5
+#   chrome with Chrome's extra client-hint headers     5 of 5
+#
+# and with curl_cffi 0.15.0, whose "chrome" is chrome146, 0 of 24. The
+# kind of search made no difference: a title search was challenged as
+# often as a list. The search used to ask as plain "chrome", once, on
+# a new connection for each page, so with 0.17.0 (in the Windows
+# download from late October 2026) most searches ended at an HTTP 403.
+#
+# A challenged connection is dropped and the next try is made on a new
+# one, as the next browser in the chain: asking again on the same
+# connection was challenged again 9 times in 14. No client-hint
+# headers are added. The connection that gets through is kept for the
+# rest of that search (its later pages, its stubbed stories), and the
+# browser that got through goes first next time.
+
+_RR_IMPERSONATE_CHAIN = ("chrome146", "safari", "chrome146", "chrome", "safari")
+
+# Seconds to wait after each refusal before the next try. A search
+# that never gets through has waited 6.5 seconds in all, plus the
+# requests themselves, before it says so.
+_RR_PAUSES_AFTER_A_REFUSAL = (0.5, 1.0, 2.0, 3.0)
+
+_RR_REQUEST_TIMEOUT_S = 30
+
+# The connection this thread's search got through on, and as which
+# browser. The search form runs each search (and each Load More) on a
+# thread of its own, so this lasts one search there.
+_rr_this_thread = threading.local()
+
+# The browser the last search to get through looked like, whichever
+# thread ran it. Tried first by the next search.
+_rr_browser_that_last_got_through = None
+
+
+def _rr_browsers_to_try():
+    """The chain of browsers for one fetch, with the one that last got
+    through moved to the front. The chain keeps its length, which is
+    the number of tries."""
+    chain = list(_RR_IMPERSONATE_CHAIN)
+    best = _rr_browser_that_last_got_through
+    if best and best != chain[0]:
+        chain = [best] + chain[:-1]
+    return chain
+
+
+def _rr_refusal(response):
+    """What is wrong with a Royal Road answer, in a few words, or None
+    when it is the page asked for."""
+    headers = getattr(response, "headers", None) or {}
+    if (headers.get("cf-mitigated") or "").lower() == "challenge":
+        return f"a Cloudflare challenge (HTTP {response.status_code})"
+    if response.status_code != 200:
+        return f"HTTP {response.status_code}"
+    # Cloudflare can send the same check with a 200.
+    start = response.text[:_SEARCH_CF_CHALLENGE_BODY_PREFIX].lower()
+    if "just a moment" in start and "cloudflare" in start:
+        return "a Cloudflare challenge (HTTP 200)"
+    return None
+
+
+def _forget_rr_connection():
+    """Drop the connection kept for this thread, so the next request
+    opens a new one."""
+    _rr_this_thread.session = None
+    _rr_this_thread.browser = None
+
+
+def _fetch_rr_listing(url):
+    """Fetch one page of a Royal Road listing, trying again on a new
+    connection when Cloudflare challenges it.
+
+    Returns the page's HTML and the session that got it, for the
+    stubbed-story lookups that follow on the same connection. Raises
+    RuntimeError, in words meant for the person searching, when no try
+    gets through. Every answer that isn't the page is logged, with the
+    address, the browser and which try it was: the search form's own
+    messages never reach the log file, and without these lines a
+    search that failed on someone's machine left nothing to go on.
+    """
+    global _rr_browser_that_last_got_through
+    from curl_cffi.requests.exceptions import ImpersonateError
+
+    logger.info("Royal Road search: %s", url)
+    # The connection kept from this search's earlier page goes first.
+    tries = []
+    kept_session = getattr(_rr_this_thread, "session", None)
+    if kept_session is not None:
+        tries.append((getattr(_rr_this_thread, "browser", None), kept_session))
+    for browser in _rr_browsers_to_try():
+        tries.append((browser, None))
+
+    pauses = list(_RR_PAUSES_AFTER_A_REFUSAL)
+    if kept_session is not None:
+        # The kept connection is one try more than the chain has, so it
+        # gets a wait of its own, the shortest, and the chain keeps its
+        # usual ones. Otherwise the last two tries ran back to back.
+        pauses.insert(0, pauses[0])
+    refusals = []
+    for number, (browser, session) in enumerate(tries, start=1):
+        try:
+            if session is None:
+                session = curl_requests.Session(impersonate=browser)
+            response = session.get(url, timeout=_RR_REQUEST_TIMEOUT_S)
+        except ImpersonateError:
+            # This curl_cffi doesn't know the browser (an older one has
+            # no chrome146). The next in the chain, with no wait.
+            logger.debug("Royal Road search: this curl_cffi can't ask as %s", browser)
+            continue
+        except Exception as error:
+            _forget_rr_connection()
+            problem = f"no answer ({error})"
+        else:
+            problem = _rr_refusal(response)
+            if problem is None:
+                _rr_this_thread.session = session
+                _rr_this_thread.browser = browser
+                _rr_browser_that_last_got_through = browser
+                if refusals:
+                    logger.info(
+                        "Royal Road search: got through on try %d, as %s.",
+                        number, browser,
+                    )
+                return response.text, session
+            _forget_rr_connection()
+            if response.status_code == 404:
+                logger.warning("Royal Road search: HTTP 404 for %s", url)
+                raise RuntimeError(
+                    "Royal Road search failed (HTTP 404): it has no page "
+                    f"at {url}."
+                )
+        refusals.append(problem)
+        logger.warning(
+            "Royal Road search: %s on try %d of %d, as %s, for %s",
+            problem, number, len(tries), browser, url,
+        )
+        if pauses and number < len(tries):
+            time.sleep(pauses.pop(0))
+
+    logger.warning(
+        "Royal Road search: gave up on %s after %d tries.", url, len(refusals),
+    )
+    if not refusals:
+        raise RuntimeError(
+            "Royal Road search failed: this copy of Ficary has no browser "
+            "profile it can ask as. This should never happen, so if you "
+            "see it, please report it."
+        )
+    if all("Cloudflare challenge" in problem for problem in refusals):
+        raise RuntimeError(
+            "Royal Road's Cloudflare check turned the search away "
+            f"{len(refusals)} times running (HTTP 403). It usually lets "
+            "up within a minute or two: search again then."
+        )
+    raise RuntimeError(
+        f"Royal Road search failed after {len(refusals)} tries: the last "
+        f"answer was {refusals[-1]}. Search again in a minute or two."
+    )
 
 
 def _fetch_rr_fiction_status(session, fiction_url):
     """Pull the canonical completion label (Complete/In-Progress/Hiatus/…)
     from a Royal Road fiction page. Used to fill in the status for
     stubbed search results, whose cards don't carry completion info.
-    Returns None if the page can't be parsed.
+
+    Returns the label, or None when the page has none, and whether the
+    site answered with the page at all. One try, on the connection the
+    listing came over: this is a nicety, not worth a wait.
     """
     try:
-        resp = session.get(fiction_url, timeout=30)
-    except Exception:
-        return None
-    if resp.status_code != 200:
-        return None
+        resp = session.get(fiction_url, timeout=_RR_REQUEST_TIMEOUT_S)
+    except Exception as error:
+        logger.info("Royal Road search: no answer for %s (%s)", fiction_url, error)
+        return None, False
+    problem = _rr_refusal(resp)
+    if problem is not None:
+        logger.info("Royal Road search: %s for %s", problem, fiction_url)
+        return None, False
     soup = BeautifulSoup(resp.text, "lxml")
     for lbl in soup.find_all("span", class_="label"):
         text = lbl.get_text(strip=True).upper()
         if text == "COMPLETED":
-            return "Complete"
+            return "Complete", True
         if text == "ONGOING":
-            return "In-Progress"
+            return "In-Progress", True
         if text in ("HIATUS", "DROPPED", "INACTIVE"):
-            return text.title()
-    return None
+            return text.title(), True
+    return None, True
+
+
+def _fill_in_stubbed_statuses(rows, session):
+    """Give each stubbed row whose card had no completion label the
+    one on its story's own page: "Complete (Stubbed)" instead of a
+    bare "Stubbed". One request a row, on the listing's connection.
+
+    The lookups stop at the first one the site doesn't answer, and the
+    rows left keep "Stubbed": the listing itself is what was asked
+    for, and it has arrived.
+    """
+    site_is_answering = True
+    left_as_stubbed = 0
+    for row in rows:
+        if not row.pop("_stubbed_unknown", False):
+            continue
+        if not site_is_answering:
+            left_as_stubbed += 1
+            continue
+        status, site_is_answering = _fetch_rr_fiction_status(session, row["url"])
+        if status:
+            row["status"] = f"{status} (Stubbed)"
+        elif not site_is_answering:
+            left_as_stubbed += 1
+    if left_as_stubbed:
+        logger.info(
+            "Royal Road search: %d stubbed stor%s left as Stubbed, the "
+            "site having stopped answering for their own pages.",
+            left_as_stubbed, "y" if left_as_stubbed == 1 else "ies",
+        )
 
 
 def search_royalroad(query, *, page=1, **filters):
     """Search royalroad.com. Returns result dicts matching search_ffn shape.
 
     Keyword filters:
-        status:   any / ongoing / hiatus / completed / dropped / stub
+        list:     one of Royal Road's lists instead of its search (see
+                  RR_LISTS): Best Rated / Trending / Ongoing Fictions /
+                  Complete / Popular This Week / Latest Updates /
+                  Newest Fictions / Rising Stars / Writathon
+        genre:    one genre by name (see RR_GENRES, e.g. "Fantasy").
+                  The one filter a list takes.
+        genres:   comma-separated genre names. The search takes
+                  several; a list takes one.
+        status:   any / ongoing / hiatus / completed / dropped /
+                  inactive / stub
         type:     any / original / fanfiction
-        order_by: relevance / popularity / last update / pages / rating / title
-        genres:   comma-separated RR genre labels (see RR_GENRES, e.g.
-                  "Fantasy,Sci-fi"). Accepts raw slugs too.
-        tags_picked: comma-separated RR tag labels (see RR_TAGS, e.g.
+        order_by: relevance / popularity / rating / last update /
+                  release date / followers / pages / views / title /
+                  author
+        tags_picked: comma-separated tag names (see RR_TAGS, e.g.
                   "LitRPG,Progression"). Accepts raw slugs too.
-        tags:     legacy free-text tag list (raw slugs, e.g. "progression,magic")
-        warnings: comma-separated warning labels (see RR_WARNINGS) —
+        tags:     comma-separated raw tag slugs (e.g. "progression,magic")
+        warnings: comma-separated warning names (see RR_WARNINGS);
                   selects fictions that carry each listed warning.
-        min_words / max_words: word-count bounds (integer).
-        min_pages / max_pages: page-count bounds (integer).
+        min_words / max_words: length bounds in words, sent as pages
+                  (see _rr_page_bounds).
+        min_pages / max_pages: length bounds in pages.
         min_rating: minimum average rating 0.0-5.0.
-        list:     search (default) / best rated / trending / active popular /
-                  weekly popular / monthly popular / latest updates /
-                  new releases / complete / rising stars
 
-    `page` (keyword-only) selects a specific results page. When `list` is
-    set to one of the non-search values and the query is empty, the
-    corresponding RR discovery page is browsed; `tags` and `warnings`
-    still filter, but `status`/`type`/`order_by` and the min/max numeric
-    filters do not apply to list-browse endpoints. A non-empty query always
-    uses title search because Royal Road's discovery endpoints ignore it.
+    `page` (keyword-only) selects a specific results page. A list is
+    browsed when `list` names one and the query is empty; it takes the
+    genre and nothing else (rr_search_notes says what a given search
+    won't use). A non-empty query always uses the title search,
+    because a list can't be searched.
+
+    The rows come back as a SearchPage whose ``exhausted`` says whether
+    Royal Road has a page after this one.
     """
     url = _build_rr_search_url(query, filters, page=page)
-    session = curl_requests.Session(impersonate="chrome")
-    resp = session.get(url, timeout=30)
-    if resp.status_code != 200:
-        raise RuntimeError(
-            f"Royal Road search failed (HTTP {resp.status_code})."
-        )
-    results = _parse_rr_results(resp.text)
-    # Enrich stubbed results whose cards don't carry a completion label.
-    # The fiction page reliably does, so one cheap GET per such row
-    # gives us "Complete (Stubbed)" instead of a bare "Stubbed".
-    for r in results:
-        if r.pop("_stubbed_unknown", False):
-            real = _fetch_rr_fiction_status(session, r["url"])
-            if real:
-                r["status"] = f"{real} (Stubbed)"
-    return results
+    html, session = _fetch_rr_listing(url)
+    list_slug = None if query else _rr_list_slug(filters)
+    rows, has_a_later_page = _parse_rr_page(
+        html, page=page,
+        every_story_is_complete=(list_slug == _RR_LIST_OF_COMPLETE_STORIES),
+    )
+    _fill_in_stubbed_statuses(rows, session)
+    return SearchPage(rows, exhausted=not has_a_later_page)
 
 
 # ── Literotica search ─────────────────────────────────────────────

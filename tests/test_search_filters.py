@@ -281,16 +281,15 @@ class TestCollapseLiteroticaSeries:
         url = _build_rr_search_url("", {"list": "rising stars"})
         assert url.endswith("/fictions/rising-stars"), url
 
-    def test_rr_list_browse_preserves_tags_and_page(self):
+    def test_rr_list_browse_keeps_the_page_and_leaves_tags_out(self):
+        # Asked on 2026-12-05, a Royal Road list given tagsAdd came back
+        # unchanged: a list takes a page and a genre, nothing else.
         from ficary.search import _build_rr_search_url
         url = _build_rr_search_url(
             "", {"list": "best rated", "tags": "progression,magic"},
             page=3,
         )
-        assert "/fictions/best-rated?" in url
-        assert "page=3" in url
-        assert "tagsAdd=progression" in url
-        assert "tagsAdd=magic" in url
+        assert url.endswith("/fictions/best-rated?page=3"), url
 
     def test_rr_search_default_uses_search_endpoint(self):
         from ficary.search import _build_rr_search_url
@@ -643,13 +642,17 @@ class TestExpandedRRFilters:
         assert "tagsAdd=litrpg" in url
         assert "tagsAdd=progression" in url
 
-    def test_warnings_label_resolves_to_warningsadd(self):
+    def test_warnings_label_resolves_to_tagsadd(self):
+        # Royal Road reads a warning as a tag (asked on 2026-12-05 it
+        # took no notice of warningsAdd), and Gore is Graphic Violence
+        # there now.
         from ficary.search import _build_rr_search_url
         url = _build_rr_search_url(
             "dungeon", {"warnings": "Gore, Profanity"},
         )
-        assert "warningsAdd=gore" in url
-        assert "warningsAdd=profanity" in url
+        assert "tagsAdd=graphic_violence" in url
+        assert "tagsAdd=profanity" in url
+        assert "warningsAdd" not in url
 
     def test_raw_slug_passthrough(self):
         from ficary.search import _build_rr_search_url
@@ -680,9 +683,13 @@ class TestExpandedRRFilters:
                 "min_rating": "4.2",
             },
         )
-        assert "minWords=50000" in url
-        assert "maxWords=500000" in url
+        # A bound in words is sent as pages, at 275 words to the page
+        # (the site took no notice of minWords on 2026-12-05). 50,000
+        # words is 182 pages, so the 200-page bound is the tighter one;
+        # 500,000 words is 1,818 pages.
         assert "minPages=200" in url
+        assert "maxPages=1818" in url
+        assert "Words=" not in url
         assert "minRating=4.2" in url
 
     def test_min_rating_out_of_range_raises(self):
@@ -697,7 +704,8 @@ class TestExpandedRRFilters:
         with pytest.raises(ValueError):
             _build_rr_search_url("x", {"min_words": "lots"})
 
-    def test_list_browse_keeps_new_tags_and_warnings(self):
+    def test_list_browse_takes_the_genre_and_leaves_warnings_out(self):
+        # A list is narrowed by genre=, and by nothing else.
         from ficary.search import _build_rr_search_url
         url = _build_rr_search_url(
             "", {
@@ -706,9 +714,7 @@ class TestExpandedRRFilters:
                 "warnings": "Gore",
             },
         )
-        assert "/fictions/rising-stars?" in url
-        assert "tagsAdd=fantasy" in url
-        assert "warningsAdd=gore" in url
+        assert url.endswith("/fictions/rising-stars?genre=fantasy"), url
 
 
 class TestAO3CategoryAndLanguage:

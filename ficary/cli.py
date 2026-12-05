@@ -1966,9 +1966,10 @@ def _search_result_details(row: dict, *, with_length: bool = True) -> str:
     and how long, leaving out whatever the site's listing does not say.
 
     Every field used to be printed whether or not it held anything.
-    Royal Road's listing has no author and no rating, so each of its
-    results read "by  | Fantasy | ... | Rated ?", which a screen reader
-    speaks as "by, vertical bar" and "rated question mark".
+    Royal Road's listing has no author, and no rating for a story too
+    few people have rated, so its results read "by  | Fantasy | ... |
+    Rated ?", which a screen reader speaks as "by, vertical bar" and
+    "rated question mark".
     """
     def known(key: str) -> bool:
         return row.get(key) not in _UNKNOWN_SEARCH_VALUES
@@ -2096,6 +2097,18 @@ def _handle_search(args: argparse.Namespace) -> None:
     print(f"Searching {site_label} for: {query_desc}")
     if filters:
         print("Filters: " + ", ".join(f"{k}={v}" for k, v in filters.items()))
+    if args.site == "royalroad":
+        # A Royal Road list takes a genre and nothing else, and can't be
+        # searched by title. Say what this search is not going to use,
+        # instead of handing back results that look as if it had.
+        from .search import rr_search_notes
+        try:
+            for note in rr_search_notes(args.search, filters):
+                print(note)
+        except ValueError:
+            # A list or filter Royal Road doesn't have. The search
+            # below refuses it and says why.
+            pass
     print()
 
     limit = max(1, int(args.limit))
@@ -5446,7 +5459,8 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="S",
         help=(
             "Completion status: in-progress, complete "
-            "(mapped to AO3's 'complete' field automatically)."
+            "(mapped to AO3's 'complete' field automatically). Royal "
+            "Road also takes hiatus, dropped, inactive and stub."
         ),
     )
     parser.add_argument(
@@ -5612,19 +5626,23 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--rr-order-by",
         metavar="SORT",
-        help=f"Royal Road-only sort: {', '.join(list(RR_ORDER_BY)[:5])}, ...",
+        help=f"Royal Road-only sort: {', '.join(RR_ORDER_BY)}",
     )
     parser.add_argument(
         "--rr-tags",
         metavar="TAGS",
-        help="Royal Road-only: comma-separated raw tag slugs (e.g. 'progression,magic')",
+        help=(
+            "Royal Road-only: comma-separated tags, as the slugs Royal "
+            "Road's own addresses use (e.g. 'progression,magic')"
+        ),
     )
     parser.add_argument(
         "--rr-genres",
         metavar="GENRES",
         help=(
-            "Royal Road-only: comma-separated genre labels (e.g. "
-            "'Fantasy,Sci-fi'). See search.RR_GENRES for the full list."
+            "Royal Road-only: comma-separated genres by name (e.g. "
+            "'Fantasy,Sci-fi'). A search takes several; a list "
+            "(--rr-list) takes one. See search.RR_GENRES for them all."
         ),
     )
     parser.add_argument(
@@ -5632,18 +5650,21 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="WARN",
         help=(
             "Royal Road-only: comma-separated content warnings required "
-            "(e.g. 'Profanity,Gore'). See search.RR_WARNINGS."
+            "(e.g. 'Profanity,Graphic Violence'). See search.RR_WARNINGS."
         ),
     )
     parser.add_argument(
         "--rr-min-words",
         metavar="N",
-        help="Royal Road-only: minimum word count",
+        help=(
+            "Royal Road-only: minimum word count. Royal Road counts in "
+            "pages, so this is sent as pages at 275 words to the page."
+        ),
     )
     parser.add_argument(
         "--rr-max-words",
         metavar="N",
-        help="Royal Road-only: maximum word count",
+        help="Royal Road-only: maximum word count, sent as pages the same way",
     )
     parser.add_argument(
         "--rr-min-pages",
@@ -5673,11 +5694,13 @@ def _build_parser() -> argparse.ArgumentParser:
         "--rr-list",
         metavar="LIST",
         help=(
-            "Royal Road-only: browse one of RR's curated lists instead of "
-            "free-text search. Options: best rated / trending / active "
-            "popular / weekly popular / monthly popular / latest updates / "
-            "new releases / complete / rising stars. The query argument is "
-            "ignored when this is set."
+            "Royal Road-only: browse one of Royal Road's lists instead "
+            "of searching. Options: best rated / trending / ongoing "
+            "fictions / complete / popular this week / latest updates / "
+            "newest fictions / rising stars / writathon. A list takes one "
+            "genre (--rr-genres) and no other filter, and it can't be "
+            "searched: given --search as well, the title search runs "
+            "and the list is not used."
         ),
     )
     parser.add_argument(
