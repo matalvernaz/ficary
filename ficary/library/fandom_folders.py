@@ -5,6 +5,8 @@ A new download is sorted into a folder named after its fandom, as the site names
 The library's index holds the fandom of every story in it and the folder each one is in. So the folder a fandom is kept in can be read from where its stories are, whatever the folder is called.
 
 The rule was set against a real index of 819 stories. There, one folder held 413 stories under the folder's own name and 5 under the name another site gives the same fandom, which is why a fandom need not be a large part of its folder when the two names agree, and why one stray story of some other fandom must never be enough.
+
+The index is as old as the last time the library was read, and the folders can have been moved about by hand since. So a story of the fandom only counts when its file is still where the index has it (``path_a_story_is_at``): a folder its stories were moved out of is not where the fandom is kept, however many the index remembers there.
 """
 
 from __future__ import annotations
@@ -50,21 +52,51 @@ def fandoms_of(entry: dict) -> list[str]:
     return names
 
 
+def _parts_of(relpath: str) -> list[str]:
+    """The folders and the file a path of the index names, in order. The index keeps paths as the system that scanned them writes them, so either slash divides."""
+    return [part for part in re.split(r"[\\/]", relpath) if part]
+
+
 def top_folder_of(relpath) -> str | None:
-    """The folder of the library a story's file is in: the first part of its path. None for a file in the library's own folder. The index keeps paths as the system that scanned them writes them, so either slash divides."""
+    """The folder of the library a story's file is in: the first part of its path. None for a file in the library's own folder."""
     if not isinstance(relpath, str):
         return None
-    parts = [part for part in re.split(r"[\\/]", relpath) if part]
+    parts = _parts_of(relpath)
     if len(parts) < 2:
         return None
     return parts[0]
 
 
-def is_a_folder_of(library: Path, name: str) -> bool:
-    """Whether ``name`` is a folder directly inside ``library``. A name that leads somewhere else ("..", or a drive on Windows) is not: the names come from the index's paths, and a download must not leave the library because an index was edited by hand or damaged."""
-    if name in (".", "..") or Path(name).name != name:
+def _is_one_plain_name(part: str) -> bool:
+    """Whether a part of a path names one thing in its folder and leads nowhere else. ``Path.name`` is not the part itself when the part is "." or holds a drive or another folder. It leaves ".." as it is, so that is asked about by itself."""
+    return part != ".." and Path(part).name == part
+
+
+def is_a_file_of(library: Path, relpath: str) -> bool:
+    """Whether the index's path for a story leads to a file that is there, inside ``library``.
+
+    The path is read as ``top_folder_of`` reads it, so the folder taken from a path is the folder its file was looked for in. A path with a part that leads somewhere else ("..", or a drive on Windows) is no file of the library: the paths come from the index, and a download must not leave the library because an index was edited by hand or damaged. A file that cannot be looked at is not there."""
+    parts = _parts_of(relpath)
+    if not all(_is_one_plain_name(part) for part in parts):
         return False
-    return (library / name).is_dir()
+    try:
+        return library.joinpath(*parts).is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def path_a_story_is_at(entry: dict, is_a_file: Callable[[str], bool]) -> str | None:
+    """The path the index has for a story, when its file is there, or None when the story is at none of the places the index has for it.
+
+    The index keeps the first place it saw a story. A later reading that finds the story somewhere else lists that as a second copy and leaves the first place as it is (``LibraryIndex.record``), so a story moved by hand stays at its old path in the index, with its new one among the copies, until the library is scanned afresh. The first place is asked about first, and a copy only when the story is no longer there."""
+    places = [entry.get("relpath")]
+    copies = entry.get("duplicate_relpaths")
+    if isinstance(copies, list):
+        places.extend(copies)
+    for place in places:
+        if isinstance(place, str) and is_a_file(place):
+            return place
+    return None
 
 
 def _words_of(name: str) -> list[str]:
@@ -88,13 +120,13 @@ def folder_a_fandom_is_kept_in(
     entries: Iterable[dict],
     *,
     not_fandom_folders: Iterable[str],
-    is_a_folder: Callable[[str], bool],
+    is_a_file: Callable[[str], bool],
 ) -> str | None:
     """The folder that holds the library's stories of ``fandom``, or None when no folder can be said to.
 
-    ``entries`` are the index's stories. ``not_fandom_folders`` are the names of folders that hold whatever has no folder of its own (Misc, Adult, Original Works and the like), which are never a fandom's folder. ``is_a_folder`` says whether a folder of that name is still in the library: the index can be older than the folders.
+    ``entries`` are the index's stories. ``not_fandom_folders`` are the names of folders that hold whatever has no folder of its own (Misc, Adult, Original Works and the like), which are never a fandom's folder. ``is_a_file`` says whether a story's file is still at a path the index has for it: the index can be older than the files and the folders.
 
-    Only a story of this one fandom counts: a crossover is kept with the crossovers. A folder is where the fandom is kept when either holds:
+    Only a story of this one fandom counts, and only where its file is now: a crossover is kept with the crossovers, and a story that has been moved or deleted says nothing about the folder it was in. So a folder that is found is one that is there, with a story of the fandom in it. A folder is where the fandom is kept when either holds:
 
     - Its name and the fandom's agree (``one_name_is_within_the_other``) and it holds a story of the fandom. One is enough: the names say it is no stray.
     - It holds two or more stories of the fandom, and they are a fair part of what it holds (``ONE_STORY_IN_THIS_MANY``).
@@ -112,13 +144,18 @@ def folder_a_fandom_is_kept_in(
         # An index edited by hand can hold anything. One entry that is no entry does not spoil the rest.
         if not isinstance(entry, dict):
             continue
-        folder = top_folder_of(entry.get("relpath"))
-        if folder is None or folder.casefold() in left_out:
-            continue
         fandoms = fandoms_of(entry)
         if len(fandoms) != 1:
             continue
-        held_by_folder.setdefault(folder, Counter())[fandoms[0].casefold()] += 1
+        its_fandom = fandoms[0].casefold()
+        place = entry.get("relpath")
+        if its_fandom == wanted:
+            # Only the files of the fandom asked about are looked for: a library can hold thousands of stories, on a disk that is slow to ask. The stories of other fandoms are counted where the index has them. One that has gone only makes its old folder look fuller, and a fandom a smaller part of it, which leans toward asking.
+            place = path_a_story_is_at(entry, is_a_file)
+        folder = top_folder_of(place)
+        if folder is None or folder.casefold() in left_out:
+            continue
+        held_by_folder.setdefault(folder, Counter())[its_fandom] += 1
 
     # The folders that can be said to be where this fandom is kept, with how many of its stories each holds.
     candidates = []
@@ -129,8 +166,6 @@ def folder_a_fandom_is_kept_in(
         a_fair_part = of_this_fandom * ONE_STORY_IN_THIS_MANY >= sum(held.values())
         meant = of_this_fandom >= STORIES_THAT_SHOW_IT_WAS_MEANT
         if not (meant and a_fair_part) and not one_name_is_within_the_other(folder, fandom):
-            continue
-        if not is_a_folder(folder):
             continue
         candidates.append((-of_this_fandom, folder.casefold(), folder))
     if not candidates:

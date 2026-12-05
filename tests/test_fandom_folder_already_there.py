@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,8 +27,9 @@ from ficary.library.fandom_folders import (
     fandoms_of,
     folder_a_fandom_is_kept_in,
     folders_that_are_no_fandoms,
-    is_a_folder_of,
+    is_a_file_of,
     one_name_is_within_the_other,
+    path_a_story_is_at,
     top_folder_of,
 )
 from ficary.library.index import SCHEMA_VERSION, LibraryIndex, default_index_path
@@ -45,17 +47,18 @@ def kept(relpath: str, *fandoms: str) -> dict:
 
 
 def stories(how_many: int, folder: str, fandom: str) -> list:
-    """That many stories of one fandom in one folder."""
-    return [kept(f"{folder}/{fandom} {number}.html", fandom) for number in range(how_many)]
+    """That many stories of one fandom in one folder. Each file is named after its fandom, less the characters no file on Windows may have in its name: FanFiction.net's trail, "Books > Harry Potter", has one."""
+    name = re.sub(r'[<>:"/\\|?*]', "_", fandom)
+    return [kept(f"{folder}/{name} {number}.html", fandom) for number in range(how_many)]
 
 
-def folder_for(fandom: str, entries: list, *, gone: tuple = ()) -> str | None:
-    """The folder ``fandom`` is kept in, in a library whose leftover folders have the usual names and where the folders in ``gone`` are no longer there."""
+def folder_for(fandom: str, entries: list, *, gone: tuple = (), no_file_at: tuple = ()) -> str | None:
+    """The folder ``fandom`` is kept in, in a library whose leftover folders have the usual names, where the folders in ``gone`` are no longer there, with all that was in them, and the paths in ``no_file_at`` hold no file any more."""
     return folder_a_fandom_is_kept_in(
         fandom,
         entries,
         not_fandom_folders=folders_that_are_no_fandoms("misc", "Adult", "Original Works"),
-        is_a_folder=lambda name: name not in gone,
+        is_a_file=lambda relpath: relpath not in no_file_at and top_folder_of(relpath) not in gone,
     )
 
 
@@ -86,10 +89,10 @@ def test_the_librarys_own_names_for_its_leftover_folders_are_left_out():
     """The three are named in the settings, and can be called anything."""
     named_in_the_settings = folders_that_are_no_fandoms("Everything Else", None, "My own stories")
     for folder in ("Everything Else", "everything else", "My own stories"):
-        found = folder_a_fandom_is_kept_in(FANDOM, stories(6, folder, FANDOM), not_fandom_folders=named_in_the_settings, is_a_folder=lambda name: True)
+        found = folder_a_fandom_is_kept_in(FANDOM, stories(6, folder, FANDOM), not_fandom_folders=named_in_the_settings, is_a_file=lambda relpath: True)
         assert found is None, folder
     # Given as they are written, they are known whatever their capitals.
-    as_written = folder_a_fandom_is_kept_in(FANDOM, stories(6, "everything else", FANDOM), not_fandom_folders=["Everything Else"], is_a_folder=lambda name: True)
+    as_written = folder_a_fandom_is_kept_in(FANDOM, stories(6, "everything else", FANDOM), not_fandom_folders=["Everything Else"], is_a_file=lambda relpath: True)
     assert as_written is None
 
 
@@ -117,6 +120,137 @@ def test_a_folder_that_is_no_longer_there_is_passed_over():
     entries = stories(2, "Westeros", FANDOM) + stories(5, FOLDER, FANDOM)
     assert folder_for(FANDOM, entries, gone=(FOLDER,)) == "Westeros"
     assert folder_for(FANDOM, entries, gone=(FOLDER, "Westeros")) is None
+
+
+# ── An index older than the files ─────────────────────────────────
+
+
+def moved(from_folder: str, to_folder: str, how_many: int, fandom: str = FANDOM) -> list:
+    """Stories the index first saw in one folder and a later reading found in another: it keeps the first place, and lists the second as a copy."""
+    return [
+        {"relpath": f"{from_folder}/{number}.html", "duplicate_relpaths": [f"{to_folder}/{number}.html"], "fandoms": [fandom]}
+        for number in range(how_many)
+    ]
+
+
+def paths_in(folder: str, entries: list) -> tuple:
+    """The first place of each of ``entries`` that is in ``folder``."""
+    return tuple(entry["relpath"] for entry in entries if entry["relpath"].startswith(folder + "/"))
+
+
+def test_stories_that_are_no_longer_where_the_index_has_them_do_not_count():
+    """Both of a fandom's stories are moved out of a folder by hand and the folder is left where it is. The index still has them there, and the next download went back to the folder they were taken out of, with no question asked."""
+    entries = stories(2, FOLDER, FANDOM) + stories(3, FOLDER, "Harry Potter")
+    assert folder_for(FANDOM, entries) == FOLDER
+    assert folder_for(FANDOM, entries, no_file_at=paths_in(FOLDER, stories(2, FOLDER, FANDOM))) is None
+
+
+def test_what_is_left_of_a_fandom_in_a_folder_has_to_be_enough_by_itself():
+    entries = stories(6, FOLDER, FANDOM)
+    every_path = paths_in(FOLDER, entries)
+    assert folder_for(FANDOM, entries, no_file_at=every_path[2:]) == FOLDER
+    # One story left, in a folder of another name: one is a stray.
+    assert folder_for(FANDOM, entries, no_file_at=every_path[1:]) is None
+
+
+def test_the_folder_the_stories_are_in_now_wins_over_the_one_the_index_has_more_in():
+    entries = stories(5, "Westeros", FANDOM) + stories(2, FOLDER, FANDOM)
+    assert folder_for(FANDOM, entries) == "Westeros"
+    assert folder_for(FANDOM, entries, no_file_at=paths_in("Westeros", entries)) == FOLDER
+
+
+def test_a_story_moved_by_hand_counts_where_a_later_reading_found_it():
+    """A reading of the library that finds a story it knows at another path keeps the old path and lists the new one as a copy. So this is what the index holds for a folder that was sorted out by hand and read in again."""
+    entries = moved("Westeros", FOLDER, 2)
+    assert folder_for(FANDOM, entries, no_file_at=paths_in("Westeros", entries)) == FOLDER
+    assert path_a_story_is_at(entries[0], lambda relpath: relpath.startswith(FOLDER)) == f"{FOLDER}/0.html"
+
+
+def test_a_copy_does_not_count_while_the_story_is_still_at_its_first_place():
+    entries = moved("Westeros", FOLDER, 2)
+    assert folder_for(FANDOM, entries) == "Westeros"
+    assert path_a_story_is_at(entries[0], lambda relpath: True) == "Westeros/0.html"
+
+
+def test_a_story_at_none_of_its_places_is_at_none():
+    entries = moved("Westeros", FOLDER, 2)
+    assert path_a_story_is_at(entries[0], lambda relpath: False) is None
+    assert folder_for(FANDOM, entries, no_file_at=paths_in("Westeros", entries) + (f"{FOLDER}/0.html", f"{FOLDER}/1.html")) is None
+
+
+def test_copies_of_the_wrong_shape_are_passed_over():
+    there = lambda relpath: True  # noqa: E731
+    assert path_a_story_is_at({"relpath": None, "duplicate_relpaths": "a/b.html"}, there) is None
+    assert path_a_story_is_at({"relpath": 5, "duplicate_relpaths": [None, 5, f"{FOLDER}/a.html"]}, there) == f"{FOLDER}/a.html"
+    assert path_a_story_is_at({}, there) is None
+
+
+def test_only_the_files_of_the_fandom_asked_about_are_looked_for():
+    """A library can hold thousands of stories on a disk that is slow to ask. And a copy is asked about only when the first place holds no file."""
+    entries = stories(2, FOLDER, FANDOM) + moved("Westeros", FOLDER, 1) + stories(40, "Harry Potter", "Harry Potter") + moved("Old", "New", 3, fandom="Harry Potter")
+    asked = []
+
+    def noting(relpath: str) -> bool:
+        asked.append(relpath)
+        return not relpath.startswith("Westeros/")
+
+    found = folder_a_fandom_is_kept_in(
+        FANDOM, entries, not_fandom_folders=folders_that_are_no_fandoms(), is_a_file=noting,
+    )
+    assert found == FOLDER
+    assert asked == [f"{FOLDER}/{FANDOM} 0.html", f"{FOLDER}/{FANDOM} 1.html", "Westeros/0.html", f"{FOLDER}/0.html"]
+
+
+def test_other_fandoms_stories_are_counted_where_the_index_has_them():
+    """Their files are not looked for, so one that has gone still makes its old folder look fuller. That leans toward asking: here the two stories are one in five, where a fresh index would make them the whole folder."""
+    entries = stories(2, FOLDER, FANDOM) + stories(8, FOLDER, "Harry Potter")
+    gone = paths_in(FOLDER, stories(8, FOLDER, "Harry Potter"))
+    assert folder_for(FANDOM, entries, no_file_at=gone) is None
+
+
+def test_a_path_leads_to_a_file_of_the_library_or_to_none(tmp_path):
+    library = tmp_path / "library"
+    (library / FOLDER / "deeper").mkdir(parents=True)
+    (library / FOLDER / "one.html").write_bytes(b"")
+    (library / FOLDER / "deeper" / "two.html").write_bytes(b"")
+    (tmp_path / "outside.html").write_bytes(b"")
+    assert is_a_file_of(library, f"{FOLDER}/one.html")
+    # Windows writes the index's paths with a backslash.
+    assert is_a_file_of(library, f"{FOLDER}\\one.html")
+    assert is_a_file_of(library, f"{FOLDER}\\deeper/two.html")
+    assert not is_a_file_of(library, f"{FOLDER}/three.html")
+    # A folder is no file.
+    assert not is_a_file_of(library, FOLDER)
+    assert not is_a_file_of(library, f"{FOLDER}/deeper")
+    assert not is_a_file_of(library, "")
+    # What is outside the library says nothing about its folders, however the path gets there.
+    assert (library / ".." / "outside.html").is_file()
+    assert not is_a_file_of(library, "../outside.html")
+    assert not is_a_file_of(library, f"{FOLDER}/../../outside.html")
+    assert not is_a_file_of(library, f"./{FOLDER}/one.html")
+    assert not is_a_file_of(library, str(tmp_path / "outside.html"))
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(PermissionError(13, "Permission denied"), id="may not be read"),
+        # What Python before 3.13 raises for a path with a character no path can hold.
+        pytest.param(ValueError("embedded null byte"), id="no path at all"),
+    ],
+)
+def test_a_file_that_cannot_be_looked_at_is_not_there(tmp_path, monkeypatch, error):
+    """Looking can fail for a reason that is none of the lookup's business. That is one story not counted, and not the end of the lookup."""
+    library = tmp_path / "library"
+    (library / FOLDER).mkdir(parents=True)
+    (library / FOLDER / "one.html").write_bytes(b"")
+    assert is_a_file_of(library, f"{FOLDER}/one.html")
+
+    def cannot(self, **_options):
+        raise error
+
+    monkeypatch.setattr(Path, "is_file", cannot)
+    assert not is_a_file_of(library, f"{FOLDER}/one.html")
 
 
 # ── One story is not enough, unless the names agree ───────────────
@@ -251,12 +385,19 @@ def test_an_entry_of_the_wrong_shape_is_passed_over():
 # ── Where a new story is sorted ───────────────────────────────────
 
 
-def library_with(tmp_path, entries: list, folders: tuple = (FOLDER,)) -> Path:
-    """A library folder with ``folders`` in it, and Ficary's own index file holding ``entries`` for it."""
+def library_with(tmp_path, entries: list, folders: tuple = (FOLDER,), no_file_at: tuple = ()) -> Path:
+    """A library folder with ``folders`` in it, and Ficary's own index file holding ``entries`` for it. Every story whose folder is one of them has its file where the index has it, and at each place the index lists a copy, but for the paths in ``no_file_at``."""
     library = tmp_path / "library"
     library.mkdir()
     for folder in folders:
         (library / folder).mkdir()
+    for entry in entries:
+        for place in [entry.get("relpath")] + list(entry.get("duplicate_relpaths") or []):
+            # Either slash divides a path in the index: Windows writes a backslash.
+            parts = re.split(r"[\\/]", place)
+            if parts[0] in folders and place not in no_file_at:
+                library.joinpath(*parts).parent.mkdir(parents=True, exist_ok=True)
+                library.joinpath(*parts).write_bytes(b"")
     in_the_index = {f"https://www.fanfiction.net/s/{number}": entry for number, entry in enumerate(entries, start=1)}
     whole_index = {"version": SCHEMA_VERSION, "libraries": {str(library.resolve()): {"last_scan": None, "stories": in_the_index, "untrackable": []}}}
     default_index_path().write_text(json.dumps(whole_index), encoding="utf-8")
@@ -325,16 +466,15 @@ def test_a_folder_the_index_remembers_and_the_library_no_longer_has_is_not_chose
     assert cli._library_subdir_for(a_story(), sorting_into(library)) == Path(FANDOM)
 
 
-def test_a_name_that_leads_out_of_the_library_is_no_folder_of_it(tmp_path):
-    """The folder's name comes from the index, which can have been edited by hand or damaged. A story is never saved outside the library on its say."""
-    library = library_with(tmp_path, stories(6, "..", FANDOM) + stories(3, ".", FANDOM), folders=("Harry Potter",))
-    (library / "A file.html").write_text("", encoding="utf-8")
-    assert is_a_folder_of(library, "Harry Potter")
-    assert not is_a_folder_of(library, "..")
-    assert not is_a_folder_of(library, ".")
-    assert not is_a_folder_of(library, "C:")
-    assert not is_a_folder_of(library, "A file.html")
-    assert not is_a_folder_of(library, "Westeros")
+@pytest.mark.parametrize("leading_out", ["..", "."])
+def test_a_path_that_leads_out_of_the_library_names_no_folder_of_it(tmp_path, leading_out):
+    """The folder's name comes from the index's paths, and the index can have been edited by hand or damaged. A story is never saved outside the library on its say, nor loose in the library's own folder. The files are really there, at the places those paths lead to, so it is not for want of a file that they do not count."""
+    entries = stories(6, leading_out, FANDOM)
+    library = library_with(tmp_path, entries, folders=("Harry Potter",))
+    for entry in entries:
+        (library / entry["relpath"]).write_bytes(b"")
+        assert (library / entry["relpath"]).is_file()
+        assert not is_a_file_of(library, entry["relpath"])
     assert cli._library_subdir_for(a_story(), sorting_into(library)) == Path(FANDOM)
 
 
@@ -408,10 +548,12 @@ def test_an_index_that_cannot_be_read_does_not_stop_the_download(tmp_path, monke
 
 
 def test_a_library_that_was_never_scanned_sorts_by_the_sites_name(tmp_path):
+    """The other library is a copy of the first, file for file, that the index has never been shown. What the index holds for one library says nothing about another."""
     library = library_with(tmp_path, SIX_OF_THE_FANDOM)
     another = tmp_path / "another library"
-    another.mkdir()
-    (another / FOLDER).mkdir()
+    (another / FOLDER).mkdir(parents=True)
+    for entry in SIX_OF_THE_FANDOM:
+        (another / entry["relpath"]).write_bytes(b"")
     assert cli._library_subdir_for(a_story(), sorting_into(another)) == Path(FANDOM)
     assert cli._library_subdir_for(a_story(), sorting_into(library)) == Path(FOLDER)
 
@@ -426,9 +568,28 @@ def test_what_the_lookup_looked_at_is_written_to_the_log(tmp_path, caplog):
         cli._library_subdir_for(a_story(), sorting_into(another))
     looked = [record.getMessage() for record in caplog.records if record.levelno == logging.DEBUG]
     assert looked == [
-        "Fandom folder lookup for A Song of Ice and Fire: the index has 6 stories for this library; kept in Game of Thrones.",
-        "Fandom folder lookup for A Song of Ice and Fire: the index has 0 stories for this library; kept in no folder.",
+        "Fandom folder lookup for A Song of Ice and Fire: the index has 6 stories for this library, and 0 of the places it has for this fandom's stories hold no file now; kept in Game of Thrones.",
+        "Fandom folder lookup for A Song of Ice and Fire: the index has 0 stories for this library, and 0 of the places it has for this fandom's stories hold no file now; kept in no folder.",
     ]
+
+
+def test_stories_moved_out_since_the_last_scan_send_nothing_back_to_their_old_folder(tmp_path, caplog):
+    """The folder is still there and the index still has six stories in it, and not one of the files is. The story is sorted by the site's name, which is where the main window asks before it makes a folder, and the log says why."""
+    moved_out = tuple(entry["relpath"] for entry in SIX_OF_THE_FANDOM)
+    library = library_with(tmp_path, SIX_OF_THE_FANDOM, no_file_at=moved_out)
+    assert (library / FOLDER).is_dir()
+    with caplog.at_level(logging.DEBUG, logger="ficary.cli"):
+        assert cli._library_subdir_for(a_story(), sorting_into(library)) == Path(FANDOM)
+    assert [record.getMessage() for record in caplog.records] == [
+        "Fandom folder lookup for A Song of Ice and Fire: the index has 6 stories for this library, and 6 of the places it has for this fandom's stories hold no file now; kept in no folder.",
+    ]
+
+
+def test_stories_moved_by_hand_and_read_in_again_are_followed_to_where_they_are(tmp_path):
+    """Sorted out by hand from one folder into another, then read in again: the index keeps each story's old path and lists the new one as a copy. The old folder is still there, with other things in it."""
+    entries = moved("Westeros", FOLDER, 3) + stories(2, "Westeros", "Harry Potter")
+    library = library_with(tmp_path, entries, folders=("Westeros", FOLDER), no_file_at=paths_in("Westeros", moved("Westeros", FOLDER, 3)))
+    assert cli._library_subdir_for(a_story(), sorting_into(library)) == Path(FOLDER)
 
 
 def test_with_no_index_at_all_a_story_is_sorted_by_the_sites_name(tmp_path):

@@ -810,7 +810,7 @@ def _folder_the_library_keeps_this_fandom_in(
     Never the reason a download fails: with no index to read, the story is sorted by the site's name, as before.
     """
     from .library.fandom_folders import (
-        folder_a_fandom_is_kept_in, folders_that_are_no_fandoms, is_a_folder_of,
+        folder_a_fandom_is_kept_in, folders_that_are_no_fandoms, is_a_file_of,
     )
 
     # Only a story with one fandom has a fandom's folder. A crossover and a story with none go to the misc folder.
@@ -829,6 +829,15 @@ def _folder_the_library_keeps_this_fandom_in(
     if (library_root / subdir.parts[0]).is_dir():
         return None
 
+    # The places the index has for this fandom's stories that hold no file now. The index is as old as the last scan, and a story moved or deleted since says nothing about the folder it was in.
+    no_file_at = []
+
+    def is_still_there(relpath: str) -> bool:
+        there = is_a_file_of(library_root, relpath)
+        if not there:
+            no_file_at.append(relpath)
+        return there
+
     try:
         from .library.index import LibraryIndex
 
@@ -842,15 +851,15 @@ def _folder_the_library_keeps_this_fandom_in(
                 getattr(args, "_library_adult", None),
                 getattr(args, "_library_original", None),
             ),
-            is_a_folder=lambda name: is_a_folder_of(library_root, name),
+            is_a_file=is_still_there,
         )
     except Exception:
         logger.debug("Could not look up where the library keeps %s stories", fandom, exc_info=True)
         return None
-    # What was looked at, for the log file: the download this decides is on somebody else's computer. An index with no stories for the library is a library the index knows under another path, or one never scanned.
+    # What was looked at, for the log file: the download this decides is on somebody else's computer. An index with no stories for the library is a library the index knows under another path, or one never scanned. Places with no file are stories moved or deleted since the last scan, which a fresh scan of the library puts right.
     logger.debug(
-        "Fandom folder lookup for %s: the index has %d stories for this library; kept in %s.",
-        fandom, len(entries), folder if folder is not None else "no folder",
+        "Fandom folder lookup for %s: the index has %d stories for this library, and %d of the places it has for this fandom's stories hold no file now; kept in %s.",
+        fandom, len(entries), len(no_file_at), folder if folder is not None else "no folder",
     )
     if folder is None:
         return None
