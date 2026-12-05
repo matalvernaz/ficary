@@ -688,7 +688,25 @@ class SearchPanel(FFNBrowseMixin, RoyalRoadFormMixin, scrolledpanel.ScrolledPane
         if not isinstance(state, dict):
             return
         if self.site_key == "royalroad":
-            state = saved_state_as_this_version_reads_it(state)
+            try:
+                state = saved_state_as_this_version_reads_it(state)
+            except Exception:
+                # This runs while the form is built, so whatever is
+                # raised here leaves Royal Road's search unable to open
+                # until the settings are cleared by hand. Settings that
+                # cannot be brought up to date are left out whole, as
+                # settings that are no JSON are. The traceback goes to
+                # the log file alone: at Warning it would be printed in
+                # the status pane, every line of it.
+                logger.warning(
+                    "Royal Road's saved search settings could not be read, "
+                    "so its search form has opened without them."
+                )
+                logger.debug(
+                    "What stopped Royal Road's saved search settings being read",
+                    exc_info=True,
+                )
+                return
         # Ignore any legacy "query" a previous version wrote — query is
         # intentionally not persisted.
         for key, value in saved_section(state, "filters").items():

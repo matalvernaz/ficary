@@ -552,6 +552,60 @@ def test_pages_that_are_not_a_number_change_nothing():
     assert "max_words" not in state["text"]
 
 
+@pytest.mark.parametrize("written", ["+200", " 200 ", "0200"])
+def test_a_saved_bound_is_a_number_whenever_the_search_takes_it_for_one(written):
+    """The search reads "+200" as 200. Here it was read as no number, so a bound saved that way went when the Min pages box did."""
+    assert search._rr_positive_int(written, "min_pages") == 200
+    state = saved_state_as_this_version_reads_it({"text": {"min_pages": written}})
+    assert state["text"] == {"min_words": "55000"}
+
+
+@pytest.mark.parametrize("written", ["\N{SUPERSCRIPT TWO}", "-5", "1.5", "five"])
+def test_a_saved_bound_the_search_would_refuse_is_left_out_and_stops_nothing(written):
+    """A superscript two is a digit to ``str.isdigit`` and no number to ``int``. It was let through by the one and raised in the other, while the form was being built."""
+    with pytest.raises(ValueError):
+        search._rr_positive_int(written, "min_pages")
+    state = saved_state_as_this_version_reads_it({"text": {"min_words": "50000", "min_pages": written, "max_pages": written}})
+    assert state["text"] == {"min_words": "50000"}
+
+
+def test_a_bound_in_pages_takes_the_place_of_one_in_words_that_is_no_number():
+    state = saved_state_as_this_version_reads_it({"text": {"min_words": "\N{SUPERSCRIPT TWO}", "min_pages": "200"}})
+    assert state["text"] == {"min_words": "55000"}
+
+
+def open_on(main, monkeypatch, saved: dict):
+    """Royal Road's form, opened in ``main`` as if ``saved`` were what the settings held for it."""
+    key = gui_search.SearchPanel._PREF_KEY_BY_SITE["royalroad"]
+    real_get = main.prefs.get
+    monkeypatch.setattr(main.prefs, "get", lambda asked, default=None: json.dumps(saved) if asked == key else real_get(asked, default))
+    return main._open_search("royalroad").panel_for("royalroad")
+
+
+def test_the_form_opens_on_a_saved_bound_that_is_a_digit_and_no_number(main, monkeypatch):
+    """The settings are read while the form is built. What raised there left Royal Road's search unable to open until the settings were cleared by hand."""
+    form = open_on(main, monkeypatch, {"text": {"min_pages": "\N{SUPERSCRIPT TWO}", "min_words": "50000"}})
+    assert form.text_ctrls["min_words"].GetValue() == "50000"
+
+
+def test_settings_that_cannot_be_brought_up_to_date_are_left_out_and_the_form_still_opens(main, monkeypatch, caplog):
+    """Whatever else a saved value may one day do to that step, the worst it does is lose the settings. They are left out whole, as settings that are no JSON are, and the status pane says so."""
+    def cannot(state):
+        raise RuntimeError("a saved value this step was not written for")
+
+    monkeypatch.setattr(gui_search, "saved_state_as_this_version_reads_it", cannot)
+    with caplog.at_level(logging.DEBUG, logger="ficary.gui_search"):
+        form = open_on(main, monkeypatch, {"filters": {"genre": "Horror"}, "text": {"min_words": "50000"}})
+    assert form.filter_ctrls["genre"].GetStringSelection() == "any"
+    assert form.text_ctrls["min_words"].GetValue() == ""
+    said = [(record.levelname, record.getMessage(), record.exc_info is not None) for record in caplog.records]
+    assert said == [
+        # The line the status pane shows carries no traceback: the pane would print every line of one.
+        ("WARNING", "Royal Road's saved search settings could not be read, so its search form has opened without them.", False),
+        ("DEBUG", "What stopped Royal Road's saved search settings being read", True),
+    ]
+
+
 def what_the_form_saves(main, form) -> dict:
     form.save_state()
     return json.loads(main.prefs.get(gui_search.SearchPanel._PREF_KEY_BY_SITE["royalroad"]))

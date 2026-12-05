@@ -78,10 +78,15 @@ def _without_repeats(entries: list[str]) -> list[str]:
 
 
 def _whole_number(text) -> int | None:
-    """The whole number written in a saved box, or None when it holds anything else."""
-    if not isinstance(text, str) or not text.strip().isdigit():
+    """The whole number a saved box holds, or None when it holds none.
+
+    Read with the search's own reading of the box (``search._rr_positive_int``), so the two cannot disagree. They did: "+100" is a number to the search and was none here, so a bound saved that way was dropped, and a superscript two is a digit to ``str.isdigit`` and no number to ``int``, so it was let through and then raised, while the form was being built."""
+    from .search import _rr_positive_int
+
+    try:
+        return _rr_positive_int(text, "a saved bound")
+    except ValueError:
         return None
-    return int(text.strip())
 
 
 def saved_state_as_this_version_reads_it(state: dict) -> dict:
