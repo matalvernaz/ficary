@@ -36,6 +36,11 @@ name: Windows checks
 # box changing as the arrow keys are pressed, and Enter in a drop-down
 # box are all Windows' own. The search itself asks as the browsers the
 # Windows download's curl_cffi knows, which the Linux run's may not.
+#
+# A new download is sorted into the folder its fandom's stories are
+# already in, which is read from the library's index. Windows writes
+# that index's paths with a backslash, finds a library in it by the
+# folder's full path, and takes a folder's name in any capitals.
 # Run by hand once this file is on master:
 #   gh workflow run windows-checks.yml --ref reader
 # or from any commit, by pushing it to the windows-checks branch:
@@ -116,6 +121,12 @@ jobs:
         env:
           DISPLAY: windows
         run: python -m pytest tests/test_royalroad_form_on_windows.py tests/test_royalroad_form.py tests/test_royalroad_search.py -v -rP
+
+      - name: A new download's folder, where its fandom's stories already are
+        if: success() || failure()
+        env:
+          DISPLAY: windows
+        run: python -m pytest tests/test_fandom_folder_already_there.py tests/test_library_refresh_autosort.py -v
 
       - name: Saving a file while something else has it open, and summaries read back from files
         # Windows refuses to replace a file another thread has open,

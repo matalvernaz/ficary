@@ -760,6 +760,7 @@ def _library_subdir_for(
     # Chyoa story should land under a kink-named folder.
     adapter = adapter_for_url(story.url or "")
     story_category = story.metadata.get("category")
+    sorted_by_fandom = False
     if adapter in ORIGINAL_FICTION_ADAPTERS and not story_category:
         fandoms: list[str] = [
             getattr(args, "_library_original", None)
@@ -776,6 +777,7 @@ def _library_subdir_for(
         # fandoms, while leaving clean single-fandom strings (FicWad,
         # MediaMiner, etc.) untouched.
         fandoms = parse_category(story_category)
+        sorted_by_fandom = True
 
     md = FileMetadata(
         title=story.title,
@@ -790,7 +792,73 @@ def _library_subdir_for(
         template=args._library_template,
         misc_folder=args._library_misc,
     )
-    return full.parent
+    subdir = full.parent
+    if sorted_by_fandom:
+        kept_in = _folder_the_library_keeps_this_fandom_in(story, fandoms, args, subdir)
+        if kept_in is not None:
+            return kept_in
+    return subdir
+
+
+def _folder_the_library_keeps_this_fandom_in(
+    story: Story, fandoms: list[str], args: argparse.Namespace, subdir: Path,
+) -> Path | None:
+    """``subdir`` with its fandom folder swapped for the one the library already keeps this fandom in. None when there is nothing to swap, which is nearly always: the folder named after the fandom is there, or no folder holds its stories yet.
+
+    The folder a story is sorted into is named after its fandom as the site names it. A library sorted by hand names its folders its own way, so the stories of one fandom can all be in a folder of another name, and the next download of it asked to make a second folder for the same fandom (2026-12-05: "it created a folder for a fandom I already have a folder for"). The library's index says where each fandom's stories are, which settles it without guessing from the names (``library/fandom_folders.py``).
+
+    Never the reason a download fails: with no index to read, the story is sorted by the site's name, as before.
+    """
+    from .library.fandom_folders import (
+        folder_a_fandom_is_kept_in, folders_that_are_no_fandoms, is_a_folder_of,
+    )
+
+    # Only a story with one fandom has a fandom's folder. A crossover and a story with none go to the misc folder.
+    if len(fandoms) != 1:
+        return None
+    fandom = fandoms[0]
+    # And only when the template's first folder is the fandom: that is what makes the first part of every story's path its fandom folder.
+    first_of_the_template = str(args._library_template).replace("\\", "/").split("/")[0]
+    if first_of_the_template.strip() != "{fandom}":
+        return None
+    library = getattr(args, "output", None)
+    if not library or not subdir.parts:
+        return None
+    library_root = Path(library).expanduser()
+    # The folder named after the fandom is there: that is where the story goes, and the index is not read.
+    if (library_root / subdir.parts[0]).is_dir():
+        return None
+
+    try:
+        from .library.index import LibraryIndex
+
+        index = LibraryIndex.load()
+        entries = [entry for _url, entry in index.stories_in(library_root)]
+        folder = folder_a_fandom_is_kept_in(
+            fandom,
+            entries,
+            not_fandom_folders=folders_that_are_no_fandoms(
+                args._library_misc,
+                getattr(args, "_library_adult", None),
+                getattr(args, "_library_original", None),
+            ),
+            is_a_folder=lambda name: is_a_folder_of(library_root, name),
+        )
+    except Exception:
+        logger.debug("Could not look up where the library keeps %s stories", fandom, exc_info=True)
+        return None
+    # What was looked at, for the log file: the download this decides is on somebody else's computer. An index with no stories for the library is a library the index knows under another path, or one never scanned.
+    logger.debug(
+        "Fandom folder lookup for %s: the index has %d stories for this library; kept in %s.",
+        fandom, len(entries), folder if folder is not None else "no folder",
+    )
+    if folder is None:
+        return None
+    logger.info(
+        '"%s" goes in the %s folder, with the library\'s other %s stories.',
+        story.title, folder, fandom,
+    )
+    return Path(folder, *subdir.parts[1:])
 
 
 def _adult_root_override(story: Story, args: argparse.Namespace) -> Path | None:
