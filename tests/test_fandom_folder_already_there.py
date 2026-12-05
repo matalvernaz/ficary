@@ -232,6 +232,26 @@ def test_a_path_leads_to_a_file_of_the_library_or_to_none(tmp_path):
 
 
 @pytest.mark.parametrize(
+    "written",
+    [
+        pytest.param("/{folder}/one.html", id="starts at the root"),
+        pytest.param("\\{folder}\\one.html", id="starts at the root, with backslashes"),
+        pytest.param("//{folder}/one.html", id="starts with two slashes"),
+        pytest.param("{folder}//one.html", id="two slashes together"),
+        pytest.param("{folder}\\/one.html", id="a backslash and a slash together"),
+        pytest.param("{folder}/one.html/", id="ends in a slash"),
+    ],
+)
+def test_a_path_with_nothing_between_two_slashes_is_no_file_of_the_library(tmp_path, written):
+    """A scan writes a story's path as names with one slash between them, from the library's folder down. A path that starts at the root, or has nothing between two slashes, is not one a scan wrote. With the empty part dropped it would lead to a file inside the library, at a place the index never named."""
+    library = tmp_path / "library"
+    (library / FOLDER).mkdir(parents=True)
+    (library / FOLDER / "one.html").write_bytes(b"")
+    assert is_a_file_of(library, f"{FOLDER}/one.html")
+    assert not is_a_file_of(library, written.format(folder=FOLDER))
+
+
+@pytest.mark.parametrize(
     "error",
     [
         pytest.param(PermissionError(13, "Permission denied"), id="may not be read"),
@@ -374,12 +394,27 @@ def test_a_path_written_with_either_slash_names_its_folder():
     assert folder_for(FANDOM, [kept(f"{FOLDER}\\one.html", FANDOM), kept(f"{FOLDER}\\two.html", FANDOM)]) == FOLDER
 
 
+def test_a_path_no_scan_writes_is_in_no_folder():
+    """One that starts at the root, one that ends in a slash, one with nothing between two slashes. With the empty part dropped each would name a folder the index never said the story was in."""
+    assert top_folder_of(f"/{FOLDER}/one.html") is None
+    assert top_folder_of(f"\\{FOLDER}\\one.html") is None
+    assert top_folder_of(f"{FOLDER}/one.html/") is None
+    assert top_folder_of(f"{FOLDER}//one.html") is None
+    assert top_folder_of("") is None
+
+
 def test_an_entry_of_the_wrong_shape_is_passed_over():
     entries = [{}, {"relpath": None, "fandoms": [FANDOM]}, {"relpath": f"{FOLDER}/a.html", "fandoms": None}, {"relpath": f"{FOLDER}/b.html", "fandoms": [5, None]}]
     assert folder_for(FANDOM, entries + entries) is None
     assert fandoms_of({"fandoms": [f"Books > {FANDOM}", 5]}) == [FANDOM]
     # And what is no entry at all does not spoil the entries beside it.
     assert folder_for(FANDOM, [None, "a story", 5] + stories(2, FOLDER, FANDOM)) == FOLDER
+    # Nor does an entry whose path is no path a scan writes, whichever fandom it is of. It is in no folder, so it adds nothing to one. Seven stories of another fandom in this folder would make two too small a part of it.
+    of_another_fandom = [kept(f"{FOLDER}//{number}.html", "Harry Potter") for number in range(7)]
+    assert folder_for(FANDOM, of_another_fandom + stories(2, FOLDER, FANDOM)) == FOLDER
+    # And two of this fandom in it would make the folder the fandom's own.
+    of_this_fandom = [kept(f"/{FOLDER}/c.html", FANDOM), kept(f"{FOLDER}/d.html/", FANDOM), kept("", FANDOM)]
+    assert folder_for(FANDOM, of_this_fandom) is None
 
 
 # ── Where a new story is sorted ───────────────────────────────────
@@ -475,6 +510,16 @@ def test_a_path_that_leads_out_of_the_library_names_no_folder_of_it(tmp_path, le
         (library / entry["relpath"]).write_bytes(b"")
         assert (library / entry["relpath"]).is_file()
         assert not is_a_file_of(library, entry["relpath"])
+    assert cli._library_subdir_for(a_story(), sorting_into(library)) == Path(FANDOM)
+
+
+@pytest.mark.parametrize("slash", ["/", "\\"])
+def test_a_path_that_starts_at_the_root_names_no_folder_of_the_library(tmp_path, slash):
+    """No scan writes a path that starts at the root, so an index that holds one was edited by hand or damaged. Read with its first slash dropped, each of these would lead to a file in the fandom's folder, and the files are really there, so it is not for want of a file that they do not count."""
+    entries = [kept(f"{slash}{FOLDER}{slash}{number}.html", f"Books > {FANDOM}") for number in range(6)]
+    library = library_with(tmp_path, entries)
+    for number in range(6):
+        (library / FOLDER / f"{number}.html").write_bytes(b"")
     assert cli._library_subdir_for(a_story(), sorting_into(library)) == Path(FANDOM)
 
 

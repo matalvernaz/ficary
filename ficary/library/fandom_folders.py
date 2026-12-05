@@ -52,17 +52,22 @@ def fandoms_of(entry: dict) -> list[str]:
     return names
 
 
-def _parts_of(relpath: str) -> list[str]:
-    """The folders and the file a path of the index names, in order. The index keeps paths as the system that scanned them writes them, so either slash divides."""
-    return [part for part in re.split(r"[\\/]", relpath) if part]
+def _parts_of(relpath: str) -> list[str] | None:
+    """The folders and the file a path of the index names, in order, or None when it is no path a scan writes.
+
+    The index keeps paths as the system that scanned them writes them, so either slash divides. A scan writes names with one slash between them, from the library's folder down. A path with nothing before its first slash (one that starts at the root), after its last, or between two, was edited by hand or damaged. Dropping the empty part would make of it a path to a place in the library that the index never named, so it is read as no path at all."""
+    parts = re.split(r"[\\/]", relpath)
+    if "" in parts:
+        return None
+    return parts
 
 
 def top_folder_of(relpath) -> str | None:
-    """The folder of the library a story's file is in: the first part of its path. None for a file in the library's own folder."""
+    """The folder of the library a story's file is in: the first part of its path. None for a file in the library's own folder, and for what is no path of the index."""
     if not isinstance(relpath, str):
         return None
     parts = _parts_of(relpath)
-    if len(parts) < 2:
+    if parts is None or len(parts) < 2:
         return None
     return parts[0]
 
@@ -75,9 +80,9 @@ def _is_one_plain_name(part: str) -> bool:
 def is_a_file_of(library: Path, relpath: str) -> bool:
     """Whether the index's path for a story leads to a file that is there, inside ``library``.
 
-    The path is read as ``top_folder_of`` reads it, so the folder taken from a path is the folder its file was looked for in. A path with a part that leads somewhere else ("..", or a drive on Windows) is no file of the library: the paths come from the index, and a download must not leave the library because an index was edited by hand or damaged. A file that cannot be looked at is not there."""
+    The path is read as ``top_folder_of`` reads it, so the folder taken from a path is the folder its file was looked for in. A path with a part that leads somewhere else ("..", or a drive on Windows), and one that is no path a scan writes (``_parts_of``), is no file of the library: the paths come from the index, and a download must not leave the library because an index was edited by hand or damaged. A file that cannot be looked at is not there."""
     parts = _parts_of(relpath)
-    if not all(_is_one_plain_name(part) for part in parts):
+    if parts is None or not all(_is_one_plain_name(part) for part in parts):
         return False
     try:
         return library.joinpath(*parts).is_file()
