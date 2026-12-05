@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+**The Search in box keeps the cursor**
+
+* Arrowing through the Search tab's Search in box moved the cursor
+  into the form of the site it showed, so the next arrow key went to
+  that site's query box and the box never got past the second site.
+  The cursor now stays in the box, on Windows and on Linux.
+
 ## 2.22.2 — 2026-12-05
 
 **Royal Road's lists and search get through, and its form is easier to browse**

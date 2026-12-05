@@ -162,6 +162,77 @@ def test_choosing_a_site_in_the_box_leaves_the_cursor_there(main, monkeypatch):
     assert focused == []
 
 
+def described(window) -> str:
+    if window is None:
+        return "nothing"
+    return f"{type(window).__name__} {window.GetName()!r}"
+
+
+def choose_in_the_box(choice, site_key) -> None:
+    """What an arrow key in the closed Search in box does: the box changes, and tells the tab at once."""
+    number = SITE_KEYS.index(site_key)
+    choice.SetSelection(number)
+    event = wx.CommandEvent(wx.wxEVT_CHOICE, choice.GetId())
+    event.SetEventObject(choice)
+    event.SetInt(number)
+    choice.GetEventHandler().ProcessEvent(event)
+
+
+# Down through the sites from FFN, each shown for the first time, and back
+# up, each shown again: the window grows only for a site shown for the
+# first time, and the cursor was lost both ways.
+SITES_DOWN_AND_BACK_UP = SITE_KEYS[1:] + SITE_KEYS[-2::-1]
+
+
+def test_arrowing_through_the_search_in_box_keeps_the_cursor_in_it(main):
+    """Showing a site's form put the cursor in it, so each arrow key in the Search in box sent the cursor into the site it chose, and the next was typed into that site's query box (Matt, 2026-12-05). The test above stood in for the cursor: it only saw that the tab never put it there itself."""
+    main.Show()
+    window = main._open_search("ffn")
+    pump()
+    choice = window.site_choice
+    choice.SetFocus()
+    pump()
+    if wx.Window.FindFocus() is not choice:
+        pytest.skip("the test machine's window could not take the cursor")
+    landed = []
+    for site_key in SITES_DOWN_AND_BACK_UP:
+        choose_in_the_box(choice, site_key)
+        # The window grows for a site shown for the first time once the
+        # change is over, which flips through the main window's tabs.
+        pump(40)
+        landed.append((site_key, window.current_site(), described(wx.Window.FindFocus())))
+    assert landed == [(site_key, site_key, described(choice)) for site_key in SITES_DOWN_AND_BACK_UP]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' own drop-down box, changed by real arrow keys: the Windows checks")
+def test_on_windows_the_arrow_keys_go_through_the_search_in_box(main):
+    """The same with real key presses: Down and Up in the closed box change the site at once, and the cursor stays in the box for the next press."""
+    import ctypes
+
+    from tests.test_tabs import run_event_loop
+
+    main.Show()
+    main.Raise()
+    ctypes.windll.user32.SetForegroundWindow(main.GetHandle())
+    window = main._open_search("ffn")
+    run_event_loop(0.5)
+    choice = window.site_choice
+    choice.SetFocus()
+    run_event_loop(0.3)
+    if wx.Window.FindFocus() is not choice:
+        pytest.skip("the test machine's window could not take the cursor")
+    presses = [wx.WXK_DOWN] * (len(SITE_KEYS) - 1) + [wx.WXK_UP] * (len(SITE_KEYS) - 1)
+    landed = []
+    for key_code in presses:
+        wx.UIActionSimulator().Char(key_code)
+        run_event_loop(0.8)
+        landed.append((window.current_site(), described(wx.Window.FindFocus())))
+    print()
+    for (site, cursor), wanted in zip(landed, SITES_DOWN_AND_BACK_UP):
+        print(("ok     " if (site, cursor) == (wanted, described(choice)) else "WRONG  ") + f"site {site} (wanted {wanted}), cursor on {cursor}")
+    assert landed == [(site_key, described(choice)) for site_key in SITES_DOWN_AND_BACK_UP]
+
+
 def test_the_window_widens_to_the_widest_site_and_never_narrows(main):
     """A site's filters are a fixed number of columns: the main window widens to the widest site the Search tab has shown, as the search window did for itself."""
     main.Show()
