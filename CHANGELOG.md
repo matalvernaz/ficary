@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.22.3 — 2026-12-05
 
 **The Search in box keeps the cursor, and a full log file can't flood the status pane**
 
