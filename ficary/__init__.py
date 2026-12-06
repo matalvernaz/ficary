@@ -2,7 +2,7 @@
 
 import logging as _logging
 
-__version__ = "2.22.3"
+__version__ = "2.23.0"
 
 _logger = _logging.getLogger(__name__)
 
