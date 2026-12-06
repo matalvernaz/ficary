@@ -751,6 +751,11 @@ Things Ficary handles for you, so you know what's normal:
 - **Royal Road "stubs" are labelled honestly.** When an author has
   removed most chapters for a paid edition, the status says so
   (`Complete (Stubbed)` and similar) instead of a bare `Stub`.
+- **One window at a time.** Starting Ficary while it's already open
+  brings the open window back to the front instead of opening a
+  second copy, which would fight the first over its settings and
+  library. A second install with its own folder still opens on its
+  own.
 
 ## Accessibility
 

@@ -150,13 +150,28 @@ def main(argv: list[str] | None = None) -> None:
         cli_main(args)
         return
     _detach_windows_console_for_gui()
-    try:
-        from ficary.gui import main as gui_main
-    except ImportError:
-        print("GUI requires wxPython: pip install 'ficary[gui]'")
-        print("Running CLI help instead:\n")
-        from ficary.cli import main as cli_main
-
-        cli_main(["--help"])
+    # Ficary already open on these settings comes to the front instead of a second copy opening.
+    guard = _hold_the_settings_folder()
+    if guard is None:
         return
-    gui_main()
+    # Let go however this ends, a window that couldn't load included; letting go twice does no harm.
+    try:
+        try:
+            from ficary.gui import main as gui_main
+        except ImportError:
+            print("GUI requires wxPython: pip install 'ficary[gui]'")
+            print("Running CLI help instead:\n")
+            from ficary.cli import main as cli_main
+
+            cli_main(["--help"])
+            return
+        gui_main(guard)
+    finally:
+        guard.release()
+
+
+def _hold_the_settings_folder():
+    """This copy's hold on its settings folder, or None when Ficary is already open on it and was asked to come to the front instead (see :mod:`ficary.single_instance`)."""
+    from ficary import portable, single_instance
+
+    return single_instance.claim(portable.portable_root())

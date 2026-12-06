@@ -216,7 +216,14 @@ def test_no_arguments_opens_the_gui_and_arguments_run_the_cli():
     from ficary import entrypoint
 
     launched = []
-    with patch("ficary.gui.main", lambda: launched.append("gui")):
+
+    def open_the_window(guard=None):
+        launched.append("gui")
+        # The real hold this launch took on its settings folder.
+        if guard is not None:
+            guard.release()
+
+    with patch("ficary.gui.main", open_the_window):
         entrypoint.main([])
     assert launched == ["gui"]
 
