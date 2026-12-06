@@ -187,17 +187,18 @@ def test_the_reader_knows_each_chapters_heading_without_loading_it(tmp_path):
 @needs_display
 def test_the_readers_chapter_list_and_jump_to_show_the_headings(wx_app, tmp_path):
     from ficary import gui
-    from ficary.reader.gui import ReaderFrame
     from ficary.reader.source import StorySource
 
     frame = gui.MainFrame()
-    reader = ReaderFrame(frame, frame.prefs, StorySource.from_file(a_book(tmp_path, ["The Gate", "The Inn"])))
     try:
+        frame._show_reader(StorySource.from_file(a_book(tmp_path, ["The Gate", "The Inn"])))
+        reader = frame.reader_panel
         listed = [reader.chapter_list.GetItemText(row) for row in range(reader.chapter_list.GetItemCount())]
         assert listed == ["Chapter 1. The Gate", "Chapter 2. The Inn"]
         assert reader.jump.GetStrings() == listed
     finally:
-        reader.Destroy()
+        if frame.reader_panel is not None:
+            frame._on_close_story()
         frame._clip_timer.Stop()
         frame.Destroy()
 
@@ -223,20 +224,20 @@ def test_long_chapter_headings_keep_the_reader_inside_its_window(wx_app, tmp_pat
     import wx
 
     from ficary import gui
-    from ficary.reader.gui import ReaderFrame
     from ficary.reader.source import StorySource
 
     from .test_every_window_fits import misfits
 
     long_title = "In Which Our Heroes Discover That the Road to the Northern Kingdom Is Longer Than Anyone Had Thought"
     frame = gui.MainFrame()
-    reader = ReaderFrame(frame, frame.prefs, StorySource.from_file(a_book(tmp_path, [f"{long_title} (Part {n})" for n in range(1, 4)])))
     try:
-        reader.Show()
+        frame.Show()
+        frame._show_reader(StorySource.from_file(a_book(tmp_path, [f"{long_title} (Part {n})" for n in range(1, 4)])))
         for _ in range(10):
             wx.SafeYield()
-        assert misfits(reader, wx) == []
+        assert misfits(frame, wx) == []
     finally:
-        reader.Destroy()
+        if frame.reader_panel is not None:
+            frame._on_close_story()
         frame._clip_timer.Stop()
         frame.Destroy()

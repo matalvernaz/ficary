@@ -1,4 +1,6 @@
-"""On Windows, with real key presses: [ and ] move between chapters, Ctrl+Home and Ctrl+End reach the ends of a long story, Ctrl+Left and Right move by word, Ctrl+T goes to the chapter list, Ctrl+A then Ctrl+C copies the whole of a long story, a long story loads and grows in good time, and the reader's Alt letters reach what they say.
+"""On Windows, with real key presses: [ and ] move between chapters, and on the other tabs turn none and are typed in boxes, Ctrl+Home and Ctrl+End reach the ends of a long story, Ctrl+Left and Right move by word, Ctrl+T goes to the chapter list, Ctrl+A then Ctrl+C copies the whole of a long story, a long story loads and grows in good time, the Reader tab's Alt letters reach what they say and leave the menus theirs, Ctrl+Tab reaches the Reader tab, Ctrl+F4 closes the story, and Ctrl+. and Ctrl+Shift+A are the reader's on its tab and the other tabs' elsewhere.
+
+The story is open on the Reader tab of the real main window, as it is in Ficary; the reader was a window of its own until 2026-12-05.
 
 Windows' rich text box is the one NVDA reads, and it is the one that counts an emoji as two positions and takes seconds to lay out a long text (Paperback measured about 2 seconds a half million characters). Menu shortcuts on a bare key, as [ and ] are, go through Windows' own accelerator table, which the Linux run never sees. The keys are pressed as tests/test_alt_letters_on_windows.py presses them, with an event loop running while it waits. The timings are printed (pytest -rP shows them); what is asserted is that positions agree and nothing is lost.
 """
@@ -29,29 +31,34 @@ from .test_reader_continuous import (  # noqa: E402
 
 @pytest.fixture
 def shown_reader(wx_app):
-    from ficary.prefs import Prefs
-    from ficary.reader.gui import ReaderFrame
+    """Opens a story on the Reader tab of a main window of its own, brought to the front, with the cursor in the story's text."""
+    from ficary import gui
 
     made = []
 
     def open_(source):
-        reader = ReaderFrame(None, Prefs(), source)
-        made.append(reader)
-        reader.Show()
-        reader.Raise()
-        bring_to_front(reader)
+        main = gui.MainFrame()
+        made.append(main)
+        main.Show()
+        main._show_reader(source)
+        reader = main.reader_panel
+        main.Raise()
+        bring_to_front(main)
         reader.text.SetFocus()
         pump(0.5)
         # Both: the focus wx reports is only this program's own, which a
         # window behind another program's still has.
-        if not in_front(reader) or wx.Window.FindFocus() is not reader.text:
-            pytest.skip("the reader's window could not come to the front, so key presses would go elsewhere")
+        if not in_front(main) or wx.Window.FindFocus() is not reader.text:
+            pytest.skip("the main window could not come to the front, so key presses would go elsewhere")
         return reader
 
     yield open_
-    for reader in made:
-        if reader:
-            reader.Destroy()
+    for main in made:
+        if main:
+            if main.reader_panel is not None:
+                main._on_close_story()
+            main._clip_timer.Stop()
+            main.Destroy()
     pump(0.2)
 
 
@@ -67,7 +74,7 @@ def in_front(frame):
 
 
 def bring_to_front(frame):
-    """Make ``frame`` the window Windows sends key presses to. Raise alone isn't enough: after the earlier steps of the Windows checks had shown windows of their own, the first reader window opened behind and its first key press went elsewhere (the [ and ] test failed only in the full run). The other key tests call SetForegroundWindow; when Windows refuses that to a program not in front, joining the input of the window that is lets it through."""
+    """Make ``frame`` the window Windows sends key presses to. Raise alone isn't enough: after the earlier steps of the Windows checks had shown windows of their own, the first reader window (as the reader was then) opened behind and its first key press went elsewhere (the [ and ] test failed only in the full run). The other key tests call SetForegroundWindow; when Windows refuses that to a program not in front, joining the input of the window that is lets it through."""
     import ctypes
     from ctypes import wintypes
 
@@ -109,8 +116,12 @@ def press(key, modifiers=wx.MOD_NONE):
     pump(0.8)
 
 
-def press_character(character):
-    """Press the key that types ``character`` on this keyboard, found as Windows finds it, so [ is the key for [ and not virtual key 0x5B, which is the Windows key."""
+VK_SHIFT = 0x10
+VK_CONTROL = 0x11
+
+
+def press_character(character, *held):
+    """Press the key that types ``character`` on this keyboard, found as Windows finds it, so [ is the key for [ and not virtual key 0x5B, which is the Windows key; with the keys ``held`` (VK_CONTROL, VK_SHIFT) down while it is pressed."""
     import ctypes
 
     user32 = ctypes.windll.user32
@@ -119,8 +130,12 @@ def press_character(character):
     assert virtual_key != 0xFF, f"no key types {character!r} here"
     assert (found >> 8) & 0xFF == 0, f"{character!r} needs Shift or AltGr on this keyboard"
     key_up = 0x2
+    for key in held:
+        user32.keybd_event(key, 0, 0, 0)
     user32.keybd_event(virtual_key, 0, 0, 0)
     user32.keybd_event(virtual_key, 0, key_up, 0)
+    for key in reversed(held):
+        user32.keybd_event(key, 0, key_up, 0)
     pump(0.8)
 
 
@@ -178,6 +193,180 @@ def test_brackets_move_between_chapters_from_the_keyboard(shown_reader, monkeypa
     assert place_of_caret(reader) == (2, 0)
 
 
+def test_brackets_on_the_other_tabs_turn_no_chapters(shown_reader):
+    """[ and ] are the Reader menu's keys only while the Reader tab shows. Left on the menu, from the story list they would turn the chapter of a story on a tab that doesn't show, and bring that tab up. In a text box Windows types them either way: with the keys left on the menu (a mutant run, 2026-12-05), both search boxes still got "[]", so the boxes are checked as well as the list."""
+    story = a_story(3, short, key="windows:brackets-elsewhere")
+    reader = shown_reader(story)
+    main = reader._main
+    reader.text.SetInsertionPoint(reader.loaded.position_of(2, 15))
+    pump(0.3)
+    ffn = main._open_search("ffn").panel_for("ffn")
+    typed = {}
+    for name, tab, box in (("the FFN query box", main.search_area, ffn.query_ctrl), ("the story list's search box", main.library_panel, main.library_panel.search_ctrl)):
+        main._select_tab(tab, focus=False)
+        box.SetValue("")
+        box.SetFocus()
+        pump(0.5)
+        if wx.Window.FindFocus() is not box:
+            pytest.skip("the test machine's window could not take the cursor")
+        press_character("[")
+        press_character("]")
+        typed[name] = box.GetValue()
+        box.SetValue("")
+    print(f"\nTyped: {typed}")
+    assert typed == {"the FFN query box": "[]", "the story list's search box": "[]"}
+    assert place_of_caret(reader)[0] == 2
+    main._select_tab(main.library_panel, focus=False)
+    story_list = main.library_panel.list_ctrl
+    story_list.SetFocus()
+    pump(0.5)
+    if wx.Window.FindFocus() is not story_list:
+        pytest.skip("the test machine's window could not take the cursor")
+    for character in "[]":
+        press_character(character)
+        print(f"{character} from the story list: tab {main.notebook.GetPageText(main.notebook.GetSelection())}, the story in chapter {place_of_caret(reader)[0]}")
+        assert main.notebook.GetCurrentPage() is main.library_panel
+        assert place_of_caret(reader)[0] == 2
+    # Back on the Reader tab, they turn chapters again.
+    main._select_tab(reader)
+    pump(0.5)
+    assert wx.Window.FindFocus() is reader.text
+    press_character("]")
+    assert place_of_caret(reader) == (3, 0)
+
+
+def test_opening_a_story_puts_the_cursor_in_its_text_and_leaves_the_other_tabs_places_alone(wx_app):
+    """Opening a story measures the Reader tab only: measuring every tab shows each in turn, and on Windows the cursor goes into each tab shown, which a screen reader can say. With every tab measured (a mutant run, 2026-12-05) it went through the story list, the FFN query box and the tab strip on its way to the story text; each tab's remembered place didn't change, as each was where the cursor went there, so every control the cursor reaches is recorded."""
+    from ficary import gui
+
+    main = gui.MainFrame()
+    try:
+        main.Show()
+        main.Raise()
+        bring_to_front(main)
+        ffn = main._open_search("ffn").panel_for("ffn")
+        ffn.query_ctrl.SetFocus()
+        pump(0.5)
+        if not in_front(main) or wx.Window.FindFocus() is not ffn.query_ctrl:
+            pytest.skip("the main window could not come to the front, so key presses would go elsewhere")
+        main._select_tab(main.library_panel, focus=False)
+        story_list = main.library_panel.list_ctrl
+        story_list.SetFocus()
+        pump(0.5)
+        remembered = {main.notebook.GetPageText(main.notebook.FindPage(page)): window for page, window in main._tab_focus.items()}
+        # Every control the cursor goes to while the story opens, however briefly: a screen reader can say each.
+        went = []
+
+        def note(event):
+            event.Skip()
+            went.append(wx.Window.FindFocus())
+
+        main.Bind(wx.EVT_CHILD_FOCUS, note)
+        main._show_reader(a_story(3, short, key="windows:open"))
+        pump(0.5)
+        main.Unbind(wx.EVT_CHILD_FOCUS, handler=note)
+        reader = main.reader_panel
+        focused = wx.Window.FindFocus()
+        now = {main.notebook.GetPageText(main.notebook.FindPage(page)): window for page, window in main._tab_focus.items() if page is not reader}
+        other_tabs = [main.notebook.GetPage(number) for number in range(main.notebook.GetPageCount()) if main.notebook.GetPage(number) is not reader]
+        on_other_tabs = [window for window in went if window is not None and any(window is page or page.IsDescendant(window) for page in other_tabs)]
+        print(f"\nAfter opening: cursor on {type(focused).__name__} {focused.GetName() if focused else None!r}; on the way {[f'{type(window).__name__} {window.GetName()!r}' if window else None for window in went]}; remembered before {sorted(remembered)}, after {sorted(now)}")
+        assert focused is reader.text
+        assert on_other_tabs == []
+        assert now["Search"] is ffn.query_ctrl
+        assert now["Library"] is story_list
+        assert now == remembered
+    finally:
+        if main.reader_panel is not None:
+            main._on_close_story()
+        main._clip_timer.Stop()
+        main.Destroy()
+        pump(0.2)
+
+
+def test_ctrl_tab_reaches_the_reader_tab_and_goes_round_from_it(shown_reader):
+    """The Reader tab is after the Watchlist while a story is open. Ctrl+Tab from the Watchlist shows it with the cursor back in the story's text, and from the text goes on round to the Library."""
+    reader = shown_reader(a_story(3, short, key="windows:ctrl-tab"))
+    main = reader._main
+    main._on_watchlist_menu(None)
+    pump(0.5)
+    showing_before = main.notebook.GetPageText(main.notebook.GetSelection())
+    wx.UIActionSimulator().Char(wx.WXK_TAB, wx.MOD_CONTROL)
+    pump(1.0)
+    focused = wx.Window.FindFocus()
+    print(f"\nCtrl+Tab from {showing_before}: tab {main.notebook.GetPageText(main.notebook.GetSelection())}, cursor on {type(focused).__name__} {focused.GetName() if focused else None!r}")
+    assert main.notebook.GetCurrentPage() is reader
+    assert focused is reader.text
+    wx.UIActionSimulator().Char(wx.WXK_TAB, wx.MOD_CONTROL)
+    pump(1.0)
+    focused = wx.Window.FindFocus()
+    print(f"Ctrl+Tab from the story text: tab {main.notebook.GetPageText(main.notebook.GetSelection())}, cursor on {type(focused).__name__} {focused.GetName() if focused else None!r}")
+    assert main.notebook.GetCurrentPage() is main.library_panel
+
+
+def test_ctrl_f4_closes_the_story_and_the_cursor_goes_back_to_the_story_list(shown_reader):
+    """Ctrl+F4 closes a document in a Windows program, and here closes the story: the Reader tab goes, and the cursor goes back to the tab the story was opened from, the Library here, where it last was there. Alt+F4 still quits Ficary."""
+    reader = shown_reader(a_story(3, short, key="windows:ctrl-f4"))
+    main = reader._main
+    # The cursor's place on the Library tab: the story list. (Just opened, the window has it in the list's search box.)
+    main._select_tab(main.library_panel, focus=False)
+    main.library_panel.list_ctrl.SetFocus()
+    pump(0.3)
+    main._select_tab(reader)
+    pump(0.3)
+    assert wx.Window.FindFocus() is reader.text
+    press(wx.WXK_F4, wx.MOD_CONTROL)
+    focused = wx.Window.FindFocus()
+    print(f"\nCtrl+F4 from the story text: reader open={main.reader_panel is not None}, tabs {[main.notebook.GetPageText(n) for n in range(main.notebook.GetPageCount())]}, cursor on {type(focused).__name__} {focused.GetName() if focused else None!r}")
+    assert main.reader_panel is None
+    assert main.notebook.GetCurrentPage() is main.library_panel
+    assert [main.notebook.GetPageText(n) for n in range(main.notebook.GetPageCount())] == ["Library", "Search", "Watchlist"]
+    assert focused is main.library_panel.list_ctrl
+
+
+def test_ctrl_period_and_ctrl_shift_a_are_the_readers_on_its_tab_and_the_other_tabs_elsewhere(shown_reader):
+    """Ctrl+. and Ctrl+Shift+A are Stop reading and Soundscape for this story while the Reader tab shows, as they were in the reader's own window, and Stop downloads and Manage Abandoned Stories on the other tabs. A key moves between the items by relabelling as the tab changes (MainFrame._show_whether_reading), and Windows gives a key to the item whose label has it, so what is asserted is the item each press reached. The items are caught instead of run: two of them open windows of their own."""
+    reader = shown_reader(a_story(3, short, key="windows:lent-keys"))
+    main = reader._main
+    lent = {key: item for item, _label, key in main._keys_lent_to_the_reader_tab}
+    items = {
+        "Stop reading": main.story_menu_items["stop_reading"],
+        "Soundscape for this story": main.story_menu_items["pick_soundscape"],
+        "Stop downloads": lent["Ctrl+."],
+        "Manage abandoned stories": lent["Ctrl+Shift+A"],
+    }
+    reached = []
+    for name, item in items.items():
+        # Bound last, this handler runs first, and it lets the event go no further.
+        main.Bind(wx.EVT_MENU, lambda event, name=name: reached.append(name), id=item.GetId())
+    keys = {"Ctrl+.": (".", (VK_CONTROL,)), "Ctrl+Shift+A": ("a", (VK_CONTROL, VK_SHIFT))}
+    print()
+
+    def press_from(where, control, key):
+        control.SetFocus()
+        pump(0.3)
+        if wx.Window.FindFocus() is not control:
+            pytest.skip("the test machine's window could not take the cursor")
+        before = len(reached)
+        character, held = keys[key]
+        press_character(character, *held)
+        got = reached[before:]
+        print(f"{key} from {where} on the {main.notebook.GetPageText(main.notebook.GetSelection())} tab: reached {got}")
+        return got
+
+    assert press_from("the story text", reader.text, "Ctrl+.") == ["Stop reading"]
+    assert press_from("the story text", reader.text, "Ctrl+Shift+A") == ["Soundscape for this story"]
+    main._select_tab(main.library_panel, focus=False)
+    story_list = main.library_panel.list_ctrl
+    assert press_from("the story list", story_list, "Ctrl+.") == ["Stop downloads"]
+    assert press_from("the story list", story_list, "Ctrl+Shift+A") == ["Manage abandoned stories"]
+    # Back on the Reader tab, they are the reader's again.
+    main._select_tab(reader)
+    pump(0.3)
+    assert press_from("the story text", reader.text, "Ctrl+.") == ["Stop reading"]
+    assert press_from("the story text", reader.text, "Ctrl+Shift+A") == ["Soundscape for this story"]
+
+
 def test_ctrl_left_and_right_move_by_word_again(shown_reader):
     reader = shown_reader(a_story(3, short, key="windows:words"))
     start = reader.loaded.position_of(2, 0) + reader.loaded.block(2).body_start
@@ -222,8 +411,8 @@ def test_ctrl_t_goes_to_the_chapter_list_and_enter_goes_to_the_chapter_picked(sh
     assert place_of_caret(reader) == (4, 0)
 
 
-def test_the_readers_alt_letters_open_its_menu_and_reach_its_controls(shown_reader):
-    """From the story text, Alt+R opens the Reader menu and presses nothing, Alt+M goes to Reading mode, Alt+V presses Previous and Alt+S presses Stop. Until 2.22.0 Reading mode had R, and a label's letter wins over the menu bar's (tests/test_alt_letters_on_windows.py), so Alt+R went to Reading mode with the menu left shut; Previous shared P with Play / Pause and Stop shared T with Story text, so those letters only moved between the two."""
+def test_the_reader_tabs_alt_letters_reach_its_controls_and_leave_the_menus_theirs(shown_reader):
+    """From the story text, Alt+R, Alt+V and Alt+S open the Reader, View and Search menus and press nothing, Alt+M goes to Reading mode, Alt+I presses Previous and Alt+O presses Stop, and from the chapter list Alt+Y goes to the story text. A label's letter wins over the menu bar's (tests/test_alt_letters_on_windows.py): until 2.22.0 Reading mode had R, so Alt+R went to Reading mode with the menu left shut, and in the reader's own window Previous had V and Stop had S, which on the tab would have pressed them instead of opening the View and Search menus. Story text took Y, off the T of the Status label below the tabs. From inside the Reader tab, as from inside the Library tab, Alt+T does nothing on Windows; it reaches the status pane only from the tab strip (found 2026-12-05), so it isn't pressed here."""
     reader = shown_reader(a_story(3, short, key="windows:alt-letters"))
     # Into chapter 2: at the very start of the story Previous is greyed out, and Windows passes over a greyed-out button's letter.
     reader.text.SetInsertionPoint(reader.loaded.position_of(2, 5))
@@ -243,21 +432,28 @@ def test_the_readers_alt_letters_open_its_menu_and_reach_its_controls(shown_read
         print(f"Alt+{letter.upper()} from the story text: menu opened={seen['menu']}, cursor on {type(focused).__name__} {focused.GetName() if focused else None!r}, pressed so far {pressed}")
         return seen
 
-    seen = from_the_text("r")
-    assert seen["menu"], "Alt+R did not open the Reader menu"
+    for letter, menu in (("r", "Reader"), ("v", "View"), ("s", "Search")):
+        seen = from_the_text(letter)
+        assert seen["menu"], f"Alt+{letter.upper()} did not open the {menu} menu"
+        assert pressed == []
     assert seen["focus"] is not reader.mode
-    assert pressed == []
 
     seen = from_the_text("m")
     assert seen["focus"] is reader.mode
     assert not seen["menu"]
 
-    seen = from_the_text("v")
+    seen = from_the_text("i")
     assert pressed == ["Previous"]
     assert not seen["menu"]
 
-    seen = from_the_text("s")
+    seen = from_the_text("o")
     assert pressed == ["Previous", "Stop"]
+    assert not seen["menu"]
+
+    reader.chapter_list.SetFocus()
+    pump(0.3)
+    seen = press_alt_and("y")
+    assert seen["focus"] is reader.text
     assert not seen["menu"]
 
 

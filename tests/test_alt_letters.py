@@ -4,7 +4,7 @@ On Windows, a control's Alt letter on the tab showing beats the menu bar's: with
 
 Every control of every tab and every search site is checked, shown or not: a site's form shows different controls for its different searches.
 
-And for 2.22.0 (Matt, 2026-12-04): English has no two labels sharing a letter on any screen the translation check walks, the Preferences tab names have no letter, and the reader window's letters are all different, its menu's title included.
+And for 2.22.0 (Matt, 2026-12-04): English has no two labels sharing a letter on any screen the translation check walks, the Preferences tab names have no letter, and the reader window's letters are all different, its menu's title included. The reader became a tab of the main window (2026-12-05), and its letters are held to the same: all different, the status pane's below it included, and its buttons off the menu bar like every tab's.
 """
 
 from __future__ import annotations
@@ -62,17 +62,14 @@ def main(wx_app):
 
 
 @pytest.fixture
-def reader(wx_app):
-    from ficary.prefs import Prefs
-    from ficary.reader.gui import ReaderFrame
+def main_with_a_story(main):
+    """The main window with a story open on its Reader tab."""
+    from .test_reader_continuous import a_story, short
 
-    from .test_reader_continuous import a_story, run_the_event_loop, short
-
-    window = ReaderFrame(None, Prefs(), a_story(3, short))
-    yield window
-    window.Destroy()
-    # Deleted for real, so the next test doesn't share the program with a reader whose timers are still going.
-    run_the_event_loop(lambda: not window, seconds=5.0)
+    main._show_reader(a_story(3, short))
+    yield main
+    if main.reader_panel is not None:
+        main._on_close_story()
 
 
 def said(found) -> list[str]:
@@ -192,17 +189,46 @@ def test_the_preferences_tab_names_have_no_letter(main, monkeypatch):
     assert names == ["General", "Library", "Downloads", "Audiobook", "Audiobookshelf", "Notifications", "Watchlist", "Logging"]
 
 
-def test_the_reader_windows_letters_are_all_different(reader):
-    """Its controls and its menu's title together, its menu, and its Bookmarks window. Until 2.22.0 Previous and Play / Pause shared P, Stop and Story text shared T, and Reading mode had the Reader menu's R, which on Windows wins over the menu (tests/test_reader_keys_on_windows.py presses them)."""
+def test_the_reader_tabs_letters_are_all_different_and_its_buttons_keep_off_the_menu_bar(main_with_a_story):
+    """Its labels with the status pane's below it, its buttons against the menu bar, and its Bookmarks window. Until 2.22.0 Previous and Play / Pause shared P, Stop and Story text shared T, and Reading mode had the Reader menu's R, which on Windows wins over the menu (tests/test_reader_keys_on_windows.py presses them). On the tab, Previous's V and Stop's S would have pressed them instead of opening the View and Search menus, and Story text's T is the Status label's below every tab. (On Windows, Alt+T goes to the status pane from the tab strip but does nothing from inside the Library or Reader tab: tests/test_reader_keys_on_windows.py, 2026-12-05.)"""
     from ficary import alt_letters
 
-    screens = alt_letters.reader_screens(reader)
-    assert [screen.name for screen in screens] == ["the reader window", "the reader's Reader menu", "the reader's Bookmarks window"]
+    screens = alt_letters.reader_tab_screens(main_with_a_story)
+    assert [screen.name for screen in screens] == ["the Reader tab", "the Reader tab, against the menu bar", "the reader's Bookmarks window"]
     assert all(screen.labels for screen in screens)
     assert said(clash for screen in screens for clash in alt_letters.clashes(screen)) == []
     letters = {alt_letters.alt_letter(label.text): label.text for label in screens[0].labels}
-    assert letters["v"] == "Pre&vious"
-    assert letters["s"] == "&Stop"
+    assert letters["i"] == "Prev&ious"
+    assert letters["o"] == "St&op"
+    assert letters["y"] == "Stor&y text"
     assert letters["m"] == "Reading &mode"
-    assert letters["r"] == "&Reader"
+    assert letters["t"] == "S&tatus:"
+
+
+def test_the_reader_menu_with_the_stories_commands_has_no_two_items_sharing_a_letter(main_with_a_story):
+    """The reader's own menu moved onto the main window's Reader menu, after Open reader (O) and before the Soundscape editor, which took E for Smaller text's S; Soundscape for this story took D for Open reader's O."""
+    from ficary import alt_letters
+
+    bar = main_with_a_story.GetMenuBar()
+    titles = alt_letters._menu_titles(bar)
+    reader_menu = next(screen for screen in alt_letters._menu_screens(bar, titles) if screen.name == "the Reader menu")
+    assert alt_letters.clashes(reader_menu) == []
+    assert [label.text for label in reader_menu.labels] == [
+        "&Open reader...",
+        "&Previous chapter",
+        "&Next chapter",
+        "&Go to chapter list",
+        "&Add bookmark",
+        "&Bookmarks...",
+        "&Larger text",
+        "&Smaller text",
+        "Cycle &theme",
+        "Play/Pause (app &voice)",
+        "Stop &reading",
+        "Soun&dscape for this story...",
+        "Set sleep t&imer...",
+        "Sleep timer stat&us",
+        "&Close story",
+        "Soundscape &editor...",
+    ]
 

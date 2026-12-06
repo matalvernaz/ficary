@@ -210,8 +210,11 @@ A quick tour of the menus:
   folder and how files are named (the Library tab of Preferences). One
   of these runs at a time, and each reports in the status pane and the
   status bar.
-- **Reader** — read a downloaded story inside the app (Ctrl+R), and
-  build ambient soundscapes for it.
+- **Reader** — read a downloaded story inside the app (Ctrl+R) on
+  the Reader tab, and build ambient soundscapes for it. The open
+  story's commands are here too: chapters, bookmarks, text size, the
+  app voice, its soundscape and the sleep timer, and Close story
+  (Ctrl+F4).
 - **Watchlist** — follow stories, authors, or searches and get told
   when something new appears, on the Watchlist tab (Ctrl+W). Run All
   Watches Now (Ctrl+Shift+W) checks them all from any tab.
@@ -311,7 +314,20 @@ last-update date wherever the site publishes them.
 ## Reading in the app
 
 Ficary doesn't just fetch stories — it can read them. Open a
-downloaded story with **Reader → Open reader** (Ctrl+R).
+downloaded story with Enter on it in the story list, or with
+**Reader → Open reader** (Ctrl+R). It opens on the Reader tab, after
+the Watchlist, with the cursor where you left off. The tab is there
+while a story is open: Ctrl+Tab moves between it and the other tabs,
+and **Reader → Close story** (Ctrl+F4) puts the story away and takes
+you back to the tab you opened it from. One story is open at a time;
+opening another puts the first away, its place saved.
+
+The reader's commands are on the Reader menu. `[`, `]`, Ctrl+. (Stop
+reading), Ctrl+Shift+A (the story's soundscape) and Ctrl+F4 work on
+the Reader tab; on the other tabs `[` and `]` type themselves,
+Ctrl+. stops downloads and Ctrl+Shift+A is Manage Abandoned Stories.
+Play/Pause (Ctrl+P) and the sleep timer work from any tab, so the app
+voice can read on while you look through your library.
 
 - **Read with your own screen reader.** The whole story sits in one
   plain read-only view, so say-all reads from one chapter straight

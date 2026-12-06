@@ -1,4 +1,4 @@
-"""The Alt letters of the main window, its menus, the Add Story window, Preferences and the reader window, and the ones two labels on one screen share.
+"""The Alt letters of the main window, its menus, the Add Story window, Preferences and the Reader tab, and the ones two labels on one screen share.
 
 A label's Alt letter is the one after its "&". Two on one screen with the same letter don't work as anyone expects: in a menu, or for two fields, the letter only moves between them and presses nothing, and on a tab of the main window a button's letter beats the menu bar's, so Alt+F could press a button instead of opening the File menu (tests/test_alt_letters_on_windows.py proved which wins). A translation picks its own letters, so ``ficary --check-translation`` builds these windows in the translator's language and looks for clashes here (ficary/translation_check.py). Every control counts, shown or not, as tests/test_alt_letters.py does: some only show for one format or one search.
 """
@@ -133,17 +133,16 @@ def _menu_titles(bar) -> list[Label]:
     return [Label(f"menu bar/{number}", bar.GetMenuLabel(number)) for number in range(bar.GetMenuCount())]
 
 
-def _menu_screens(bar, titles: list[Label], owner: str = "") -> list[Screen]:
-    """A screen for each menu on ``bar`` and each submenu in them, named "the File menu", or "the reader's Reader menu" when ``owner`` is "reader"."""
-    named = f"the {owner}'s " if owner else "the "
+def _menu_screens(bar, titles: list[Label]) -> list[Screen]:
+    """A screen for each menu on ``bar`` and each submenu in them, named "the File menu"."""
     screens = []
     for number in range(bar.GetMenuCount()):
-        labels, submenus = _menu_labels(bar.GetMenu(number), f"{owner} menu {number}".strip())
-        screens.append(Screen(f"{named}{_plain(titles[number].text)} menu", labels))
+        labels, submenus = _menu_labels(bar.GetMenu(number), f"menu {number}")
+        screens.append(Screen(f"the {_plain(titles[number].text)} menu", labels))
         while submenus:
             name, submenu, path = submenus.pop(0)
             sub_labels, deeper = _menu_labels(submenu, path)
-            screens.append(Screen(f"{named}{_plain(name)} submenu", sub_labels))
+            screens.append(Screen(f"the {_plain(name)} submenu", sub_labels))
             submenus.extend(deeper)
     return screens
 
@@ -199,18 +198,21 @@ def _inside(dialog, key: str, notebook) -> bool:
     return False
 
 
-def reader_screens(reader) -> list[Screen]:
-    """The reader window's screens: its controls together with its menu bar's titles, its menu, and its Bookmarks window.
+def reader_tab_screens(frame) -> list[Screen]:
+    """The Reader tab's screens, while a story is open on it: its labels together with what shows below every tab (the status pane's), its buttons against the menu bar, and its Bookmarks window. Its commands are on the main window's Reader menu, which main_window_screens covers.
 
-    Stricter than the main window, where a label may share a menu title's letter. On Windows a label's letter beats the menu bar's (from the main window's search form, Alt+R goes to Rating and leaves the Reader menu shut: tests/test_alt_letters_on_windows.py), and the reader has only one menu, so its letter is kept apart from every control's. The reader isn't translated, so the translation check doesn't build it; tests/test_alt_letters.py holds it to this in English.
+    Its labels have always been kept apart from each other, as the reader window's were until it became a tab (2026-12-05), and its buttons keep off the menu bar's letters as every tab's do. The reader isn't translated, and the translation check opens no story, so it doesn't build this; tests/test_alt_letters.py holds it to this in English.
     """
     from .reader.gui import _BookmarksDialog
 
-    bar = reader.GetMenuBar()
-    titles = _menu_titles(bar)
-    screens = [Screen("the reader window", _labelled_controls(reader, "reader") + titles)]
-    screens.extend(_menu_screens(bar, titles, "reader"))
-    bookmarks = _BookmarksDialog(reader, [])
+    reader = frame.reader_panel
+    titles = _menu_titles(frame.GetMenuBar())
+    below_every_tab = [label for label in _labelled_controls(frame, "main window") if not _inside(frame, label.key, frame.notebook)]
+    screens = [
+        Screen("the Reader tab", _labelled_controls(reader, "reader") + below_every_tab),
+        Screen(f"the Reader tab{AGAINST_MENU_BAR_SUFFIX}", _labelled_controls(reader, "reader", acting_only=True), APART_FROM_MENU_BAR, titles),
+    ]
+    bookmarks = _BookmarksDialog(frame, [])
     try:
         screens.append(Screen("the reader's Bookmarks window", _labelled_controls(bookmarks, "bookmarks")))
     finally:

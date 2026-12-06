@@ -1,6 +1,6 @@
 """Boxes that only said a command found nothing to do, or couldn't be done just now, are a line and a sentence instead.
 
-Matt approved it on 2026-11-30, the last of the changes that followed his question about Ficary opening so many windows: a box that needs no answer still has to be found and closed. Each of these answers a command, so it is said by the screen reader whatever the setting for finished jobs, and written where it can be seen by someone without one: the status pane, or the line of the tab or window it came from. The reader, the soundscape editor, the TTS providers dialog and Abandoned Stories got a line of their own for it (2026-12-01). A question, or a failure that needs something done about it, is still a box.
+Matt approved it on 2026-11-30, the last of the changes that followed his question about Ficary opening so many windows: a box that needs no answer still has to be found and closed. Each of these answers a command, so it is said by the screen reader whatever the setting for finished jobs, and written where it can be seen by someone without one: the status pane, or the line of the tab or window it came from. The reader, the soundscape editor, the TTS providers dialog and Abandoned Stories got a line of their own for it (2026-12-01); the reader has answered in the status pane since it became a tab of the main window (2026-12-05). A question, or a failure that needs something done about it, is still a box.
 
 The story list's own replies are tested with its other tests, in test_library_story_menu.py.
 """
@@ -191,31 +191,34 @@ def test_the_last_file_promoted_in_review_is_said_on_its_status_line(wx_app, mon
         pump(3)
 
 
-# Windows that got a line of their own for it
+# The Reader tab: it was a window with a status bar of its own until it became a tab (2026-12-05), and answers in the status pane like the other tabs now
 
-def test_the_reader_says_on_its_status_bar_what_used_to_pop_up(main, monkeypatch, tmp_path):
+def test_the_reader_tab_answers_in_the_status_pane_what_used_to_pop_up(main, monkeypatch, tmp_path):
     from ficary.exporters import export_epub
     from ficary.models import Chapter, Story
-    from ficary.reader.gui import ReaderFrame
     from ficary.reader.source import StorySource
 
     story = Story(id=1, title="Lanterns", author="Someone", summary="", url="https://www.fanfiction.net/s/1/1/")
     story.chapters = [Chapter(number=1, title="The Gate", html="<p>One.</p>")]
-    reader = ReaderFrame(main, main.prefs, StorySource.from_file(Path(export_epub(story, str(tmp_path)))))
+    main._show_reader(StorySource.from_file(Path(export_epub(story, str(tmp_path)))))
+    reader = main.reader_panel
     try:
-        def said_on_the_bar(message):
-            assert reader.GetStatusBar().GetStatusText() == message
+        def answered(message):
+            assert main.said[-1] == message
             assert main.heard[-1] == message
 
-        reader._on_list_bookmarks(None)
-        said_on_the_bar("No bookmarks yet.")
+        def choose(command):
+            main.ProcessCommand(main.story_menu_items[command].GetId())
+
+        choose("show_bookmarks")
+        answered("No bookmarks yet.")
 
         reader.mode.SetSelection(0)
-        reader._on_play_pause(None)
-        said_on_the_bar("Switch reading mode to 'App voice' to have Ficary read aloud. In 'Screen reader' mode your own screen reader reads the text.")
+        choose("play_pause")
+        answered("Switch reading mode to 'App voice' to have Ficary read aloud. In 'Screen reader' mode your own screen reader reads the text.")
 
-        reader._on_sleep_status(None)
-        said_on_the_bar("No sleep timer set.")
+        choose("say_sleep_timer_status")
+        answered("No sleep timer set.")
 
         class AskedForTenMinutes:
             def __init__(self, *args, **kwargs):
@@ -234,16 +237,19 @@ def test_the_reader_says_on_its_status_bar_what_used_to_pop_up(main, monkeypatch
                 return 10
 
         monkeypatch.setattr(wx, "NumberEntryDialog", AskedForTenMinutes)
-        reader._on_set_sleep(None)
-        said_on_the_bar("Sleep timer set for 10 minutes.")
+        choose("set_sleep_timer")
+        answered("Sleep timer set for 10 minutes.")
         reader._sleep_timer.cancel()
 
         reader._on_sleep_expire()
-        said_on_the_bar("Sleep timer expired. Reading stopped.")
+        answered("Sleep timer expired. Reading stopped.")
     finally:
         reader._sleep_timer.cancel()
-        reader.Destroy()
+        main._on_close_story()
         pump(3)
+
+
+# Windows that got a line of their own for it
 
 
 def test_the_soundscape_editor_says_what_it_saved(main):

@@ -961,7 +961,7 @@ def _use_the_chosen_language() -> None:
 
 
 def bring_to_front(frame) -> str:
-    """Bring Ficary to the front for another launch of Ficary, on the window's thread: the window of Ficary's last in front, such as the reader, Add Story or a dialog, or else the main window, restored if it was minimized.
+    """Bring Ficary to the front for another launch of Ficary, on the window's thread: the window of Ficary's last in front, such as Add Story or a dialog, or else the main window, restored if it was minimized.
 
     Returns :data:`SHOWN`; :data:`CLOSING` once the main window is going; :data:`KEPT_BACK` when Windows kept it from the front, which the launch can then try itself.
     """
@@ -1019,7 +1019,7 @@ def _front_on_windows(frame) -> bool:
 def _window_last_in_front(user32, process_number: int) -> Optional[int]:
     """Program ``process_number``'s window highest in Windows' stacking order that someone could be using: shown, not minimized, not switched off, and not a tool window such as a tooltip; None when there is none.
 
-    Windows keeps a program's windows in the order they were last in front, so this is the window the user was in: the reader as well as a dialog in front of the main window. GetLastActivePopup would miss the reader, which wx doesn't make the main window's own on Windows.
+    Windows keeps a program's windows in the order they were last in front, so this is the window the user was in: Add Story as well as a dialog in front of the main window. GetLastActivePopup would miss Add Story, which wx doesn't make the main window's own on Windows (nor the reader, a window of its own until it became a tab on 2026-12-05).
     """
     import ctypes
     from ctypes import wintypes

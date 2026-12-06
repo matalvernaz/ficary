@@ -130,6 +130,50 @@ STOP_MENU_LABEL = N_("&Stop downloads")
 STOP_MENU_SHORTCUT = "Ctrl+."
 
 
+@dataclass(frozen=True)
+class StoryCommand:
+    """A Reader menu item for the story open on the Reader tab (ficary/reader/gui.py, ReaderPanel). These were the reader window's own menu until the reader became a tab (Matt, 2026-12-05)."""
+
+    label: str
+    # Its shortcut, as a menu writes one; "" for none.
+    key: str
+    # The ReaderPanel method it calls.
+    method: str
+    # Whether its key works only while the Reader tab shows: a typing key, which on the other tabs would be taken from every text box, or a key the other tabs use for something else (MainFrame._show_whether_reading).
+    key_on_reader_tab_only: bool = False
+    # Whether, chosen on another tab, it shows the Reader tab first, since it acts where the reader is looking. The listening ones (play, stop, the sleep timer) act from wherever you are.
+    shows_reader_tab: bool = True
+
+
+# The Reader menu's items for the open story, after Open reader; None is a line between groups. Close story and the Soundscape editor come after them.
+STORY_COMMANDS = (
+    None,
+    # [ and ], as in Paperback. These were Ctrl+Left and Ctrl+Right, which took the text box's own move-by-word keys.
+    StoryCommand(N_("&Previous chapter"), "[", "previous_chapter", key_on_reader_tab_only=True),
+    StoryCommand(N_("&Next chapter"), "]", "next_chapter", key_on_reader_tab_only=True),
+    # Paperback's table of contents key. It was the theme's until 2026-12-04; the theme keeps its menu item.
+    StoryCommand(N_("&Go to chapter list"), "Ctrl+T", "go_to_chapter_list"),
+    None,
+    StoryCommand(N_("&Add bookmark"), "Ctrl+B", "add_bookmark"),
+    StoryCommand(N_("&Bookmarks..."), "Ctrl+Shift+B", "show_bookmarks"),
+    None,
+    StoryCommand(N_("&Larger text"), "Ctrl+=", "larger_text"),
+    StoryCommand(N_("&Smaller text"), "Ctrl+-", "smaller_text"),
+    StoryCommand(N_("Cycle &theme"), "", "cycle_theme"),
+    None,
+    StoryCommand(N_("Play/Pause (app &voice)"), "Ctrl+P", "play_pause", shows_reader_tab=False),
+    # Ctrl+. is Stop downloads on the other tabs.
+    StoryCommand(N_("Stop &reading"), "Ctrl+.", "stop_reading", key_on_reader_tab_only=True, shows_reader_tab=False),
+    # Ctrl+Shift+A is Manage Abandoned Stories on the other tabs.
+    StoryCommand(N_("Soun&dscape for this story..."), "Ctrl+Shift+A", "pick_soundscape", key_on_reader_tab_only=True),
+    StoryCommand(N_("Set sleep t&imer..."), "Ctrl+Shift+T", "set_sleep_timer", shows_reader_tab=False),
+    StoryCommand(N_("Sleep timer stat&us"), "Ctrl+Shift+S", "say_sleep_timer_status", shows_reader_tab=False),
+    None,
+)
+# Close story's key, the one Windows programs close a document with (Paperback's too). It was Ctrl+W in the reader window, where nothing else had it; in the main window Ctrl+W is the Watchlist.
+CLOSE_STORY_SHORTCUT = "Ctrl+F4"
+
+
 def _widened(current: int, wanted: int, screen: int) -> int:
     """The width to make a window that should fit ``wanted``: never narrower than it is now (``current``, perhaps widened by hand), never wider than the ``screen``."""
     return min(max(wanted, current), screen)
@@ -602,8 +646,10 @@ class MainFrame(wx.Frame):
             # window and after the warnings are held, so what is wrong
             # with a language file shows in the status pane.
             translation.use_language(self.prefs.get(KEY_INTERFACE_LANGUAGE) or "")
+        # The title on every tab but the Reader tab, which names the story open there (_show_whether_reading).
         # Translators: the main window's title. {version} is Ficary's version number.
-        self.SetTitle(_("Ficary {version} - Fanfiction Downloader & Reader").format(version=__version__))
+        self._usual_title = _("Ficary {version} - Fanfiction Downloader & Reader").format(version=__version__)
+        self.SetTitle(self._usual_title)
         # The library's long jobs (import, updates, reorganize, review),
         # which were the Library window's.
         from .library.jobs import LibraryJobs
@@ -660,7 +706,11 @@ class MainFrame(wx.Frame):
         self._tab_focus: dict = {}
         # Where the cursor was when Add Story opened, to go back to.
         self._add_story_return_focus = None
-        self._reader_frame = None
+        # The story open on the Reader tab, which is there only while one is, and the tab that showed when it was opened, which closing it goes back to.
+        self.reader_panel = None
+        self._tab_before_reader = None
+        # Whether the keys that work only on the Reader tab are on its Reader menu items just now (_show_whether_reading).
+        self._reader_keys_given = False
         self._update_dialog = None  # live only while a self-update downloads
         # Per-session record of fandom-subfolder create decisions:
         # fandom-folder name → True (create) / False (don't create).
@@ -1048,6 +1098,7 @@ class MainFrame(wx.Frame):
         ]))
 
         # ── Three tabs: Library, Search, Watchlist ───────────
+        # (And a fourth, Reader, while a story is open: _show_reader.)
         # The search (a window per site until 2.20.38, one window after)
         # and the watchlist were windows of their own until Matt asked
         # whether Ficary should open so many (2026-11-30). As tabs they
@@ -1118,6 +1169,8 @@ class MainFrame(wx.Frame):
         # progress goes there rather than into the status log, where it
         # buried the name of the story it belonged to.
         self.status_bar = add_activity_status_bar(self)
+        # On the Reader tab the bar starts with the chapter being read.
+        self.status_bar.lead = self._status_bar_lead
 
         # No frame-level accelerator table: the download/update/watch
         # buttons moved into the Add Story window, taking their old
@@ -2222,16 +2275,14 @@ class MainFrame(wx.Frame):
             logger.debug("search tab shutdown on close failed", exc_info=True)
         if self.watchlist_panel is not None:
             self.watchlist_panel.shutdown()
-        # The reader is a child frame: parent Destroy skips its EVT_CLOSE,
-        # which is the only place the session reading position, state-DB
-        # close, and sleep-timer cancel happen. Close() (not Destroy) runs
-        # that handler.
-        if getattr(self, "_reader_frame", None) is not None:
+        # The Reader tab goes with the window, and destroying it does none of the reader's putting away: saving the place, closing the state database, stopping the voice and the sleep timer.
+        reader = getattr(self, "reader_panel", None)
+        if reader is not None:
+            self.reader_panel = None
             try:
-                self._reader_frame.Close()
-            except (RuntimeError, AttributeError):
-                logger.debug("reader frame close failed", exc_info=True)
-            self._reader_frame = None
+                reader.close()
+            except Exception:  # noqa: BLE001 - nothing in putting the reader away may keep Ficary open
+                logger.warning("putting the reader away as Ficary closed failed", exc_info=True)
         # Release the audio device + poller/fade threads if audio was used.
         try:
             from .audio.engine import shutdown_engine
@@ -3544,6 +3595,7 @@ class MainFrame(wx.Frame):
         elif page is self.search_area and self.search_area.current_site() is None:
             # Reached by Ctrl+Tab rather than Ctrl+1 to 5: the first site.
             self.search_area.show_site(SEARCH_SITES[0][0], focus_query=False)
+        self._show_whether_reading()
 
     def _on_tab_changed(self, event) -> None:
         """The tab changed from the keyboard or the mouse (Ctrl+Tab, the tab strip's arrows). Arrowing along the tab strip keeps the cursor on the strip; Ctrl+Tab from inside a tab puts it where it last was on the new one."""
@@ -3571,7 +3623,7 @@ class MainFrame(wx.Frame):
             return False
 
     def _focus_tab(self, page) -> None:
-        """Put the cursor where it last was on ``page``, or where it usually goes there: the story list, the search query, the watchlist."""
+        """Put the cursor where it last was on ``page``, or where it usually goes there: the story list, the search query, the watchlist, the story's text."""
         if not self or self.notebook.GetCurrentPage() is not page:
             return
         remembered = self._tab_focus.get(page)
@@ -3588,6 +3640,8 @@ class MainFrame(wx.Frame):
                 self.search_area.site_choice.SetFocus()
         elif page is self._watchlist_holder and self.watchlist_panel is not None:
             self.watchlist_panel.list_ctrl.SetFocus()
+        elif page is self.reader_panel and page is not None:
+            page.text.SetFocus()
 
     def _focus_story_list_search(self) -> None:
         if self and self.notebook.GetCurrentPage() is self.library_panel:
@@ -5395,6 +5449,9 @@ class MainFrame(wx.Frame):
 
     def _build_menu_bar(self):
         bar = wx.MenuBar()
+        # The keys that work only while the Reader tab shows, and the main window's own keys that it lends that tab, as (item, label, key) (_show_whether_reading).
+        self._keys_for_the_reader_tab = []
+        self._keys_lent_to_the_reader_tab = []
 
         file_menu = wx.Menu()
         add_story_item = file_menu.Append(
@@ -5425,13 +5482,14 @@ class MainFrame(wx.Frame):
         self.Bind(
             wx.EVT_MENU, self._on_add_from_url_list, add_from_list_item,
         )
-        # Ctrl+. is also the reader's Stop reading.
+        # On the Reader tab, Ctrl+. is the reader's Stop reading, as it was in the reader's own window.
         stop_item = file_menu.Append(
             wx.ID_ANY, _(STOP_MENU_LABEL) + "\t" + STOP_MENU_SHORTCUT,
             _("Stop every download and audiobook in progress. Chapters "
             "already fetched are kept."),
         )
         self.Bind(wx.EVT_MENU, self._on_stop, stop_item)
+        self._keys_lent_to_the_reader_tab.append((stop_item, _(STOP_MENU_LABEL), STOP_MENU_SHORTCUT))
         file_menu.AppendSeparator()
         self._confirm_close_item = file_menu.AppendCheckItem(
             wx.ID_ANY, _("&Warn before closing during downloads"),
@@ -5557,14 +5615,17 @@ class MainFrame(wx.Frame):
             "story's details by hand."),
         )
         self.Bind(wx.EVT_MENU, self._on_review_ambiguous, review_item)
+        manage_abandoned_label = _("Manage &Abandoned Stories...")
         manage_abandoned_item = library_menu.Append(
-            wx.ID_ANY, _("Manage &Abandoned Stories...") + "\tCtrl+Shift+A",
+            wx.ID_ANY, manage_abandoned_label + "\tCtrl+Shift+A",
             _("Review, revive, or bulk-clear stories marked as abandoned "
             "work-in-progress."),
         )
         self.Bind(
             wx.EVT_MENU, self._on_manage_abandoned_menu, manage_abandoned_item,
         )
+        # On the Reader tab, Ctrl+Shift+A picks the story's soundscape, as it did in the reader's own window.
+        self._keys_lent_to_the_reader_tab.append((manage_abandoned_item, manage_abandoned_label, "Ctrl+Shift+A"))
         library_menu.AppendSeparator()
         settings_item = library_menu.Append(
             # The same words as LIBRARY_SETTINGS_MENU_LABEL, which messages name it by.
@@ -5581,8 +5642,32 @@ class MainFrame(wx.Frame):
             wx.ID_ANY, _("&Open reader...") + "\tCtrl+R",
         )
         self.Bind(wx.EVT_MENU, self._on_reader_menu, reader_item)
+        # Each story command's item, by the ReaderPanel method it calls, and Close story's as "close_story".
+        self.story_menu_items = {}
+        for command in STORY_COMMANDS:
+            if command is None:
+                reader_menu.AppendSeparator()
+                continue
+            label = _(command.label)
+            if command.key_on_reader_tab_only:
+                # Its key is put on as the Reader tab shows (_show_whether_reading).
+                item = reader_menu.Append(wx.ID_ANY, label)
+                self._keys_for_the_reader_tab.append((item, label, command.key))
+            elif command.key:
+                item = reader_menu.Append(wx.ID_ANY, label + "\t" + command.key)
+            else:
+                item = reader_menu.Append(wx.ID_ANY, label)
+            self.Bind(wx.EVT_MENU, lambda event, command=command: self._on_story_command(command), item)
+            self.story_menu_items[command.method] = item
+        close_story_label = _("&Close story")
+        close_story_item = reader_menu.Append(wx.ID_ANY, close_story_label)
+        self.story_menu_items["close_story"] = close_story_item
+        self._keys_for_the_reader_tab.append((close_story_item, close_story_label, CLOSE_STORY_SHORTCUT))
+        self.Bind(wx.EVT_MENU, self._on_close_story, close_story_item)
+        reader_menu.AppendSeparator()
+        # E: S is Smaller text's.
         soundscape_item = reader_menu.Append(
-            wx.ID_ANY, _("&Soundscape editor..."),
+            wx.ID_ANY, _("Soundscape &editor..."),
         )
         self.Bind(wx.EVT_MENU, self._on_soundscape_editor, soundscape_item)
         bar.Append(reader_menu, _("&Reader"))
@@ -5917,20 +6002,121 @@ class MainFrame(wx.Frame):
         self._show_reader(source)
 
     def _show_reader(self, source):
-        """Show the reader for a story, replacing any currently-open one."""
-        if self._reader_frame is not None:
+        """Open ``source`` on the Reader tab, after the Watchlist tab, with the cursor in its text where it was left. A story open there already is put away first, its place saved, and its tab goes."""
+        old = self.reader_panel
+        showing = self.notebook.GetCurrentPage()
+        # Closing the story goes back to the tab it was opened from; when another story is opened from the Reader tab, to the one the first came from.
+        came_from = self._tab_before_reader if old is not None and showing is old else showing
+        if old is not None:
+            # Put away before the new one reads where stories were left, so the same story opened again starts where it was, not where it was a few seconds before.
+            self.reader_panel = None
             try:
-                self._reader_frame.Close()
-            except RuntimeError:
-                pass
-            self._reader_frame = None
-        from .reader.gui import ReaderFrame
-        frame = ReaderFrame(self, self.prefs, source)
-        self._reader_frame = frame
-        frame.Show()
+                old.close()
+            except Exception:  # noqa: BLE001 - the new story opens anyway, and the old one's tab still goes
+                logger.exception("Putting away the story open in the reader failed")
+        from .reader.gui import ReaderPanel
+        try:
+            panel = ReaderPanel(self.notebook, self, self.prefs, source)
+        except Exception as exc:  # noqa: BLE001 - said in the status pane, not a traceback in the reader's place
+            logger.exception("The reader couldn't open %s", getattr(source, "story_key", source))
+            # What was made of it would sit over the tabs.
+            for child in self.notebook.GetChildren():
+                if isinstance(child, ReaderPanel) and child is not old and self.notebook.FindPage(child) == wx.NOT_FOUND:
+                    child.Destroy()
+            if old is not None:
+                self._take_reader_tab_away(old, came_from)
+                self._tab_before_reader = None
+            self._show_whether_reading()
+            self._reply(_("The reader couldn't open this story: {error}").format(error=exc))
+            return
+        panel.Bind(wx.EVT_CHILD_FOCUS, lambda event, page=panel: self._remember_tab_focus(event, page))
+        self.reader_panel = panel
+        self._tab_before_reader = came_from
+        # Translators: the name of the tab that shows the story being read, there while one is open.
+        self.notebook.AddPage(panel, _("Reader"))
+        self._select_tab(panel, focus=False)
+        if old is not None:
+            self._take_reader_tab_away(old, came_from)
+        # Measured on this tab only: measuring every tab shows each in turn, and on Windows the cursor goes into each one shown.
+        grow_to_fit(self, every_page=False)
+        panel.text.SetFocus()
 
-    def _notify_reader_frame_closed(self):
-        self._reader_frame = None
+    def _on_close_story(self, event=None):
+        """Reader > Close story (Ctrl+F4 on the Reader tab): put the story away, its place saved, and take its tab away, going back to the tab it was opened from with the cursor where it was there."""
+        panel = self.reader_panel
+        if panel is None:
+            self._say_no_story_open()
+            return
+        self.reader_panel = None
+        try:
+            panel.close()
+        except Exception:  # noqa: BLE001 - the tab goes anyway: left there, it would be a story Ficary says isn't open, with the Reader tab's keys still on
+            logger.exception("Putting away the story open in the reader failed")
+        self._take_reader_tab_away(panel, self._tab_before_reader)
+        self._tab_before_reader = None
+        self._show_whether_reading()
+
+    def _take_reader_tab_away(self, panel, back_to) -> None:
+        """Take ``panel``'s tab out of the window, its story already put away. If it is the tab showing, ``back_to`` shows first (the Library tab if that has gone), with the cursor where it last was there: taking away the tab showing would leave the toolkit to choose the next, and on Windows to send the cursor into it."""
+        if self.notebook.GetCurrentPage() is panel:
+            if back_to is None or back_to is panel or self.notebook.FindPage(back_to) == wx.NOT_FOUND:
+                back_to = self.library_panel
+            self._select_tab(back_to)
+        number = self.notebook.FindPage(panel)
+        if number != wx.NOT_FOUND:
+            self.notebook.RemovePage(number)
+        self._tab_focus.pop(panel, None)
+        panel.Destroy()
+
+    def _on_story_command(self, command) -> None:
+        """A Reader menu command for the story open on the Reader tab, from any tab: one about where the reader is looking shows the Reader tab first, with the cursor where it was there; the listening ones act from where you are. With no story open, says how to open one."""
+        reader = self.reader_panel
+        if reader is None:
+            self._say_no_story_open()
+            return
+        if command.shows_reader_tab and self.notebook.GetCurrentPage() is not reader:
+            self._select_tab(reader)
+        getattr(reader, command.method)()
+
+    def _say_no_story_open(self) -> None:
+        self._reply(_("No story is open in the reader. Press Enter on a story in the story list, or choose Open reader (Ctrl+R) on the Reader menu."))
+
+    def _reading(self) -> bool:
+        """Whether the Reader tab is the one showing."""
+        reader = self.reader_panel
+        return reader is not None and self.notebook.GetCurrentPage() is reader
+
+    def _show_whether_reading(self) -> None:
+        """Make the window match whether the Reader tab is the one showing. There, the title names the story (NVDA+T and Alt+Tab say what is open, as the reader window's title did), the status bar starts with the chapter being read, and the Reader menu has the keys that work only there: [ and ], which pressed in the story list on another tab would turn the chapter of a story that isn't showing and bring its tab up (Windows leaves them to a text box either way); Ctrl+. and Ctrl+Shift+A, which the other tabs' Stop downloads and Manage Abandoned Stories lend it; and Ctrl+F4. A menu item's key is part of its label, so a key moves by relabelling: on Windows a greyed item's key is still taken, and does nothing."""
+        from . import __version__
+
+        reading = self._reading()
+        if reading:
+            # Translators: the main window's title while the Reader tab shows. {story} is the title of the story being read, {version} Ficary's version number.
+            title = _("{story} - Ficary {version}").format(story=self.reader_panel.source.title, version=__version__)
+        else:
+            title = self._usual_title
+        if self.GetTitle() != title:
+            self.SetTitle(title)
+        if reading != self._reader_keys_given:
+            self._reader_keys_given = reading
+            for item, label, key in getattr(self, "_keys_for_the_reader_tab", []):
+                item.SetItemLabel(label + "\t" + key if reading else label)
+            for item, label, key in getattr(self, "_keys_lent_to_the_reader_tab", []):
+                item.SetItemLabel(label if reading else label + "\t" + key)
+        self._refresh_status_bar()
+
+    def _status_bar_lead(self) -> str:
+        """What the status bar starts with: the chapter being read while the Reader tab shows, else nothing."""
+        if not self._reading():
+            return ""
+        return self.reader_panel.status_line
+
+    def _refresh_status_bar(self) -> None:
+        """Have the status bar say what it should now, rather than at its next look."""
+        bar = getattr(self, "status_bar", None)
+        if bar:
+            bar.refresh()
 
     def _on_rescan_library_menu(self, event):
         """Library > Rescan Library Folders: read the folders again and

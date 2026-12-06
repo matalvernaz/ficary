@@ -802,19 +802,26 @@ main_window._select_tab(main_window.library_panel)
 walk("add-url-watch", lambda: gui_watchlist.AddURLWatchDialog(main_window, gui_watchlist.WATCH_TYPE_STORY, channels=["Status pane", "Email"]))
 walk("add-search-watch", lambda: gui_watchlist.AddSearchWatchDialog(main_window, channels=["Status pane", "Email"]))
 
-# The reader and its bookmarks.
-from ficary.reader.gui import ReaderFrame, _BookmarksDialog  # noqa: E402
+# The Reader tab, with a story open on it, and the reader's bookmarks.
+from ficary.reader.gui import _BookmarksDialog  # noqa: E402
 from ficary.reader.source import StorySource  # noqa: E402
 
 reader_source = StorySource.from_file(books[0], url="https://www.fanfiction.net/s/1001/1/", title="The Long Road Home", author="Someone Writes")
-reader = walk("reader", lambda: ReaderFrame(main_window, main_window.prefs, reader_source), keep=True)
+
+
+def reader_tab():
+    main_window._show_reader(reader_source)
+    return main_window
+
+
+walk("reader", reader_tab, keep=True)
 bookmarks = [
     SimpleNamespace(name="Where I stopped", chapter_number=3, excerpt="The wind came off the ridge"),
     SimpleNamespace(name="Good bit", chapter_number=7, excerpt=""),
 ]
-walk("reader-bookmarks", lambda: _BookmarksDialog(reader or main_window, bookmarks))
-if reader is not None:
-    reader.Destroy()
+walk("reader-bookmarks", lambda: _BookmarksDialog(main_window, bookmarks))
+if main_window.reader_panel is not None:
+    main_window._on_close_story()
 
 # The soundscape editor.
 from ficary.soundscape.editor import SoundscapeEditorDialog  # noqa: E402

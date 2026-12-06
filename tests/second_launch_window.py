@@ -1,8 +1,8 @@
 """A stand-in Ficary for the second-launch tests on Windows: it holds a settings folder with the real guard, shows a window that the real bring_to_front brings up, and prints what happens, a line at a time, for the test to read.
 
-Usage: second_launch_window.py SETTINGS_FOLDER TEST_PROCESS_NUMBER [--minimize] [--reader] [--dialog] [--refuse-front] [--no-grant]
+Usage: second_launch_window.py SETTINGS_FOLDER TEST_PROCESS_NUMBER [--minimize] [--own-window] [--dialog] [--refuse-front] [--no-grant]
 
-As the copy that holds the folder: --minimize minimizes the window once it has shown; --reader opens a second window, as the reader is, and leaves that one last in front; --dialog opens a dialog in front of the window and waits in it, as Preferences does, and with --minimize minimizes the window under it, which hides the dialog too, as Windows+D does; --refuse-front makes its own attempt to take the front do nothing, as when Windows keeps a program back. Once its windows are up it lets the test's own program take the front back, which only the program in front may allow.
+As the copy that holds the folder: --minimize minimizes the window once it has shown; --own-window opens a second window of its own, as Add Story is, and leaves that one last in front; --dialog opens a dialog in front of the window and waits in it, as Preferences does, and with --minimize minimizes the window under it, which hides the dialog too, as Windows+D does; --refuse-front makes its own attempt to take the front do nothing, as when Windows keeps a program back. Once its windows are up it lets the test's own program take the front back, which only the program in front may allow.
 
 As a later launch: --no-grant leaves out passing on leave to take the front, so Windows keeps the open copy back unless something else lets it in front.
 """
@@ -39,7 +39,7 @@ def main() -> None:
     settings_folder = Path(sys.argv[1])
     test_process_number = int(sys.argv[2])
     minimize = "--minimize" in sys.argv
-    with_reader = "--reader" in sys.argv
+    with_own_window = "--own-window" in sys.argv
     with_dialog = "--dialog" in sys.argv
     if "--refuse-front" in sys.argv:
         windows_own = single_instance._user32
@@ -53,11 +53,11 @@ def main() -> None:
     app = wx.App(False)
     frame = wx.Frame(None, title="Second launch stand-in")
     frame.Show()
-    reader = None
-    if with_reader:
-        reader = wx.Frame(frame, title="Reader stand-in")
-        reader.Show()
-        reader.Raise()
+    own_window = None
+    if with_own_window:
+        own_window = wx.Frame(frame, title="Add Story stand-in")
+        own_window.Show()
+        own_window.Raise()
     dialog = wx.Dialog(frame, title="Dialog stand-in") if with_dialog else None
 
     def bring_up() -> str:
@@ -78,9 +78,9 @@ def main() -> None:
             frame.Iconize(True)
         ctypes.WinDLL("user32").AllowSetForegroundWindow(test_process_number)
         guard.start_answering(bring_up, wx.CallAfter)
-        reader_window = reader.GetHandle() if reader is not None else 0
+        own_window_number = own_window.GetHandle() if own_window is not None else 0
         dialog_window = dialog.GetHandle() if dialog is not None else 0
-        print(f"holding {os.getpid()} {frame.GetHandle()} {reader_window} {dialog_window}", flush=True)
+        print(f"holding {os.getpid()} {frame.GetHandle()} {own_window_number} {dialog_window}", flush=True)
 
     def close() -> None:
         if dialog is not None and dialog.IsModal():

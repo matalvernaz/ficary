@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+**The reader is a tab of the main window**
+
+* The reader was a window of its own, without the main window's menus or
+  keys. It is now the Reader tab, after the Watchlist, there while a
+  story is open, and its commands are on the main window's Reader menu.
+  Opening a story goes to the tab with the cursor where you left off,
+  Ctrl+F4 closes the story and goes back to the tab it was opened from,
+  and opening another story puts the first away with its place saved.
+  The window's title names the story while the tab shows, and the status
+  bar starts with the chapter being read.
+* `[` and `]` change chapter, Ctrl+. stops reading and Ctrl+Shift+A
+  picks the story's soundscape on the Reader tab only. On the other
+  tabs `[` and `]` type themselves, and Ctrl+. and Ctrl+Shift+A stop
+  downloads and manage abandoned stories as before. Play/Pause
+  (Ctrl+P) and the sleep timer work from any tab. Ctrl+W is the
+  Watchlist everywhere, and Alt+F4 on the Reader tab closes Ficary, as
+  it does from the other tabs.
+* The reader's replies, such as "No bookmarks yet.", are written in
+  the status pane and said, as the other tabs' are.
+* Some of the reader's Alt letters moved, since the main window's menus
+  and labels already had them: Previous is Alt+I, Stop is Alt+O and
+  Story text is Alt+Y on the Reader tab, and on the Reader menu the
+  story's soundscape is D and the Soundscape editor is E.
+
 ## 2.22.3 — 2026-12-05
 
 **Starting Ficary again brings up the open window, the Search in box keeps the cursor, and a full log file can't flood the status pane**

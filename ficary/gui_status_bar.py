@@ -32,6 +32,8 @@ class ActivityStatusBar(wx.StatusBar):
 
     def __init__(self, parent: wx.Window):
         super().__init__(parent, style=STYLE)
+        # What the bar starts with, asked of the window each time: the chapter being read, while the main window's Reader tab shows. None, or a function that gives "" for nothing.
+        self.lead = None
         self.refresh()
         self._timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self._on_timer, self._timer)
@@ -46,10 +48,20 @@ class ActivityStatusBar(wx.StatusBar):
         Compared with what the bar says rather than with what was last
         set, so a sentence something else wrote over is put back.
         """
-        text = activity.current() or IDLE_TEXT
+        text = self.sentence()
         if text == self.GetStatusText():
             return
         self.SetStatusText(text)
+
+    def sentence(self) -> str:
+        """What the bar should say: the lead and whatever is running, the lead alone, or with no lead what is running, how the last job went, or "Ready." How the last job went is left out after a lead: on the Reader tab it would follow the chapter long after it was news."""
+        lead = self.lead() if self.lead is not None else ""
+        if lead:
+            doing = activity.doing_now()
+            if doing:
+                return f"{lead}. {doing}"
+            return lead
+        return activity.current() or IDLE_TEXT
 
     def _on_timer(self, event) -> None:
         self.refresh()

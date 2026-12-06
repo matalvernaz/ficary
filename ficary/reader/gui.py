@@ -1,11 +1,13 @@
-"""The in-app reader window (Phase 1: screen-reader-native).
+"""The in-app reader: the main window's Reader tab, there while a story is open (Phase 1: screen-reader-native).
 
 A story opens in a read-only, fully accessible text control so the user's own
 NVDA / VoiceOver / Orca reads it (say-all) — the mode the AudioGames thread
 most asked for. Chapter navigation, reading-position restore, bookmarks, and
 low-vision themes are all keyboard-first. The app-voice transport (live TTS)
-is added in Phase 2; this frame already emits the reader-open/close lifecycle
+is added in Phase 2; this panel already emits the reader-open/close lifecycle
 so the audio layer can hook in without touching this file.
+
+It was a window of its own until Matt asked about it (2026-12-05): "It doesn't have a menu bar, and somehow acts like part of the program and a different one at the same time." It had a place of its own in Alt+Tab, a menu bar of one menu, and keys that meant something else in the main window, yet it closed with the main window. It is a tab of the main window now, and its commands are on the main window's Reader menu (ficary/gui.py, STORY_COMMANDS), which calls the methods under "commands" below.
 
 The story is one continuous text, the way Paperback shows a book, so a
 screen reader's say-all reads from one chapter straight into the next
@@ -21,7 +23,7 @@ import threading
 import time
 
 import wx
-from ..gui_layout import fit_to_contents, grow_to_fit
+from ..gui_layout import fit_to_contents
 
 from ..audio.engine import describe_unavailable, get_engine
 from ..audio.events import Event, ReaderEvent
@@ -79,17 +81,15 @@ def _put_on_clipboard(text: str) -> bool:
     return True
 
 
-class ReaderFrame(wx.Frame):
-    """Reads one :class:`StorySource`. One instance per open story."""
+class ReaderPanel(wx.Panel):
+    """Reads one :class:`StorySource`, as the main window's Reader tab: ``parent`` is the main window's tabs and ``main_frame`` the main window, which answers for the reader in its status pane and shows the chapter being read on its status bar. One story at a time: the main window closes this one (``close``) before it opens another."""
 
-    def __init__(self, main_frame, prefs, source: StorySource):
-        super().__init__(main_frame, title=f"Reader — {source.title}",
-                         size=(900, 640))
+    def __init__(self, parent, main_frame, prefs, source: StorySource):
+        super().__init__(parent)
         self._main = main_frame
         self.prefs = prefs
         self.source = source
         self._alive = True
-        self._state = ReaderStateDB()
         # The chapters in the text box, and where each one starts there.
         self.loaded = LoadedChapters(measure_for_platform(wx.Platform))
         # Each chapter's length in the text box, once known: how the
@@ -132,83 +132,47 @@ class ReaderFrame(wx.Frame):
         self._soundscape_session = None
         self._sleep_timer = SleepTimer(on_expire=lambda: wx.CallAfter(self._on_sleep_expire))
 
-        self._build_menu()
-        self._build_ui()
-        # Where a command that did nothing, or a sleep timer, says so: a
-        # screen reader user hears it too (``_reply``), and NVDA reads
-        # the bar again with Insert+End. Boxes to close until 2026-12-01.
-        # It also names the chapter being read, so Insert+End answers
-        # "where am I" without moving.
-        self.CreateStatusBar()
-        self.Bind(wx.EVT_CLOSE, self._on_close)
-        self.Bind(wx.EVT_SIZE, self._on_size)
+        # The chapter being read, as "Part 3 (3 of 40)". The main window's status bar shows it while this tab does, so NVDA+End answers "where am I" without moving, as the reader window's own status bar did.
+        self.status_line = ""
+        self._closed = False
+        # Whether READER_OPENED has gone out, so that a story failing to open sends no READER_CLOSED.
+        self._said_opened = False
 
-        self._populate_chapter_list()
-        self._restore_position()
-        self._soundscape_session = self._make_soundscape_session()
-        self._engine.emit(Event(ReaderEvent.READER_OPENED, story_key=self.source.story_key))
-        fit_to_contents(self, (900, 640))
-        self.Centre()
-        # Not owned by the window: a timer sends its ticks to its owner
-        # whether or not that still exists, and a window can be destroyed
-        # without being closed (the tests do it). This one stops itself
-        # once the window has gone.
-        self._follow_timer = wx.Timer()
-        self._follow_timer.Bind(wx.EVT_TIMER, self._on_follow_timer)
-        self._follow_timer.Start(_FOLLOW_INTERVAL_MS)
+        # Opened last, just before the steps that can fail and let go of it.
+        self._state = ReaderStateDB()
+        try:
+            self._build_ui()
+            self.Bind(wx.EVT_SIZE, self._on_size)
+
+            self._populate_chapter_list()
+            self._restore_position()
+            self._soundscape_session = self._make_soundscape_session()
+            self._engine.emit(Event(ReaderEvent.READER_OPENED, story_key=self.source.story_key))
+            self._said_opened = True
+            # Not owned by the window: a timer sends its ticks to its owner
+            # whether or not that still exists, and a window can be destroyed
+            # without being closed (the tests do it). This one stops itself
+            # once the window has gone.
+            self._follow_timer = wx.Timer()
+            self._follow_timer.Bind(wx.EVT_TIMER, self._on_follow_timer)
+            self._follow_timer.Start(_FOLLOW_INTERVAL_MS)
+        except BaseException:
+            # A story that fails partway to open lets go of what it has taken before the main window says why. Nothing is saved: the story never got as far as showing its place, so the place stored is left as it was.
+            self._closed = True
+            self._stop_follow_timer()
+            self._stop_playing()
+            self._let_go_of_the_state()
+            raise
 
     # ── UI construction ───────────────────────────────────────────
-    def _build_menu(self) -> None:
-        bar = wx.MenuBar()
-        menu = wx.Menu()
-        # [ and ], as in Paperback. These were Ctrl+Left and Ctrl+Right,
-        # which took the text box's own move-by-word keys.
-        self._mi_prev = menu.Append(wx.ID_ANY, "&Previous chapter\t[")
-        self._mi_next = menu.Append(wx.ID_ANY, "&Next chapter\t]")
-        # Paperback's table of contents key. It was the theme's until
-        # 2026-12-04; the theme keeps its menu item.
-        self._mi_chapter_list = menu.Append(wx.ID_ANY, "&Go to chapter list\tCtrl+T")
-        menu.AppendSeparator()
-        self._mi_add_bm = menu.Append(wx.ID_ANY, "&Add bookmark\tCtrl+B")
-        self._mi_list_bm = menu.Append(wx.ID_ANY, "&Bookmarks...\tCtrl+Shift+B")
-        menu.AppendSeparator()
-        self._mi_bigger = menu.Append(wx.ID_ANY, "&Larger text\tCtrl+=")
-        self._mi_smaller = menu.Append(wx.ID_ANY, "&Smaller text\tCtrl+-")
-        self._mi_theme = menu.Append(wx.ID_ANY, "Cycle &theme")
-        menu.AppendSeparator()
-        self._mi_play = menu.Append(wx.ID_ANY, "Play/Pause (app &voice)\tCtrl+P")
-        self._mi_stop = menu.Append(wx.ID_ANY, "Stop &reading\tCtrl+.")
-        self._mi_soundscape = menu.Append(wx.ID_ANY, "S&oundscape for this story...\tCtrl+Shift+A")
-        self._mi_sleep = menu.Append(wx.ID_ANY, "Set sleep t&imer...\tCtrl+Shift+T")
-        self._mi_sleep_status = menu.Append(wx.ID_ANY, "Sleep timer stat&us\tCtrl+Shift+S")
-        menu.AppendSeparator()
-        self._mi_close = menu.Append(wx.ID_CLOSE, "&Close\tCtrl+W")
-        bar.Append(menu, "&Reader")
-        self.SetMenuBar(bar)
-
-        self.Bind(wx.EVT_MENU, lambda e: self._step_chapter(-1, speak=True), self._mi_prev)
-        self.Bind(wx.EVT_MENU, lambda e: self._step_chapter(1, speak=True), self._mi_next)
-        self.Bind(wx.EVT_MENU, self._on_go_to_chapter_list, self._mi_chapter_list)
-        self.Bind(wx.EVT_MENU, self._on_add_bookmark, self._mi_add_bm)
-        self.Bind(wx.EVT_MENU, self._on_list_bookmarks, self._mi_list_bm)
-        self.Bind(wx.EVT_MENU, lambda e: self._bump_font(1), self._mi_bigger)
-        self.Bind(wx.EVT_MENU, lambda e: self._bump_font(-1), self._mi_smaller)
-        self.Bind(wx.EVT_MENU, self._on_cycle_theme, self._mi_theme)
-        self.Bind(wx.EVT_MENU, self._on_play_pause, self._mi_play)
-        self.Bind(wx.EVT_MENU, self._on_stop_tts, self._mi_stop)
-        self.Bind(wx.EVT_MENU, self._on_pick_soundscape, self._mi_soundscape)
-        self.Bind(wx.EVT_MENU, self._on_set_sleep, self._mi_sleep)
-        self.Bind(wx.EVT_MENU, self._on_sleep_status, self._mi_sleep_status)
-        self.Bind(wx.EVT_MENU, lambda e: self.Close(), self._mi_close)
-
     def _build_ui(self) -> None:
-        panel = wx.Panel(self)
+        # The Alt letters keep off the menu bar's (F E S L R W V H): on a tab of the main window a button's letter beats the menu bar's (ficary/alt_letters.py). And off the T of "S&tatus:", the status pane's label below every tab, though on Windows Alt+T reaches the status pane only from the tab strip: from inside the Library or Reader tab it does nothing (tests/test_reader_keys_on_windows.py, 2026-12-05).
         root = wx.BoxSizer(wx.HORIZONTAL)
 
         left = wx.BoxSizer(wx.VERTICAL)
-        left.Add(wx.StaticText(panel, label="&Chapters"), 0, wx.ALL, 4)
+        left.Add(wx.StaticText(self, label="&Chapters"), 0, wx.ALL, 4)
         self.chapter_list = wx.ListCtrl(
-            panel, style=wx.LC_REPORT | wx.LC_SINGLE_SEL, size=self.FromDIP(wx.Size(240, -1)))
+            self, style=wx.LC_REPORT | wx.LC_SINGLE_SEL, size=self.FromDIP(wx.Size(240, -1)))
         self.chapter_list.InsertColumn(0, "Chapter", width=230)
         self.chapter_list.SetName("Chapters")
         # ACTIVATED (Enter/double-click) only. Binding SELECTED as well made
@@ -221,9 +185,10 @@ class ReaderFrame(wx.Frame):
         left.Add(self.chapter_list, 1, wx.EXPAND | wx.ALL, 4)
 
         right = wx.BoxSizer(wx.VERTICAL)
-        right.Add(wx.StaticText(panel, label="Story &text"), 0, wx.ALL, 4)
+        # Y: T is the Status label's.
+        right.Add(wx.StaticText(self, label="Stor&y text"), 0, wx.ALL, 4)
         self.text = wx.TextCtrl(
-            panel, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2)
+            self, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2)
         # It holds the whole story now, not one chapter.
         self.text.SetName("Story text")
         self.text.Bind(wx.EVT_CHAR, self._on_text_char)
@@ -238,14 +203,15 @@ class ReaderFrame(wx.Frame):
         right.Add(self.text, 1, wx.EXPAND | wx.ALL, 4)
 
         nav = wx.BoxSizer(wx.HORIZONTAL)
-        self.btn_prev = wx.Button(panel, label="Pre&vious")
-        self.btn_next = wx.Button(panel, label="&Next")
+        # I: V is the View menu's, P Play / Pause's.
+        self.btn_prev = wx.Button(self, label="Prev&ious")
+        self.btn_next = wx.Button(self, label="&Next")
         self.btn_prev.Bind(wx.EVT_BUTTON, lambda e: self._step_chapter(-1, focus=True))
         self.btn_next.Bind(wx.EVT_BUTTON, lambda e: self._step_chapter(1, focus=True))
         nav.Add(self.btn_prev, 0, wx.ALL, 4)
         nav.Add(self.btn_next, 0, wx.ALL, 4)
-        nav.Add(wx.StaticText(panel, label="&Jump to"), 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 8)
-        self.jump = wx.Choice(panel, choices=[])
+        nav.Add(wx.StaticText(self, label="&Jump to"), 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 8)
+        self.jump = wx.Choice(self, choices=[])
         # A fixed width: it lists chapter headings now, and a long one made
         # it as wide as the heading, past the window's edge on Windows. The
         # list it drops down shows each heading whole.
@@ -256,15 +222,16 @@ class ReaderFrame(wx.Frame):
         right.Add(nav, 0, wx.ALL, 4)
 
         transport = wx.BoxSizer(wx.HORIZONTAL)
-        transport.Add(wx.StaticText(panel, label="Reading &mode"),
+        transport.Add(wx.StaticText(self, label="Reading &mode"),
                       0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 4)
-        self.mode = wx.Choice(panel, choices=["Screen reader", "App voice"])
+        self.mode = wx.Choice(self, choices=["Screen reader", "App voice"])
         self.mode.SetName("Reading mode")
         self.mode.SetSelection(1 if self.prefs.get(KEY_READER_TTS_MODE) == "appvoice" else 0)
         self.mode.Bind(wx.EVT_CHOICE, self._on_mode)
         transport.Add(self.mode, 0, wx.ALL, 4)
-        self.btn_play = wx.Button(panel, label="&Play / Pause")
-        self.btn_stop = wx.Button(panel, label="&Stop")
+        self.btn_play = wx.Button(self, label="&Play / Pause")
+        # O: S is the Search menu's, T the Status label's, P Play / Pause's.
+        self.btn_stop = wx.Button(self, label="St&op")
         self.btn_play.Bind(wx.EVT_BUTTON, self._on_play_pause)
         self.btn_stop.Bind(wx.EVT_BUTTON, self._on_stop_tts)
         transport.Add(self.btn_play, 0, wx.ALL, 4)
@@ -273,14 +240,15 @@ class ReaderFrame(wx.Frame):
         # alone doesn't say whether that is a local model or a cloud
         # endpoint, and that is the difference the provider setting is
         # there to control.
-        self.voice_status = wx.StaticText(panel, label="Voice: not started")
-        self.voice_status.SetName("Voice status")
-        transport.Add(self.voice_status, 0, wx.ALL | wx.ALIGN_CENTRE_VERTICAL, 4)
         right.Add(transport, 0, wx.ALL, 4)
+        self.voice_status = wx.StaticText(self, label="Voice: not started")
+        self.voice_status.SetName("Voice status")
+        # A line of its own, as wide as the story's text: a voice's name is longer than "not started", and beside the buttons it could run past the window's edge. The reader window grew for it; a tab would have to measure every tab to.
+        right.Add(self.voice_status, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
 
         root.Add(left, 0, wx.EXPAND)
         root.Add(right, 1, wx.EXPAND)
-        panel.SetSizer(root)
+        self.SetSizer(root)
 
     # ── population + position ─────────────────────────────────────
     def _populate_chapter_list(self) -> None:
@@ -291,10 +259,11 @@ class ReaderFrame(wx.Frame):
         self.jump.Set(labels)
 
     def _restore_position(self) -> None:
+        """Put the caret where the story was left. Not the cursor: the tab isn't showing yet, and a control that isn't showing can't take it. The main window puts the cursor in the text as it shows the tab."""
         pos = self._state.load_position(self.source.story_key)
         chapter, offset = pos if pos else (1, 0)
         chapter = max(1, min(chapter, self.source.chapter_count()))
-        self._go_to(chapter, offset)
+        self._go_to(chapter, offset, focus=False)
 
     def _save_position(self) -> None:
         place = self._place_now()
@@ -671,11 +640,17 @@ class ReaderFrame(wx.Frame):
             self.btn_next.Enable(buttons[1])
             self._buttons_show = buttons
         if force or changed:
-            self.SetStatusText(f"{block.heading} ({number} of {count})")
+            self._show_status_line(f"{block.heading} ({number} of {count})")
 
     def _announce(self, text: str) -> None:
         from ..announce import announce
         announce(text)
+
+    def _show_status_line(self, line: str) -> None:
+        """Note the chapter being read for the main window's status bar, which shows it while this tab does, and have the bar say it now rather than at its next look."""
+        self.status_line = line
+        if self._main is not None:
+            self._main._refresh_status_bar()
 
     # ── bookmarks ─────────────────────────────────────────────────
     def _on_add_bookmark(self, event) -> None:
@@ -700,10 +675,12 @@ class ReaderFrame(wx.Frame):
             self.source.story_key, name, chapter, offset, excerpt)
 
     def _reply(self, text: str) -> None:
-        """Say ``text`` on the status bar and through the screen reader, whatever the setting for finished jobs: it answers a command, or says the sleep timer stopped reading. These were boxes to close until Matt asked for fewer (2026-11-30)."""
+        """Answer a command, or say the sleep timer stopped reading: a line in the main window's status pane, said by the screen reader whatever the setting for finished jobs, as the main window answers its own commands. These were boxes to close until Matt asked for fewer (2026-11-30), then lines on the reader window's own status bar until the reader became a tab (2026-12-05)."""
         if not self._alive:
             return
-        self.SetStatusText(text)
+        if self._main is not None:
+            self._main._reply(text)
+            return
         from ..announce import announce
         announce(text)
 
@@ -1086,9 +1063,8 @@ class ReaderFrame(wx.Frame):
             label = f"Voice: {short} ({provider})"
         try:
             status.SetLabel(label)
-            # "Voice: en-GB-RyanNeural (edge)" is longer than "Voice: not
-            # started"; the window grows to fit it.
-            grow_to_fit(self)
+            # "Voice: en-GB-RyanNeural (edge)" is longer than "Voice: not started". The line has the text's width to itself (_build_ui), so it only needs laying out again.
+            self.Layout()
         except RuntimeError:
             pass
 
@@ -1152,28 +1128,108 @@ class ReaderFrame(wx.Frame):
             self._soundscape_session.fade_out()
         self._reply("Sleep timer expired. Reading stopped.")
 
+    # ── commands (the main window's Reader menu) ──────────────────
+    def previous_chapter(self) -> None:
+        """Reader > Previous chapter: back to this chapter's start, or from there to the one before, saying its heading."""
+        self._step_chapter(-1, speak=True)
+
+    def next_chapter(self) -> None:
+        """Reader > Next chapter, saying its heading."""
+        self._step_chapter(1, speak=True)
+
+    def go_to_chapter_list(self) -> None:
+        """Reader > Go to chapter list."""
+        self._on_go_to_chapter_list(None)
+
+    def add_bookmark(self) -> None:
+        """Reader > Add bookmark, where the caret is."""
+        self._on_add_bookmark(None)
+
+    def show_bookmarks(self) -> None:
+        """Reader > Bookmarks."""
+        self._on_list_bookmarks(None)
+
+    def larger_text(self) -> None:
+        """Reader > Larger text."""
+        self._bump_font(1)
+
+    def smaller_text(self) -> None:
+        """Reader > Smaller text."""
+        self._bump_font(-1)
+
+    def cycle_theme(self) -> None:
+        """Reader > Cycle theme."""
+        self._on_cycle_theme(None)
+
+    def play_pause(self) -> None:
+        """Reader > Play/Pause (app voice)."""
+        self._on_play_pause(None)
+
+    def stop_reading(self) -> None:
+        """Reader > Stop reading: the app voice stops, the caret where it got to."""
+        self._on_stop_tts(None)
+
+    def pick_soundscape(self) -> None:
+        """Reader > Soundscape for this story."""
+        self._on_pick_soundscape(None)
+
+    def set_sleep_timer(self) -> None:
+        """Reader > Set sleep timer."""
+        self._on_set_sleep(None)
+
+    def say_sleep_timer_status(self) -> None:
+        """Reader > Sleep timer status."""
+        self._on_sleep_status(None)
+
     # ── lifecycle ─────────────────────────────────────────────────
-    def _on_close(self, event) -> None:
+    def close(self) -> None:
+        """Put the story away: save the place, stop the voice, the sleep timer and the soundscape, and let go of the reading-state database, as the reader window did as it closed. The main window calls it before it takes the tab away (Close story, another story opened, Ficary closing). A second call does nothing.
+
+        A place that can't be saved (a full disk, a locked database) is said in the status pane, and the rest is done anyway: the reader window stayed open when that happened, but a tab left behind would be a story Ficary says isn't open."""
+        if self._closed:
+            return
+        self._closed = True
         self._stop_follow_timer()
-        self._save_position()
+        first = self._save_position_as_closing()
+        self._stop_playing()
+        second = self._save_position_as_closing()
+        self._let_go_of_the_state()
+        # Said only when neither save worked: either one put a place in.
+        if first is not None and second is not None and self._main is not None:
+            # Not _reply: that says nothing once the reader has stopped.
+            self._main._reply(f"The reader couldn't save your place in this story: {second}")
+
+    def _save_position_as_closing(self):
+        """Save the place as the story is put away; what went wrong if it couldn't be saved, else None."""
+        try:
+            self._save_position()
+        except Exception as exc:  # noqa: BLE001 - said in the status pane; putting the story away goes on
+            logger.warning("The reader couldn't save the place in %s", self.source.story_key, exc_info=True)
+            return exc
+        return None
+
+    def _stop_playing(self) -> None:
+        """Stop the voice, the sleep timer and the soundscape, and tell the soundscape the story has closed (if it was told it had opened)."""
         self._alive = False
         self._new_playback_gen()
         self._sleep_timer.cancel()
         self._dispose_live()
-        self._engine.emit(Event(ReaderEvent.READER_CLOSED, story_key=self.source.story_key))
+        if self._said_opened:
+            try:
+                self._engine.emit(Event(ReaderEvent.READER_CLOSED, story_key=self.source.story_key))
+            except Exception:
+                logger.debug("Telling the soundscape the story closed failed", exc_info=True)
         if self._soundscape_session is not None:
             try:
                 self._soundscape_session.close()
             except Exception:
                 pass
-        self._save_position()
+
+    def _let_go_of_the_state(self) -> None:
         try:
             self._state.close()
         except Exception:
             pass
-        if self._main is not None:
-            self._main._notify_reader_frame_closed()
-        event.Skip()
 
     def _stop_follow_timer(self) -> None:
         timer = getattr(self, "_follow_timer", None)

@@ -157,6 +157,21 @@ def _watchlist_tab(main):
     return main
 
 
+def _reader_tab(main, book):
+    """The main window with ``book`` open on its Reader tab (the reader was a window of its own until 2026-12-05)."""
+    from ficary.reader.source import StorySource
+
+    main._show_reader(StorySource.from_file(book, url="https://www.fanfiction.net/s/1/1/", title="The Long Road Home", author="Someone Writes"))
+    return main
+
+
+def _back_to_the_story_list(main):
+    """Close any story open on the Reader tab and go back to the story list."""
+    if main.reader_panel is not None:
+        main._on_close_story()
+    main._select_tab(main.library_panel)
+
+
 def _open(name, main):
     """The window called ``name``, made with made-up data."""
     from ficary import gui, gui_dialogs, gui_watchlist
@@ -165,8 +180,7 @@ def _open(name, main):
     from ficary.library.index import LibraryIndex
     from ficary.library.reorganizer import MoveOp
     from ficary.preferences import PreferencesDialog
-    from ficary.reader.gui import ReaderFrame, _BookmarksDialog
-    from ficary.reader.source import StorySource
+    from ficary.reader.gui import _BookmarksDialog
     from ficary.soundscape.editor import SoundscapeEditorDialog
 
     root, books = main.made_up_root, main.made_up_books
@@ -192,7 +206,7 @@ def _open(name, main):
         "watchlist": lambda: _watchlist_tab(main),
         "add url watch": lambda: gui_watchlist.AddURLWatchDialog(main, gui_watchlist.WATCH_TYPE_STORY, channels=["Status pane", "Email"]),
         "add search watch": lambda: gui_watchlist.AddSearchWatchDialog(main, channels=["Status pane", "Email"]),
-        "reader": lambda: ReaderFrame(main, main.prefs, StorySource.from_file(books[0], url="https://www.fanfiction.net/s/1/1/", title="The Long Road Home", author="Someone Writes")),
+        "reader": lambda: _reader_tab(main, books[0]),
         "bookmarks": lambda: _BookmarksDialog(main, [SimpleNamespace(name="Where I stopped", chapter_number=3, excerpt="The wind came off the ridge")]),
         "soundscape editor": lambda: SoundscapeEditorDialog(main),
     }
@@ -225,8 +239,8 @@ def test_everything_in_the_window_shows_whole(main_window, name):
         if window is main_window.add_story_frame:
             window.Hide()
         elif window is main_window:
-            # A tab of the main window: back to the story list.
-            main_window._select_tab(main_window.library_panel)
+            # A tab of the main window.
+            _back_to_the_story_list(main_window)
         else:
             window.Destroy()
         _settle(wx)
@@ -253,7 +267,7 @@ def test_fitting_a_window_again_leaves_it_as_it_was(main_window, name):
         if window is main_window.add_story_frame:
             window.Hide()
         elif window is main_window:
-            main_window._select_tab(main_window.library_panel)
+            _back_to_the_story_list(main_window)
         else:
             window.Destroy()
         _settle(wx)
@@ -941,20 +955,18 @@ def test_ai_settings_shows_whole_with_every_provider(main_window):
 
 @needs_display
 def test_the_reader_shows_whole_once_a_voice_is_speaking(main_window):
-    """"Voice: en-GB-RyanNeural (edge)" is longer than "Voice: not started", at the end of a row that was already full."""
+    """"Voice: en-GB-RyanNeural (edge)" is longer than "Voice: not started": it was at the end of a row that was already full, and has a row of its own on the Reader tab."""
     import wx
 
-    from ficary.reader.gui import ReaderFrame
-    from ficary.reader.source import StorySource
-
-    reader = ReaderFrame(main_window, main_window.prefs, StorySource.from_file(main_window.made_up_books[0]))
+    _reader_tab(main_window, main_window.made_up_books[0])
+    reader = main_window.reader_panel
     try:
-        reader.Show()
+        main_window.Show()
         _settle(wx)
         reader._last_voice = "edge:en-GB-ThomasNeural-VeryLongVoiceName"
         reader._update_voice_status()
         _settle(wx)
-        assert misfits(reader, wx) == []
+        assert misfits(main_window, wx) == []
     finally:
-        reader.Destroy()
+        _back_to_the_story_list(main_window)
         _settle(wx)

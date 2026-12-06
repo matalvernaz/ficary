@@ -2,7 +2,7 @@
 
 Matt, 2026-12-04: "every chapter opens in a separate panel, so once say all has finished one chapter I'd manually have to switch to the next one. Look at things like paperback for examples of how I want this to work." Paperback shows a book as one text and loads a long one a stretch at a time, adding to the end as the reader nears it; the reader now does the same (ficary/reader/document.py says how and why).
 
-These run the real window, on Linux under xvfb and on the Windows runner (.github/workflows/windows-checks.yml), where the text box counts an emoji as two positions and is the one NVDA reads. A say-all is stood in for by moving the caret the way one does, and the follow timer by calling it.
+These open the story on the Reader tab of the real main window, as Ficary does, on Linux under xvfb and on the Windows runner (.github/workflows/windows-checks.yml), where the text box counts an emoji as two positions and is the one NVDA reads. A say-all is stood in for by moving the caret the way one does, and the follow timer by calling it.
 """
 
 from __future__ import annotations
@@ -73,23 +73,39 @@ def run_the_event_loop(until, seconds=10.0):
 
 @pytest.fixture
 def open_reader(wx_app):
-    from ficary.prefs import Prefs
-    from ficary.reader.gui import ReaderFrame
+    """Opens a story on the Reader tab of a real main window, as the story list's Enter and Open reader do (MainFrame._show_reader), and gives back the tab's reader. One main window per test; opening another story puts away the one before, as Ficary does."""
+    from ficary import gui
 
-    made = []
+    main = gui.MainFrame()
+    main.Show()
+    opened = []
 
-    def open_(source, prefs=None):
-        reader = ReaderFrame(None, prefs or Prefs(), source)
-        made.append(reader)
+    def open_(source):
+        main._show_reader(source)
+        reader = main.reader_panel
+        opened.append(reader)
         return reader
 
     yield open_
-    for reader in made:
-        if reader:
-            reader.Destroy()
+    # A test may have destroyed the main window itself.
+    if main:
+        if main.reader_panel is not None:
+            main.reader_panel.close()
+        main._clip_timer.Stop()
+        main.Destroy()
     # Deleted for real, so the next test doesn't share the program with
     # readers whose timers are still going.
-    run_the_event_loop(lambda: not any(made), seconds=5.0)
+    run_the_event_loop(lambda: not main and not any(opened), seconds=5.0)
+
+
+def close_story(reader):
+    """Reader > Close story, as Ctrl+F4 on the Reader tab does."""
+    reader._main._on_close_story()
+
+
+def status_bar_text(reader):
+    """What the main window's status bar says, which on the Reader tab starts with the chapter being read."""
+    return reader._main.status_bar.GetStatusText()
 
 
 def measure(reader, text):
@@ -178,7 +194,7 @@ def test_the_chapter_list_and_jump_to_follow_the_caret_as_a_say_all_moves_it(ope
     reader._on_follow_timer(None)
     assert reader.chapter_list.GetFirstSelected() == 2
     assert reader.jump.GetSelection() == 2
-    assert story.chapter_heading(3) in reader.GetStatusBar().GetStatusText()
+    assert story.chapter_heading(3) in status_bar_text(reader)
     assert reader.btn_prev.IsEnabled() and reader.btn_next.IsEnabled()
     reader.text.SetInsertionPoint(0)
     reader._on_follow_timer(None)
@@ -258,7 +274,7 @@ def test_a_font_change_after_a_long_read_first_cuts_what_is_loaded_back(open_rea
 def test_the_place_survives_closing_and_opening_again(open_reader):
     reader = open_reader(a_story(8, short, key="test:reopen"))
     reader.text.SetInsertionPoint(reader.loaded.position_of(5, 30))
-    reader.Close()
+    close_story(reader)
     reopened = open_reader(a_story(8, short, key="test:reopen"))
     assert place_of_caret(reopened) == (5, 30)
 
@@ -413,11 +429,12 @@ def test_the_chapter_keys_are_the_brackets_and_ctrl_left_and_right_move_by_word_
     import wx
 
     reader = open_reader(a_story(2, short))
-    previous = reader._mi_prev.GetAccel()
-    following = reader._mi_next.GetAccel()
+    items = reader._main.story_menu_items
+    previous = items["previous_chapter"].GetAccel()
+    following = items["next_chapter"].GetAccel()
     assert (previous.GetKeyCode(), previous.GetFlags()) == (ord("["), wx.ACCEL_NORMAL)
     assert (following.GetKeyCode(), following.GetFlags()) == (ord("]"), wx.ACCEL_NORMAL)
-    for menu, _ in reader.GetMenuBar().GetMenus():
+    for menu, _ in reader._main.GetMenuBar().GetMenus():
         for item in menu.GetMenuItems():
             accel = item.GetAccel()
             if accel is not None and accel.GetFlags() & wx.ACCEL_CTRL:
@@ -434,7 +451,7 @@ def test_the_text_box_is_named_for_the_whole_story(open_reader):
 
 def menu_items_with_shortcut(reader, key_code, flags):
     found = []
-    for menu, _ in reader.GetMenuBar().GetMenus():
+    for menu, _ in reader._main.GetMenuBar().GetMenus():
         for item in menu.GetMenuItems():
             accel = item.GetAccel()
             if accel is not None and (accel.GetKeyCode(), accel.GetFlags()) == (key_code, flags):
@@ -455,7 +472,7 @@ def test_ctrl_t_puts_the_chapter_list_on_the_chapter_being_read(open_reader):
     reader.chapter_list.Focus(0)
     theme = reader.prefs.get(KEY_READER_THEME)
     [item] = menu_items_with_shortcut(reader, ord("T"), wx.ACCEL_CTRL)
-    reader.ProcessCommand(item.GetId())
+    reader._main.ProcessCommand(item.GetId())
     assert reader.chapter_list.GetFirstSelected() == 3
     assert reader.chapter_list.GetFocusedItem() == 3
     assert reader.prefs.get(KEY_READER_THEME) == theme
@@ -466,7 +483,7 @@ def test_cycle_theme_keeps_its_menu_item_and_gives_ctrl_t_up(open_reader):
     import wx
 
     reader = open_reader(a_story(2, short))
-    assert reader._mi_theme.GetAccel() is None
+    assert reader._main.story_menu_items["cycle_theme"].GetAccel() is None
     [item] = menu_items_with_shortcut(reader, ord("T"), wx.ACCEL_CTRL)
     assert item.GetItemLabelText() == "Go to chapter list"
 
@@ -564,7 +581,7 @@ def test_select_all_and_copy_in_a_long_story_copies_the_whole_story_and_keeps_th
     to_the_end = story.chapter_heading(40) in copied
     assert from_the_start and to_the_end, f"copied {len(copied):,} characters, not the whole story"
     assert fingerprint(copied) == fingerprint(the_whole_story(story))
-    reader.Close()
+    close_story(reader)
     reopened = open_reader(a_story(40, fifty_thousand, key="test:copy-all"))
     assert place_of_caret(reopened) == (20, 10)
 
@@ -708,11 +725,13 @@ def test_text_selected_while_the_voice_reads_doesnt_stop_it_reading_on(open_read
 
 
 def test_a_reader_destroyed_without_being_closed_stops_its_timer(open_reader):
-    """The follow timer once outlived a window destroyed without being closed, and its next tick went to freed memory: the whole test run died of a bus error."""
+    """The follow timer once outlived a window destroyed without being closed, and its next tick went to freed memory: the whole test run died of a bus error. The Reader tab goes that way with the main window destroyed without being closed."""
     reader = open_reader(a_story(2, short))
     timer = reader._follow_timer
     assert timer.IsRunning()
-    reader.Destroy()
+    main = reader._main
+    main._clip_timer.Stop()
+    main.Destroy()
     assert run_the_event_loop(lambda: not reader)
     # Its next tick finds the window gone and stops it.
     assert run_the_event_loop(lambda: not timer.IsRunning(), seconds=3.0)

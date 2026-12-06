@@ -225,7 +225,7 @@ class TestReaderMessage:
             reader_gui.threading, "Thread",
             lambda target, args=(), **kwargs: SimpleNamespace(start=lambda: target(*args)),
         )
-        reader_gui.ReaderFrame._on_play_pause(reader, None)
+        reader_gui.ReaderPanel._on_play_pause(reader, None)
         return shown, started
 
     def test_says_what_is_actually_missing(self, monkeypatch):
@@ -565,7 +565,7 @@ class TestReaderWhenTheVoiceFails:
             _load_chapter=must_not_move_on,
             _begin_playback=must_not_move_on,
         )
-        reader_gui.ReaderFrame._on_tts_failed(reader, EDGE_REFUSED, 1)
+        reader_gui.ReaderPanel._on_tts_failed(reader, EDGE_REFUSED, 1)
         assert len(shown) == 1
         assert "could not read this chapter aloud" in shown[0]
         assert "refused" in shown[0]
@@ -579,7 +579,7 @@ class TestReaderWhenTheVoiceFails:
             wx, "MessageBox", lambda message, *args, **kwargs: shown.append(message),
         )
         reader = SimpleNamespace(_alive=True, _playback_current=lambda generation: False)
-        reader_gui.ReaderFrame._on_tts_failed(reader, EDGE_REFUSED, 1)
+        reader_gui.ReaderPanel._on_tts_failed(reader, EDGE_REFUSED, 1)
         assert shown == []
 
 
@@ -641,7 +641,7 @@ class TestReaderIsToldWhenTheVoiceFails:
             _on_tts_complete=lambda failed, generation: reports.append(("complete", failed)),
             _on_tts_failed=lambda error, generation: reports.append(("failed", error)),
         )
-        reader_gui.ReaderFrame._begin_playback(reader, "edge:test", 5)
+        reader_gui.ReaderPanel._begin_playback(reader, "edge:test", 5)
         assert len(made) == 1
         made[0]["on_failed"](EDGE_REFUSED)
         assert reports == [("failed", EDGE_REFUSED)]

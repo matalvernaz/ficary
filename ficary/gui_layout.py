@@ -267,8 +267,11 @@ def _pages_unsized(window) -> bool:
     return False
 
 
-def grow_to_fit(window) -> bool:
-    """Grow ``window`` by whatever in it would be cut off and, if it grew, fit it on the screen; returns whether it grew. Called again after a window's contents change (a longer status, a control shown): it was measured as it opened. A window that needn't grow is left where it is, even partly off the screen, where someone may have put it."""
+def grow_to_fit(window, *, every_page: bool = True) -> bool:
+    """Grow ``window`` by whatever in it would be cut off and, if it grew, fit it on the screen; returns whether it grew. Called again after a window's contents change (a longer status, a control shown): it was measured as it opened. A window that needn't grow is left where it is, even partly off the screen, where someone may have put it.
+
+    With ``every_page`` False only the notebook pages showing are measured, for a page just added: measuring every page shows each in turn, and on Windows the cursor goes into each page shown, which a screen reader follows.
+    """
     if not window:
         return False
     window.Layout()
@@ -281,7 +284,10 @@ def grow_to_fit(window) -> bool:
         for child in window.GetChildren():
             if isinstance(child, wx.Panel) and not isinstance(child, wx.TopLevelWindow):
                 child.Layout()
-        extra_width, extra_height = _shortfall_on_every_page(window, borders)
+        if every_page:
+            extra_width, extra_height = _shortfall_on_every_page(window, borders)
+        else:
+            extra_width, extra_height = _shortfall(window)
         if not extra_width and not extra_height:
             break
         size = window.GetSize()

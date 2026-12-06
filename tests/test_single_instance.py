@@ -1236,7 +1236,7 @@ def windows_front_test(wx_app, tmp_path, *options, launch_options=(), by_way_of_
     try:
         holding = first.next_line(60)
         assert holding.startswith("holding"), holding
-        _word, _process_number, main_window, reader_window, dialog_window = holding.split()
+        _word, _process_number, main_window, own_window, dialog_window = holding.split()
         # Something else in front, as when Ficary is started from the desktop: this program's own window, and a key press of its own, so that Windows' rule about who had the last input applies.
         own.Show()
         own.Raise()
@@ -1266,13 +1266,13 @@ def windows_front_test(wx_app, tmp_path, *options, launch_options=(), by_way_of_
             if in_front_after != own.GetHandle():
                 break
             run_event_loop(0.1)
-        print(f"in front after: {in_front_after} (main {main_window}, reader {reader_window}, dialog {dialog_window})")
+        print(f"in front after: {in_front_after} (main {main_window}, a window of its own {own_window}, dialog {dialog_window})")
         return {
             "second said": second_said,
             "second ended with": second.process.returncode,
             "first said": first_said,
             "main window": int(main_window),
-            "reader window": int(reader_window),
+            "own window": int(own_window),
             "dialog window": int(dialog_window),
             "in front after": in_front_after,
             "main minimized after": bool(user32.IsIconic(int(main_window))),
@@ -1296,13 +1296,13 @@ def test_on_windows_a_second_launch_brings_a_minimized_window_to_the_front(wx_ap
 
 
 @pytest.mark.skipif(not ON_WINDOWS, reason="Windows' own rules about which program may take the front: the Windows checks")
-def test_on_windows_the_window_last_in_front_comes_up_the_reader_too(wx_app, tmp_path):
-    """The reader is a window of its own beside the main window; launched again from the reader, Ficary comes back to the reader."""
-    seen = windows_front_test(wx_app, tmp_path, "--reader")
+def test_on_windows_the_window_last_in_front_comes_up_a_window_of_its_own_too(wx_app, tmp_path):
+    """Add Story is a window of its own beside the main window, as the reader was until it became a tab (2026-12-05); launched again from it, Ficary comes back to it."""
+    seen = windows_front_test(wx_app, tmp_path, "--own-window")
 
     assert seen["second said"] == "handed over"
     assert seen["first said"] == "brought up shown"
-    assert seen["in front after"] == seen["reader window"]
+    assert seen["in front after"] == seen["own window"]
 
 
 @pytest.mark.skipif(not ON_WINDOWS, reason="Windows' own rules about which program may take the front: the Windows checks")

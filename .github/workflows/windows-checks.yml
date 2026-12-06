@@ -170,10 +170,10 @@ jobs:
           DISPLAY: windows
         run: python -m pytest tests/test_translation.py tests/test_translation_check.py tests/test_language_picker.py -v -rs
 
-      - name: The reader's one continuous text, with real key presses
+      - name: The reader's one continuous text and its tab, with real key presses
         # -rP prints how long a long story takes to load, grow and load
-        # again.
+        # again, and where each key left the cursor.
         if: success() || failure()
         env:
           DISPLAY: windows
-        run: python -m pytest tests/test_reader_document.py tests/test_reader_continuous.py tests/test_reader_keys_on_windows.py -v -rP
+        run: python -m pytest tests/test_reader_document.py tests/test_reader_continuous.py tests/test_reader_tab.py tests/test_reader_keys_on_windows.py -v -rP
