@@ -6032,11 +6032,20 @@ class MainFrame(wx.Frame):
 _start_again_after_close = False
 
 
-def main():
-    app = wx.App()
-    frame = MainFrame()
-    frame.Show()
-    app.MainLoop()
+def main(guard=None):
+    """Open the main window and run until it closes. ``guard`` is this copy's hold on its settings folder (:mod:`ficary.single_instance`): while the window is open, starting Ficary again brings it to the front."""
+    try:
+        app = wx.App()
+        frame = MainFrame()
+        if guard is not None:
+            from . import single_instance
+            guard.start_answering(lambda: single_instance.bring_to_front(frame), wx.CallAfter)
+        frame.Show()
+        app.MainLoop()
+    finally:
+        # Let go once the window has gone, not when the program ends, which can take a while: starting Ficary from now on opens a new window, the restart after a language change included. A window that failed to open lets go too, or launches would be sent to a window that will never show.
+        if guard is not None:
+            guard.release()
     if _start_again_after_close:
         from . import self_update
         self_update.restart(self_update.command_that_started_ficary())

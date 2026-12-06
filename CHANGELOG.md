@@ -2,8 +2,15 @@
 
 ## 2.22.3 — 2026-12-05
 
-**The Search in box keeps the cursor, and a full log file can't flood the status pane**
+**Starting Ficary again brings up the open window, the Search in box keeps the cursor, and a full log file can't flood the status pane**
 
+* Starting Ficary while it was already open opened a second copy,
+  and the two wrote over each other's settings and library index and
+  fought over the log file. Starting it again now brings the open
+  window to the front instead, restored if it was minimized; on
+  Windows, whichever of its windows was in use comes back, the reader
+  included. Two installs with their own settings folders still open
+  side by side, and a command-line run is not affected.
 * Arrowing through the Search tab's Search in box moved the cursor
   into the form of the site it showed, so the next arrow key went to
   that site's query box and the box never got past the second site.

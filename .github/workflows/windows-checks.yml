@@ -44,6 +44,12 @@ name: Windows checks
 # already in, which is read from the library's index. Windows writes
 # that index's paths with a backslash, finds a library in it by the
 # folder's full path, and takes a folder's name in any capitals.
+#
+# Starting Ficary while it is open brings the open window to the front.
+# On Windows the two copies talk over a named pipe that only this
+# account may open, and Windows only lets a program take the front
+# when the one in front allows it, so that is tried with real programs
+# and a real window in front.
 # Run by hand once this file is on master:
 #   gh workflow run windows-checks.yml --ref reader
 # or from any commit, by pushing it to the windows-checks branch:
@@ -140,6 +146,15 @@ jobs:
         # whose line endings and text encoding differ on Windows.
         if: success() || failure()
         run: python -m pytest tests/test_atomic.py tests/test_log_file.py tests/test_story_summaries.py -v -rPs
+
+      - name: A second launch brings up the open window
+        # Two copies of a stand-in Ficary, the second started while a
+        # window of the test's own is in front. -rP prints what each
+        # copy said and which window was in front before and after.
+        if: success() || failure()
+        env:
+          DISPLAY: windows
+        run: python -m pytest tests/test_single_instance.py -v -rP
 
       - name: An update's clear-out, and the add-ons beside the program
         if: success() || failure()

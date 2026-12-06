@@ -1468,3 +1468,23 @@ msgstr ""
 msgid "Choose log folder"
 msgstr ""
 
+#: ficary/single_instance.py:931
+msgid ""
+"Ficary is still closing from the last time it was open. Try again in a "
+"moment."
+msgstr ""
+
+#: ficary/single_instance.py:933
+msgid ""
+"Ficary is already open, but its window didn't come to the front. Find it "
+"with Alt+Tab, or if it isn't responding, end it in the Task Manager and "
+"start Ficary again."
+msgstr ""
+
+#: ficary/single_instance.py:934
+msgid ""
+"Ficary is already open, but its window didn't come to the front. Find it in "
+"your list of open windows, or if it isn't responding, quit it and start "
+"Ficary again."
+msgstr ""
+
