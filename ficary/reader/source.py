@@ -1,12 +1,15 @@
 """Resolve a downloaded story to ordered, clean per-chapter text.
 
-Two sources, both producing the same :class:`ReaderChapter` shape:
+Three sources, all producing the same :class:`ReaderChapter` shape:
 
 * the on-disk chapter cache the scraper already writes
   (``<cache>/<site>_<id>/ch_NNNN.json`` = ``{"title", "html"}``), read
-  directly so the reader never re-fetches; and
-* an exported EPUB/HTML file, via :func:`ficary.updater.read_chapters`, for
-  library entries whose cache was cleared.
+  directly so the reader never re-fetches;
+* an EPUB/HTML book Ficary exported, via :func:`ficary.updater.read_chapters`,
+  for library entries whose cache was cleared; and
+* any other story file, from another downloader or none (a web page, a
+  plain text file, an EPUB), via :mod:`ficary.reader.any_file`, which works
+  out the file's sections from what is in it.
 
 Chapter text comes from :func:`ficary.exporters.html_to_text`, which keeps
 paragraph breaks as blank lines — the structure both the screen-reader view
@@ -49,9 +52,10 @@ class StorySource:
     """
 
     def __init__(self, *, title: str, author: str, story_key: str,
-                 chapter_count: int, loader: Callable[[int], Chapter],
+                 chapter_count: int, loader: Callable[[int], "Chapter | ReaderChapter"],
                  display_numbers: Optional[dict[int, int]] = None,
-                 titles: Optional[dict[int, str]] = None):
+                 titles: Optional[dict[int, str]] = None,
+                 headings: Optional[dict[int, str]] = None):
         self.title = title
         self.author = author
         self.story_key = story_key
@@ -64,12 +68,19 @@ class StorySource:
         # number → the chapter's raw title, for headings without loading
         # its text; missing entries fall back to "Chapter N".
         self._titles = titles or {}
+        # number → a heading to show exactly as it is: a file from another
+        # program, whose headings are its own ("Copyright", "One"), not
+        # Ficary's "Chapter N. Title".
+        self._headings = headings or {}
 
     def chapter_count(self) -> int:
         return self._count
 
     def chapter_heading(self, number: int) -> str:
         """A chapter's heading as the book shows it ("Chapter 3. The Inn"), without loading its text: what the reader's chapter list shows (Matt, 2026-11-24: it said only "Chapter 3"). "Chapter N" where the title isn't known."""
+        finished = self._headings.get(number)
+        if finished is not None:
+            return finished
         title = self._titles.get(number)
         if title is None:
             return f"Chapter {number}"
@@ -80,6 +91,10 @@ class StorySource:
         if cached is not None:
             return cached
         chapter = self._loader(number)
+        # A file from another program comes already as text, with its own heading.
+        if isinstance(chapter, ReaderChapter):
+            self._cache[number] = chapter
+            return chapter
         rc = ReaderChapter(
             number=number,
             heading=format_chapter_heading(
@@ -130,16 +145,35 @@ class StorySource:
     @classmethod
     def from_file(cls, path, *, url: str = "", title: str = "",
                   author: str = "") -> "StorySource":
-        """Build from an exported EPUB/HTML file (a library entry)."""
-        from ..updater import read_chapters
+        """Build from a story file (a library entry, or one chosen with Open reader): one of Ficary's own books by its chapters, any other by the sections :mod:`ficary.reader.any_file` finds in it."""
+        from ..updater import ChaptersNotReadableError, read_chapters
+        from .any_file import StoryFileError, check_size, has_pages_ficary_never_writes
         path = Path(path)
+        if path.suffix.lower() == ".epub":
+            try:
+                # Before the reader of Ficary's own books unpacks every file in the book at once.
+                check_size(path)
+                another_programs_book = has_pages_ficary_never_writes(path)
+            except StoryFileError as exc:
+                raise ReaderSourceError(str(exc)) from exc
+            except OSError as exc:
+                raise ReaderSourceError(f"Can't read {path.name}: {exc.strerror or exc}") from exc
+            except Exception as exc:
+                # A book these checks couldn't make sense of is a bug here, not the user's to fix: the log keeps how it failed, and the GUI's single except clause still catches it.
+                logger.exception("Looking into %s for the reader failed", path)
+                raise ReaderSourceError(f"Can't read {path.name}: {exc}") from exc
+            if another_programs_book:
+                # A book from another program that names some of its pages the way Ficary does: the reader of Ficary's own books would show those pages and lose the rest.
+                logger.debug("%s has pages Ficary's own books never have; reading it as any story file.", path.name)
+                return cls._from_any_file(path, url=url, title=title, author=author)
         try:
             chapters = read_chapters(path)
+        except ChaptersNotReadableError as exc:
+            # Not a book Ficary wrote, or one it can't read back exactly (a merged book whose chapter numbers repeat): read it the way any other program's file is read.
+            logger.debug("%s isn't read as one of Ficary's own books (%s); reading it as any story file.", path.name, exc)
+            return cls._from_any_file(path, url=url, title=title, author=author)
         except Exception as exc:
-            # read_chapters raises ChaptersNotReadableError (a sibling of
-            # ReaderSourceError, not a subclass) for third-party EPUBs,
-            # corrupt zips, and unsupported suffixes — translate so the
-            # GUI's single except clause catches everything.
+            # Translate so the GUI's single except clause catches everything.
             raise ReaderSourceError(f"Can't read {path.name}: {exc}") from exc
         if not chapters:
             raise ReaderSourceError(f"No chapters found in {path}")
@@ -161,6 +195,42 @@ class StorySource:
                 (c.number, c.title) for c in chapters
             ),
             titles={c.number: c.title for c in chapters},
+        )
+
+
+    @classmethod
+    def _from_any_file(cls, path: Path, *, url: str, title: str,
+                       author: str) -> "StorySource":
+        """Build from a story file another program made, or a plain text file, with its headings as the file gives them."""
+        from .any_file import StoryFileError, read_story_file
+        try:
+            story = read_story_file(path, title=title)
+        except StoryFileError as exc:
+            raise ReaderSourceError(str(exc)) from exc
+        except OSError as exc:
+            raise ReaderSourceError(f"Can't read {path.name}: {exc.strerror or exc}") from exc
+        except Exception as exc:
+            # A file this couldn't make sense of is a bug here, not the user's to fix: the log keeps how it failed.
+            logger.exception("Reading %s for the reader failed", path)
+            raise ReaderSourceError(f"Can't read {path.name}: {exc}") from exc
+        chapters = {
+            number: ReaderChapter(number=number, heading=section.heading, text=section.text)
+            for number, section in enumerate(story.sections, start=1)
+        }
+
+        def loader(n: int) -> ReaderChapter:
+            try:
+                return chapters[n]
+            except KeyError:
+                raise ReaderSourceError(f"Section {n} not present in {path}")
+
+        return cls(
+            title=title or story.title or path.stem or "Untitled",
+            author=author or story.author or "Unknown",
+            story_key=(sites.canonical_url(url) or url) if url else str(path.resolve()),
+            chapter_count=len(chapters),
+            loader=loader,
+            headings={number: chapter.heading for number, chapter in chapters.items()},
         )
 
 

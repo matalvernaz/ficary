@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+**The reader opens stories saved by other programs, and text files**
+
+* The reader opened only the books Ficary made. It now opens a story
+  file from other programs too: web pages saved by other downloaders,
+  such as FanFiction Downloader, FicLab and FicHub, AO3's own
+  downloads, and pages from eFiction archives; EPUB books from other
+  programs; and plain text files. It works out the chapters from the
+  file itself, from its headings, an EPUB's table of contents, or the
+  lines of a text file that start a chapter ("Chapter 3: The Inn",
+  "Prologue"). A title page, table of contents or copyright page ahead
+  of the first chapter is left out, as it is from Ficary's own books.
+* Text stories in the library open in the reader with Enter or Open
+  in Reader. Re-export is still offered only for EPUB and web page
+  stories.
+* Open reader (Ctrl+R) offers text files, and All files. A file the
+  reader can't read, such as a PDF or a Word document, gets a message
+  saying what kind of file it is. So does a file far bigger than any
+  story, rather than running the computer out of memory, and an EPUB
+  book locked with DRM or a password.
+* An EPUB book missing one of its pages opens without it, and the
+  status pane says which page is missing.
+* A file with the names of its chapters but none of their text says
+  so, and that Update with Fresh Copy downloads the story again.
+* A chapter too long to show at once is shown in parts, such as
+  "Chapter 3, part 1 of 2".
+
 ## 2.23.0 — 2026-12-06
 
 **The reader is a tab of the main window**

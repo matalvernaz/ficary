@@ -146,11 +146,13 @@ class TestRound10Fixes:
 
     def test_from_file_translates_reader_errors(self, tmp_path):
         """read_chapters raises ChaptersNotReadableError — a sibling of
-        ReaderSourceError — which used to escape the GUI's except clause."""
+        ReaderSourceError — which used to escape the GUI's except clause.
+        A file no reader can read (a PDF) must still come out as a
+        ReaderSourceError, now that a text file opens."""
         import pytest
         from ficary.reader.source import ReaderSourceError, StorySource
-        bad = tmp_path / "story.txt"  # TXT is always ChaptersNotReadable
-        bad.write_text("plain text", encoding="utf-8")
+        bad = tmp_path / "story.pdf"
+        bad.write_bytes(b"%PDF-1.4 not a story")
         with pytest.raises(ReaderSourceError):
             StorySource.from_file(bad)
 

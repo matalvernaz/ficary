@@ -5980,10 +5980,13 @@ class MainFrame(wx.Frame):
             dlg.Destroy()
 
     def _on_reader_menu(self, event):
-        """Open a downloaded story (EPUB/HTML) in the in-app reader."""
+        """Open a story file in the in-app reader: an EPUB book, a web page or a text file, from Ficary or any other program. All files can be chosen too, and one the reader can't read says what it is."""
         with wx.FileDialog(
             self, "Open a downloaded story to read",
-            wildcard="Stories (*.epub;*.html;*.htm)|*.epub;*.html;*.htm",
+            wildcard=(
+                "Stories (*.epub;*.html;*.htm;*.xhtml;*.txt)|*.epub;*.html;*.htm;*.xhtml;*.txt"
+                "|All files (*.*)|*.*"
+            ),
             style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
         ) as dlg:
             if dlg.ShowModal() != wx.ID_OK:

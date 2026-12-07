@@ -106,9 +106,15 @@ need one rebuild per letter, and with a screen reader attached each
 rebuild is work the reader has to observe too."""
 
 
-READER_SUFFIXES = (".epub", ".html", ".htm")
-"""The file types the reader opens and Re-export can read back. A
-plain-text file has no chapters for either to work from."""
+READER_SUFFIXES = (".epub", ".html", ".htm", ".txt")
+"""The file types the reader opens: every kind the library lists. The
+reader works out the chapters of a file from any program, text files
+included (ficary.reader.any_file)."""
+
+REEXPORT_SUFFIXES = (".epub", ".html", ".htm")
+"""The file types Re-export can read back. It rebuilds a story from the
+chapters of a book Ficary made, which a plain-text file doesn't keep in a
+form it can read."""
 
 MENU_INDENT_PX = 24
 """How far in from a row's left edge its menu opens when it was asked
@@ -1015,8 +1021,8 @@ class LibraryPanel(wx.Panel):
     def _on_activate(self, event: wx.ListEvent) -> None:
         # Enter / double-click on a row reads it — the natural default.
         # The row is the one the event names. A story the reader cannot
-        # open (plain text) gets the reader's own explanation rather
-        # than some other action standing in for it.
+        # open gets the reader's own explanation rather than some other
+        # action standing in for it.
         index = event.GetIndex()
         if 0 <= index < len(self._visible):
             self._open_story(self._visible[index])
@@ -1212,14 +1218,16 @@ class LibraryPanel(wx.Panel):
         The order is the usual one for the menu of a thing: opening it
         first, since that is what Enter does, then the other things done
         with the story, then copying, then its settings, with Delete
-        last. The reader and Re-export need a file with chapters in it,
-        so a plain-text story is offered neither."""
-        has_chapters = Path(row.abs_path).suffix.lower() in READER_SUFFIXES
+        last. Re-export needs a book whose chapters it can read back, so
+        a plain-text story isn't offered it."""
+        suffix = Path(row.abs_path).suffix.lower()
+        opens_in_reader = suffix in READER_SUFFIXES
+        can_reexport = suffix in REEXPORT_SUFFIXES
         # A story saved before Ficary kept one address per story can be
         # stored under something that is not a web address.
         has_web_address = is_web_address(row.url)
         actions: list[Optional[StoryAction]] = []
-        if has_chapters:
+        if opens_in_reader:
             actions.append(StoryAction("open", "&Open in Reader", self._open_story))
         # The keys shown in this menu are there so it is where they can
         # be found. A popup menu's keys work only while it is open, so
@@ -1227,7 +1235,7 @@ class LibraryPanel(wx.Panel):
         actions.append(StoryAction("summary", "Speak &Summary\tAlt+Enter", self._speak_summary))
         actions.append(StoryAction("update", "Check for &Updates", self._update_story))
         actions.append(StoryAction("fresh_copy", "Update with Fres&h Copy", self._update_story_with_fresh_copy))
-        if has_chapters:
+        if can_reexport:
             still_exporting = (
                 "Another story is still being re-exported. Try again when it has finished."
                 if self._reexport_running else ""
@@ -1534,12 +1542,12 @@ class LibraryPanel(wx.Panel):
         path = self._require_file(row)
         if path is None:
             return
-        # The reader understands EPUB/HTML; TXT has no chapter structure
-        # to navigate, so it isn't a reader source.
+        # The library lists only kinds the reader opens, so this answers
+        # only a file whose name the list doesn't expect.
         if path.suffix.lower() not in READER_SUFFIXES:
             self._reply(
-                f"The reader opens EPUB and HTML stories; this is a "
-                f"{path.suffix or 'file'}."
+                f"The reader opens EPUB books, web pages and text files; "
+                f"this is a {path.suffix or 'file without a type'}."
             )
             return
         self._main._open_reader_for_file(

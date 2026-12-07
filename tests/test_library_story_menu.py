@@ -67,12 +67,14 @@ class _Library:
     """A made-up library of five stories with real files, a list showing
     it, and a record of every message box, log line and spoken sentence.
 
-    ``plain_text`` names a story whose file is a ``.txt``. ``twin`` puts a
-    second copy of Charlie, by another author, in the adult folder under
-    the same address as the first.
+    ``plain_text`` names a story whose file is a ``.txt``, and ``odd_file``
+    one whose file is a ``.pdf``, a kind the library doesn't list but its
+    list can still hold. ``twin`` puts a second copy of Charlie, by
+    another author, in the adult folder under the same address as the
+    first.
     """
 
-    def __init__(self, monkeypatch, tmp_path, *, plain_text: str = "", twin: bool = False):
+    def __init__(self, monkeypatch, tmp_path, *, plain_text: str = "", odd_file: str = "", twin: bool = False):
         from ficary.library.browser import LibraryBrowserFrame
 
         self.main_root = tmp_path / "lib"
@@ -81,7 +83,7 @@ class _Library:
         self.adult_root.mkdir()
         stories = {}
         for title in _TITLES:
-            extension = "txt" if title == plain_text else "epub"
+            extension = "txt" if title == plain_text else "pdf" if title == odd_file else "epub"
             relpath = f"{title} - Someone.{extension}"
             (self.main_root / relpath).write_text("a story", encoding="utf-8")
             stories[_url(title)] = {
@@ -358,14 +360,17 @@ def test_a_storys_menu_holds_what_can_be_done_to_it_in_order(library):
     ]
 
 
-def test_a_plain_text_story_is_offered_neither_the_reader_nor_re_export(
+def test_a_plain_text_story_opens_in_the_reader_but_is_not_offered_re_export(
     wx_app, monkeypatch, tmp_path,
 ):
-    """The reader and Re-export both need chapters, which a .txt has not
-    got. Its menu leaves them out instead of offering what cannot work."""
+    """The reader works out a text file's chapters from its lines, so a
+    .txt story is offered the reader. Re-export reads back only the
+    chapters of a book Ficary made as an EPUB or web page, so its menu
+    leaves that out instead of offering what cannot work."""
     library = _Library(monkeypatch, tmp_path, plain_text="Bravo")
     try:
         assert _menu_labels(library.panel, library.row("Bravo")) == [
+            "&Open in Reader",
             "Speak &Summary\tAlt+Enter",
             "Check for &Updates",
             "Update with Fres&h Copy",
@@ -1131,18 +1136,32 @@ def test_enter_opens_the_story_it_was_pressed_on(library):
     assert library.opened_in_reader == [library.row("Delta").abs_path]
 
 
-def test_enter_on_a_plain_text_story_explains_and_does_nothing_else(
+def test_enter_on_a_plain_text_story_opens_it_in_the_reader(
     wx_app, monkeypatch, tmp_path,
 ):
-    """Leaving Open in Reader out of a .txt story's menu must not make
-    Enter do the next thing in the menu instead."""
+    """A text file is a story the reader opens, so Enter opens it like
+    any other."""
     library = _Library(monkeypatch, tmp_path, plain_text="Bravo")
+    try:
+        library.press_enter_on(library.index_of("Bravo"))
+
+        assert library.opened_in_reader == [library.row("Bravo").abs_path]
+    finally:
+        library.close()
+
+
+def test_enter_on_a_file_the_reader_cant_open_explains_and_does_nothing_else(
+    wx_app, monkeypatch, tmp_path,
+):
+    """Leaving Open in Reader out of a story's menu must not make Enter do
+    the next thing in the menu instead."""
+    library = _Library(monkeypatch, tmp_path, odd_file="Bravo")
     try:
         library.press_enter_on(library.index_of("Bravo"))
 
         assert library.opened_in_reader == []
         assert library.updates_asked_for == []
-        answered_without_a_box(library, "The reader opens EPUB and HTML stories; this is a .txt.")
+        answered_without_a_box(library, "The reader opens EPUB books, web pages and text files; this is a .pdf.")
     finally:
         library.close()
 
