@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.24.0 — 2026-12-07
 
 **The reader opens stories saved by other programs, and text files**
 
