@@ -9,6 +9,11 @@ six months weekly, older monthly. And downloading what is already known
 to be waiting is its own command, Library > Download New Chapters
 (Ctrl+Shift+N), apart from Check All Stories for Updates (Ctrl+U), which
 asks the sites about everything.
+
+Since 2026-12-09 the check runs in rounds while Ficary is open, a story
+updated in the last month is asked every six hours (Preferences can make
+it two hours to a day), and one quiet for over two years every 60 days
+(tests/test_checking_while_open.py).
 """
 
 from __future__ import annotations
@@ -28,26 +33,29 @@ from ficary.library.scanner import scan
 from .library_fixtures import ficary_epub
 from .test_new_chapters_at_launch import FakeSite, check, library, plug_in, url_of  # noqa: F401 - fixtures
 
-DAY = 24 * 60 * 60
+HOUR = 60 * 60
+DAY = 24 * HOUR
 TODAY = date(2026, 11, 24)
 
 
-# ── How often a story is asked at launch ─────────────────────────
+# ── How often a story is asked ───────────────────────────────────
 
 
 class TestTheSchedule:
     @pytest.mark.parametrize(
         "updated, interval",
         [
-            ("2026-11-19", DAY),            # five days ago: daily
-            ("2026-10-25", DAY),            # thirty days ago: still daily
-            ("2026-10-24", 7 * DAY),        # thirty-one: weekly
-            ("2026-05-26", 7 * DAY),        # 182 days: still weekly
-            ("2026-05-25", 30 * DAY),       # 183 days: monthly
-            ("2024-01-01", 30 * DAY),       # years ago: monthly
-            ("2026-11-19T10:00:00Z", DAY),  # a full timestamp counts by its date
-            (None, DAY),                    # no date: daily, as before
-            ("not a date", DAY),
+            ("2026-11-19", 6 * HOUR),            # five days ago: every six hours
+            ("2026-10-25", 6 * HOUR),            # thirty days ago: still
+            ("2026-10-24", 7 * DAY),             # thirty-one: weekly
+            ("2026-05-26", 7 * DAY),             # 182 days: still weekly
+            ("2026-05-25", 30 * DAY),            # 183 days: monthly
+            ("2024-11-24", 30 * DAY),            # 730 days: still monthly
+            ("2024-11-23", 60 * DAY),            # 731 days: every 60 days
+            ("2020-01-01", 60 * DAY),            # years ago: every 60 days
+            ("2026-11-19T10:00:00Z", 6 * HOUR),  # a full timestamp counts by its date
+            (None, 6 * HOUR),                    # no date: as often as the recent ones, as before
+            ("not a date", 6 * HOUR),
         ],
     )
     def test_the_interval_goes_by_how_recently_it_updated(self, updated, interval):
@@ -55,16 +63,17 @@ class TestTheSchedule:
 
     def test_a_story_never_asked_about_is_due(self):
         now = datetime(2026, 11, 24, 12, tzinfo=timezone.utc)
-        assert launch_check._due_at_launch({"story_updated": "2020-01-01"}, now=now)
-        assert launch_check._due_at_launch(None, now=now)
-        assert launch_check._due_at_launch({"last_probed": "garbage"}, now=now)
+        assert launch_check._due(url_of(101), {"story_updated": "2020-01-01"}, now=now)
+        assert launch_check._due(url_of(101), None, now=now)
+        assert launch_check._due(url_of(101), {"last_probed": "garbage"}, now=now)
 
     def test_a_quiet_story_is_due_once_its_interval_has_passed(self):
+        """Its interval stretched or shrunk by its own spread: a week, give or take a tenth."""
         now = datetime(2026, 11, 24, 12, tzinfo=timezone.utc)
-        quiet = {"story_updated": "2026-06-01", "last_probed": (now - timedelta(days=6)).isoformat()}
-        assert not launch_check._due_at_launch(quiet, now=now)
-        quiet["last_probed"] = (now - timedelta(days=7)).isoformat()
-        assert launch_check._due_at_launch(quiet, now=now)
+        quiet = {"story_updated": "2026-06-01", "last_probed": (now - timedelta(days=6.2)).isoformat()}
+        assert not launch_check._due(url_of(101), quiet, now=now)
+        quiet["last_probed"] = (now - timedelta(days=7.8)).isoformat()
+        assert launch_check._due(url_of(101), quiet, now=now)
 
 
 def set_index(index_path, root, changes: dict) -> None:

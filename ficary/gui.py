@@ -226,6 +226,12 @@ def _stop_summary(*, running: int, batch_running: bool, dropped: int,
     return " ".join(parts)
 
 
+# How long after the window starts opening the screen reader may say the
+# stored answer about new chapters. The answer is ready in about a
+# second, while the screen reader is still reading the window that has
+# just come up, and that reading would cut it short.
+STORED_ANSWER_SPEECH_DELAY_S = 3.0
+
 # Said when a story is stopped part-way by Stop.
 STOPPED_PART_WAY_MESSAGE = (
     "  Stopped part-way through this story. Nothing was saved for it; the "
@@ -670,10 +676,14 @@ class MainFrame(wx.Frame):
         self._stop_generation = 0
         self._stop_lock = threading.Lock()
         self._own_download_futures: set = set()
-        # The check for new chapters that runs at launch. Stop, a library
-        # update (Ctrl+U and the rest) and the window closing all set
-        # this.
-        self._story_check_cancel = threading.Event()
+        # The check for new chapters while the window is open
+        # (ficary/library/background_check.py), made at launch when the
+        # setting is on and there is a library. Stop and the library's
+        # jobs end the round in progress; installing an update and the
+        # window closing end the checks for good, and set the flag, after
+        # which they never start again in this window.
+        self._story_checks = None
+        self._story_checks_ended = False
         # Which operation currently holds the global busy flag, when it
         # claimed ownership. Lets a late callback tell "still mine" from
         # "somebody else started something".
@@ -1317,7 +1327,9 @@ class MainFrame(wx.Frame):
         as its Stop Search button would stop it. Chapters already
         fetched stay in the download cache.
         """
-        # The launch-time check for new chapters stops too, quietly.
+        # The round of the check for new chapters in progress stops too,
+        # quietly. The next round comes on schedule; switching the check
+        # off is in Preferences.
         self._cancel_story_check()
         with self._stop_lock:
             self._stop_generation += 1
@@ -2265,6 +2277,9 @@ class MainFrame(wx.Frame):
         # this stopped the library's jobs even when the answer was to
         # stay open.)
         self.library_jobs.shutdown()
+        # And the check for new chapters, for good: a round still asking a
+        # site has nothing to tell a window that's gone.
+        self._end_story_checks()
 
         # The search tab's sites save their filters and give up any
         # search; the watchlist lets a poll still running finish
@@ -2334,9 +2349,8 @@ class MainFrame(wx.Frame):
         """
         # EVT_WINDOW_DESTROY also arrives for every child window.
         if is_own_destroy(self._own_window_id, event):
-            cancel = getattr(self, "_story_check_cancel", None)
-            if cancel is not None:
-                cancel.set()
+            if hasattr(self, "_story_checks"):
+                self._end_story_checks()
             for name in ("_log_timer", "_clip_timer", "_update_timer"):
                 timer = getattr(self, name, None)
                 if timer is not None:
@@ -2511,46 +2525,173 @@ class MainFrame(wx.Frame):
 
         return result == wx.ID_YES
 
-    # ── Watchlist autopoll ───────────────────────────────────
+    # ── The check for new chapters ───────────────────────────
 
     def _start_story_check_at_launch(self) -> None:
-        """Check the library for new chapters in the background, if the
-        setting is on and there is a library. One line in the status
-        pane at the end; nothing is downloaded."""
+        """Start checking the library for new chapters, if the setting is
+        on and there is a library: the answer stored from the last check
+        is said at once, with how long ago it was checked, and rounds of
+        the check then run in the background while the window is open
+        (ficary/library/background_check.py). Nothing is downloaded."""
+        self._start_story_checks(say_stored_answer=True)
+
+    def _start_story_checks(self, *, say_stored_answer: bool = False) -> None:
+        """Start the rounds of the check for new chapters, unless they are
+        running, the setting is off, there is no library, or this window
+        has ended them for good."""
         from . import prefs as _p
+        from .library.background_check import BackgroundCheck
         from .library.launch_check import library_roots
 
+        if self._story_checks_ended:
+            return
         if not self.prefs.get_bool(_p.KEY_CHECK_STORIES_AT_LAUNCH):
             return
-        roots = library_roots(self.prefs)
-        if not roots:
+        if not library_roots(self.prefs):
             return
-        threading.Thread(
-            target=self._run_story_check, args=(roots,),
-            daemon=True, name="ficary-launch-story-check",
-        ).start()
+        running = self._story_checks
+        if running is not None and not running.closed:
+            return
+        # Set once the window has given an answer, stored or new; from
+        # then on a round speaks up only when it finds new chapters.
+        told = threading.Event()
+        started = time.monotonic()
+        checks = BackgroundCheck(
+            lambda cancel_event: self._run_story_check(cancel_event, told),
+            library_busy=self._library_busy,
+            before_first_round=(
+                (lambda cancel_event: self._say_stored_answer(cancel_event, told, started))
+                if say_stored_answer else None
+            ),
+        )
+        self._story_checks = checks
+        checks.start()
 
-    def _run_story_check(self, roots) -> None:
-        from .library.launch_check import check_for_new_chapters, waiting_summary
+    def _say_stored_answer(self, cancel_event, told, started: float) -> None:
+        """As the window opens, on the check's thread: what the last check
+        found, at once, with how long ago that was. The line used to come
+        only when the check had asked every story that was due, two
+        minutes after launch on Matt's library (2026-12-09). Nothing is
+        said for a library never checked: the first round's answer is."""
+        from .library import launch_check
+
+        answer = launch_check.stored_answer(launch_check.library_roots(self.prefs))
+        if answer is None or cancel_event.is_set():
+            return
+        line = launch_check.stored_answer_line(answer)
+        told.set()
+        self._log(line)
+        activity.finished(line)
+        logger.info("As Ficary opened, from the last check: %s", line, extra={"ui_already_emitted": True})
+        if answer.waiting > 0:
+            # Not in the window's first seconds: the screen reader reads
+            # the window as it comes up, which would cut this short.
+            cancel_event.wait(max(0.0, STORED_ANSWER_SPEECH_DELAY_S - (time.monotonic() - started)))
+            if not cancel_event.is_set():
+                self._announce(line)
+
+    def _run_story_check(self, cancel_event, told) -> None:
+        """One round of the check for new chapters, on the check's thread,
+        and what the window says about it. The first answer the window
+        gives goes in the status pane and the status bar, and is said when
+        stories have new chapters. After that a round speaks up only when
+        it finds new chapters; otherwise its answer only goes in the status
+        bar, and only if it asked anything, so an hourly round doesn't put
+        the same line in the status pane all day."""
+        from .library import launch_check
 
         try:
-            waiting = check_for_new_chapters(roots, cancel_event=self._story_check_cancel)
-        except Exception:  # noqa: BLE001 - a failed check must not trouble the user at launch
+            result = launch_check.check_for_new_chapters(
+                launch_check.library_roots(self.prefs),
+                cancel_event=cancel_event,
+                active_s=launch_check.active_recheck_s(self.prefs),
+                may_record=self._story_check_may_record,
+            )
+        except Exception:  # noqa: BLE001 - a failed check must not trouble the user
             logger.warning("Checking the library for new chapters failed", exc_info=True)
             return
-        if waiting is None:
+        if result is None:
             return
-        summary = waiting_summary(waiting)
-        self._log(summary)
-        activity.finished(summary)
-        if waiting > 0:
-            # Said as well, like a finished download (chosen by the
-            # maintainer): a line in the status pane is easy to miss at
-            # launch. Nothing is said when nothing is waiting.
-            self._announce(summary)
+        line = launch_check.waiting_summary(result.waiting)
+        logger.log(
+            logging.INFO if result.asked else logging.DEBUG,
+            "Checked %d stories for new chapters: new chapters found for %d; %d waiting in all.",
+            result.asked, result.found, result.waiting,
+            extra={"ui_already_emitted": True},
+        )
+        if result.found or not told.is_set():
+            told.set()
+            self._log(line)
+            activity.finished(line)
+            if result.waiting > 0:
+                # Said as well, like a finished download (chosen by the
+                # maintainer): a line in the status pane is easy to miss.
+                # Nothing is said when nothing is waiting.
+                self._announce(line)
+        elif result.asked:
+            # The round's progress took the status bar; the answer goes back.
+            activity.finished(line)
 
-    def _cancel_story_check(self) -> None:
-        self._story_check_cancel.set()
+    def _cancel_story_check(self, *, again_when_free: bool = False) -> None:
+        """End the round of the check for new chapters in progress, if one
+        is; the rounds go on. The next comes on schedule, or with
+        ``again_when_free`` (a library job stopped it) once no library job
+        is running. Stop and the library's jobs call this."""
+        checks = getattr(self, "_story_checks", None)
+        if checks is not None:
+            checks.stop_round(again_when_free=again_when_free)
+
+    def _end_story_checks(self) -> None:
+        """End the check for new chapters for good: the round in progress
+        stops and no other starts while this window lasts. For installing
+        an update and for closing the window, neither of which may wait
+        for a round still asking a site (the frozen updater, 2026-12-01).
+        Safe to repeat, from any thread."""
+        self._story_checks_ended = True
+        checks = getattr(self, "_story_checks", None)
+        if checks is not None:
+            checks.close()
+
+    def _story_checks_follow_the_setting(self) -> None:
+        """After Preferences: switched off, the check ends; switched on, or
+        with a library folder newly set, it starts, with a round at once.
+        A new "how often" is read by the next round."""
+        from . import prefs as _p
+
+        if not self.prefs.get_bool(_p.KEY_CHECK_STORIES_AT_LAUNCH):
+            checks = self._story_checks
+            if checks is not None:
+                checks.close()
+            return
+        self._start_story_checks()
+
+    def _library_busy(self) -> bool:
+        """Whether a library job or the story list's Rescan is running:
+        no round of the check for new chapters starts beside one."""
+        try:
+            if self.library_jobs.running is not None:
+                return True
+            return bool(getattr(getattr(self, "library_panel", None), "_rescan_running", False))
+        except Exception:  # noqa: BLE001 - a window part-way gone: no round
+            return True
+
+    def _story_check_may_record(self) -> bool:
+        """Whether a round of the check for new chapters may write its
+        answers to the library index now. Not while an import, a
+        reorganize or a rescan runs: each writes the whole index when it
+        ends, and fails if anything else wrote it meanwhile. An update
+        reads the index afresh for each batch it writes, so a round's last
+        answers may still go in as one starts."""
+        from .library.jobs import UPDATE
+
+        try:
+            if getattr(getattr(self, "library_panel", None), "_rescan_running", False):
+                return False
+            return self.library_jobs.running in (None, UPDATE)
+        except Exception:  # noqa: BLE001 - a window part-way gone: keep out of the index
+            return False
+
+    # ── Watchlist autopoll ───────────────────────────────────
 
     def _start_watchlist_poller(self):
         """Instantiate the watchlist poller and, if the user has
@@ -2900,13 +3041,14 @@ class MainFrame(wx.Frame):
             )
             return
 
-        # Stop the launch check for new chapters now, as Stop would. Left
-        # running, it was still asking FFN about its queued stories, one
-        # every few seconds, when the app closed to install, and the
-        # update waited for all of them. Stopped here, it has ended by
-        # the time the download has. If the update is cancelled or fails,
-        # the next launch checks again.
-        self._cancel_story_check()
+        # End the check for new chapters now, for good: no round may start
+        # again while the update downloads. Left running, the check was
+        # still asking FFN about its queued stories, one every few
+        # seconds, when the app closed to install, and the update waited
+        # for all of them. Ended here, it has stopped by the time the
+        # download has. If the update is cancelled or fails, the next
+        # launch checks again.
+        self._end_story_checks()
 
         # Save prefs now so they're on disk before the swap
         try:
@@ -3046,15 +3188,15 @@ class MainFrame(wx.Frame):
         except Exception:
             pass
         self._detach_log_handlers()
-        # Stop the launch check for new chapters and the watchlist poll,
-        # as destroying the window does on a normal close; this path only
+        # End the check for new chapters and stop the watchlist poll, as
+        # destroying the window does on a normal close; this path only
         # hides the window. A check still asking FFN about its queued
         # stories kept the process alive, and the update waiting, for
-        # up to two minutes. _perform_update stops the check sooner; the
+        # up to two minutes. _perform_update ends the check sooner; the
         # repair path only gets here. Nothing here may keep the exit
         # below from happening.
         try:
-            self._cancel_story_check()
+            self._end_story_checks()
             poller = getattr(self, "_watchlist_poller", None)
             if poller is not None:
                 poller.stop()
@@ -5883,6 +6025,11 @@ class MainFrame(wx.Frame):
             self._confirm_close_item.Check(
                 self.prefs.get_bool(_p.KEY_CONFIRM_CANCEL_ON_CLOSE)
             )
+
+        # The check for new chapters: off ends it, on (or a library
+        # folder newly set) starts it.
+        if hasattr(self, "_story_checks"):
+            self._story_checks_follow_the_setting()
 
         # Watchlist autopoll — reconfigure picks up interval changes
         # and starts/stops the thread to match the current pref.

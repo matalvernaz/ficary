@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased
+
+**New chapters are found while Ficary is open, and said at once**
+
+* When Ficary opens, it says straight away how many stories have new
+  chapters, from its last check, and how long ago that check was:
+  "3 stories in your library have new chapters. Library > Download New
+  Chapters (Ctrl+Shift+N) gets them. Last checked 5 hours ago." This
+  used to come only after Ficary had asked the sites again, which took
+  two minutes on a big FanFiction.net library.
+* While Ficary is open it keeps checking, about once an hour and a
+  couple of minutes after the computer wakes from sleep. Each time it
+  asks only about the stories that are due, and the screen reader says
+  so when it finds new chapters. It used to check only as Ficary opened.
+* Stories that updated in the last 30 days are checked every 6 hours,
+  where they were checked once a day. The new setting beside "Check the
+  library for new chapters while Ficary is open", on the General page of
+  Preferences, changes that to anything from 2 hours to 24 hours.
+* Stories quiet for over two years are checked every 60 days instead of
+  every month. Each story is also checked a little earlier or later
+  than the others in its group, so stories that were all checked
+  together, by Check All Stories for Updates, no longer all come up for
+  checking again on the same day.
+* Stop ends the check in progress, and the next one comes at its usual
+  time. Switching the check off in Preferences stops it altogether.
+  Updates, imports, reorganizing and rescanning the library each stop
+  the check in progress, and it starts again once they are done.
+* The library folder and the separate adult library folder are checked
+  at the same time, so stories on other sites are no longer held up
+  behind FanFiction.net's.
+
 ## 2.24.0 — 2026-12-07
 
 **The reader opens stories saved by other programs, and text files**

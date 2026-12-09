@@ -56,7 +56,7 @@ def busy_message(running: str) -> str:
 class LibraryJobs:
     """The library's long jobs for one main window, one at a time.
 
-    ``main`` is the main window: its status pane (``_log_as_is``), its screen-reader announcement (``_announce``), its story list (``_refresh_library_panel``), its question for a library folder when none is set (``_ask_for_library_folder``) and the launch-time check for new chapters it stops (``_cancel_story_check``)."""
+    ``main`` is the main window: its status pane (``_log_as_is``), its screen-reader announcement (``_announce``), its story list (``_refresh_library_panel``), its question for a library folder when none is set (``_ask_for_library_folder``) and the check for new chapters, whose round in progress each job stops (``_cancel_story_check``)."""
 
     def __init__(self, main, prefs):
         self._main = main
@@ -166,6 +166,12 @@ class LibraryJobs:
             self._update_summaries.append(line.strip())
         self._say(line)
 
+    def _stop_the_check_for_new_chapters(self) -> None:
+        """One sweep of the library at a time: the round of the main window's check for new chapters in progress stops, and the next comes once this job has ended (``MainFrame._cancel_story_check``)."""
+        stop = getattr(self._main, "_cancel_story_check", None)
+        if callable(stop):
+            stop(again_when_free=True)
+
     def _refused_because_busy(self) -> bool:
         """True, having said why, when another library job is running, or the story list's Rescan is: a job beside a rescan would rewrite the index under it, and a reorganize would move files the rescan is reading."""
         if self._running is not None:
@@ -210,6 +216,7 @@ class LibraryJobs:
         for one_root in roots:
             self._say(f"Scanning {one_root}...")
         self._running = IMPORT
+        self._stop_the_check_for_new_chapters()
 
         def worker():
             results = []
@@ -269,12 +276,10 @@ class LibraryJobs:
             return False
         roots = self._roots(root)
 
-        # One sweep of the library at a time: the check the main window
-        # runs at launch stops here, and this update finds what it had
-        # already found without asking the sites again.
-        stop_launch_check = getattr(self._main, "_cancel_story_check", None)
-        if callable(stop_launch_check):
-            stop_launch_check()
+        # One sweep of the library at a time: the round of the check for
+        # new chapters in progress stops here, and this update finds what
+        # it had already found without asking the sites again.
+        self._stop_the_check_for_new_chapters()
 
         # Say exactly what is about to run, so the status pane explains
         # "why is it slow" and "why did it ask again".
@@ -577,6 +582,7 @@ class LibraryJobs:
             # should know there's no copy to go back to.
             self._say(f"Warning: pre-apply backup failed: {exc}")
         self._running = REORGANIZE
+        self._stop_the_check_for_new_chapters()
 
         def worker():
             try:

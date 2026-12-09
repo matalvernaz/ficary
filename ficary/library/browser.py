@@ -1997,6 +1997,11 @@ class LibraryPanel(wx.Panel):
             )
             return
         self._rescan_running = True
+        # Nor beside the check for new chapters: its round in progress
+        # stops, and the next comes once the rescan is done.
+        stop_the_check = getattr(self._main, "_cancel_story_check", None)
+        if callable(stop_the_check):
+            stop_the_check(again_when_free=True)
         self._report("Reading the library folders again...", "Rescan started.")
 
         def worker():

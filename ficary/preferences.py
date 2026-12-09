@@ -92,6 +92,32 @@ _DEFAULT_WATCH_PRESET_INDEX = next(
     if secs == 60 * 60
 )
 
+# (seconds, display label) pairs for how often the check for new chapters
+# asks about a story updated in the last 30 days: the values are
+# launch_check.ACTIVE_RECHECK_CHOICES_S.
+_ACTIVE_RECHECK_PRESETS: list[tuple[int, str]] = [
+    (2 * 60 * 60, N_("2 hours")),
+    (3 * 60 * 60, N_("3 hours")),
+    (6 * 60 * 60, N_("6 hours")),
+    (12 * 60 * 60, N_("12 hours")),
+    (24 * 60 * 60, N_("24 hours")),
+]
+
+
+def _active_recheck_preset_index(saved) -> int:
+    """Which of those choices to show for the saved setting: the one
+    saved, or the default (6 hours) for anything else."""
+    default = _p.DEFAULTS[_p.KEY_ACTIVE_STORY_RECHECK_S]
+    try:
+        seconds = int(saved)
+    except (TypeError, ValueError):
+        seconds = default
+    for wanted in (seconds, default):
+        for index, (secs, _label) in enumerate(_ACTIVE_RECHECK_PRESETS):
+            if secs == wanted:
+                return index
+    return 0
+
 _PUSHOVER_HELP = N_(
     "Pushover delivers watchlist alerts to your phone. Create an "
     "application at https://pushover.net/apps/build to get an API "
@@ -319,18 +345,35 @@ class PreferencesDialog(wx.Dialog):
         # Alt+H: the other letters of "library" and "chapters" are taken
         # on this page or by the tabs.
         self.check_stories_ctrl = wx.CheckBox(
-            panel, label=_("Check the library for new c&hapters on launch"),
+            panel, label=_("Check the library for new c&hapters while Ficary is open"),
         )
         self.check_stories_ctrl.SetName(
-            _("Check the library for new chapters on launch")
+            _("Check the library for new chapters while Ficary is open")
         )
         self.check_stories_ctrl.SetToolTip(
-            _("When Ficary opens, ask each site how many chapters the stories "
-            "not checked in the last day now have, and say in the status "
-            "pane how many have new chapters. Nothing is downloaded; "
-            "Library > Download New Chapters does that.")
+            _("When Ficary opens, say what the last check found and how long "
+            "ago that was. Then, while Ficary is open, ask each site now and "
+            "then how many chapters your unfinished stories have, and say "
+            "when any have new chapters. Nothing is downloaded; Library > "
+            "Download New Chapters does that.")
         )
         sizer.Add(self.check_stories_ctrl, 0, wx.ALL, 6)
+
+        # Alt+V: the other letters are taken on this page or by the tabs.
+        recheck_labels = [_(label) for _secs, label in _ACTIVE_RECHECK_PRESETS]
+        row, self.active_recheck_ctrl = self._labeled_row(
+            panel, _("Check stories updated in the last 30 days e&very:"),
+            lambda parent: wx.Choice(parent, choices=recheck_labels),
+        )
+        self.active_recheck_ctrl.SetName(_("Check stories updated in the last 30 days every"))
+        sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
+        self._add_help_text(
+            sizer, panel,
+            _("Quieter stories are checked less often: weekly if they updated "
+            "in the last six months, monthly if in the last two years, and "
+            "every 60 days if longer ago. Check All Stories for Updates "
+            "checks every story at once."),
+        )
 
         self.announce_ctrl = wx.CheckBox(
             panel, label=_("Have your screen &reader say when a download finishes"),
@@ -1038,6 +1081,9 @@ class PreferencesDialog(wx.Dialog):
         self.check_stories_ctrl.SetValue(
             self.prefs.get_bool(_p.KEY_CHECK_STORIES_AT_LAUNCH)
         )
+        self.active_recheck_ctrl.SetSelection(
+            _active_recheck_preset_index(self.prefs.get(_p.KEY_ACTIVE_STORY_RECHECK_S))
+        )
         self.announce_ctrl.SetValue(
             self.prefs.get_bool(_p.KEY_ANNOUNCE_FINISHED)
         )
@@ -1205,6 +1251,12 @@ class PreferencesDialog(wx.Dialog):
         self.prefs.set_bool(
             _p.KEY_CHECK_STORIES_AT_LAUNCH, self.check_stories_ctrl.GetValue(),
         )
+        recheck_index = self.active_recheck_ctrl.GetSelection()
+        if 0 <= recheck_index < len(_ACTIVE_RECHECK_PRESETS):
+            self.prefs.set(
+                _p.KEY_ACTIVE_STORY_RECHECK_S,
+                str(_ACTIVE_RECHECK_PRESETS[recheck_index][0]),
+            )
         self.prefs.set_bool(
             _p.KEY_ANNOUNCE_FINISHED, self.announce_ctrl.GetValue(),
         )

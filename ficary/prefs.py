@@ -54,11 +54,16 @@ KEY_FORMAT = "format"
 # pre-2.19 value into KEY_LIBRARY_PATH and then deletes it.
 KEY_OUTPUT_DIR = "output_dir"
 KEY_CHECK_UPDATES = "check_updates"
-# Check the library for new chapters when the main window opens. Only
-# chapter counts are asked for, only for stories not checked in the last
-# day, and nothing is downloaded; the result is one line in the status
-# pane. On by default.
+# Check the library for new chapters while the main window is open: the
+# stored answer as it opens, then rounds in the background
+# (ficary/library/background_check.py). Only chapter counts are asked
+# for, only for stories that are due, and nothing is downloaded. On by
+# default. The name is from when it ran only at launch.
 KEY_CHECK_STORIES_AT_LAUNCH = "check_stories_at_launch"
+# How often, in seconds, that check asks about a story updated in the
+# last 30 days (launch_check.ACTIVE_RECHECK_CHOICES_S); quieter stories
+# are asked less often.
+KEY_ACTIVE_STORY_RECHECK_S = "active_story_recheck_s"
 # Have the screen reader say when a download, library update or
 # audiobook finishes (ficary.announce). Only ever through a screen
 # reader. On by default.
@@ -264,6 +269,7 @@ DEFAULTS = {
     KEY_FORMAT: "epub",
     KEY_CHECK_UPDATES: True,
     KEY_CHECK_STORIES_AT_LAUNCH: True,
+    KEY_ACTIVE_STORY_RECHECK_S: 6 * 60 * 60,
     KEY_ANNOUNCE_FINISHED: True,
     KEY_HR_AS_STARS: False,
     KEY_STRIP_NOTES: False,
