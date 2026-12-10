@@ -194,6 +194,9 @@ def _shortfall(window) -> tuple[int, int]:
                     place = _place_in(window, child)
                     need_width = max(need_width, place.x + shown_width - client.width)
                     need_height = max(need_height, place.y + size.height - client.height)
+                    # Short of height, a box sizer squashes what is in it rather than pushing it past the bottom, so a button given no height at all still sits inside the window: the reader's Find window had its three buttons squashed so at 150% (2026-12-09).
+                    if size.height < asked.height:
+                        need_height = max(need_height, asked.height - size.height)
                 elif scrolled.GetClientSize().width >= NARROWEST_WRAP:
                     # (Narrower, the area has not been given its size yet.)
                     place = _place_in(scrolled, child)

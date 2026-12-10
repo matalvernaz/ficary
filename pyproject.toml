@@ -33,6 +33,8 @@ dependencies = [
     "lxml>=6.1.0",
     # Reads translators' .po language files as they are, with no compile step (ficary/translation.py).
     "polib>=1.2",
+    # Find's matching (ficary/text_find.py). Unlike Python's re, a search can be given a time limit, so a regular expression that runs away can't freeze the reader. Matt approved adding it (2026-12-09); 2026.4.4 is the version tested.
+    "regex>=2026.4.4",
 ]
 
 [project.optional-dependencies]

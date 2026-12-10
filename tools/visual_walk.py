@@ -820,6 +820,18 @@ bookmarks = [
     SimpleNamespace(name="Good bit", chapter_number=7, excerpt=""),
 ]
 walk("reader-bookmarks", lambda: _BookmarksDialog(main_window, bookmarks))
+
+# The reader's Find, and its Find All list with a few rows (shown, it fills itself a moment later, as it does in Ficary).
+from ficary.find_settings import FindSettings  # noqa: E402
+from ficary.reader.find_dialog import FindAllDialog, FindDialog  # noqa: E402
+
+found_rows = [
+    "Chapter 2: The wind came off the ridge and the dragon woke.",
+    "Chapter 3: Nobody had seen a dragon in the valley for a hundred years, not since the old king's time, when the river still ran past the mill and the…",
+    "Chapter 7: The dragon was gone by morning.",
+]
+walk("reader-find", lambda: FindDialog(main_window, query="dragon", history=["dragon", "the ridge"], settings=FindSettings(), on_find_next=lambda query, settings: None, on_find_all=lambda query, settings: None))
+walk("reader-find-all", lambda: FindAllDialog(main_window, count=len(found_rows), first_row=1, label_of=found_rows.__getitem__))
 if main_window.reader_panel is not None:
     main_window._on_close_story()
 

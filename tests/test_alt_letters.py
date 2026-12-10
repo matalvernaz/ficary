@@ -194,7 +194,7 @@ def test_the_reader_tabs_letters_are_all_different_and_its_buttons_keep_off_the_
     from ficary import alt_letters
 
     screens = alt_letters.reader_tab_screens(main_with_a_story)
-    assert [screen.name for screen in screens] == ["the Reader tab", "the Reader tab, against the menu bar", "the reader's Bookmarks window"]
+    assert [screen.name for screen in screens] == ["the Reader tab", "the Reader tab, against the menu bar", "the reader's Bookmarks window", "the reader's Find window", "the reader's Find All window"]
     assert all(screen.labels for screen in screens)
     assert said(clash for screen in screens for clash in alt_letters.clashes(screen)) == []
     letters = {alt_letters.alt_letter(label.text): label.text for label in screens[0].labels}
@@ -203,6 +203,18 @@ def test_the_reader_tabs_letters_are_all_different_and_its_buttons_keep_off_the_
     assert letters["y"] == "Stor&y text"
     assert letters["m"] == "Reading &mode"
     assert letters["t"] == "S&tatus:"
+    find_letters = {alt_letters.alt_letter(label.text): label.text for label in screens[3].labels if alt_letters.alt_letter(label.text)}
+    assert find_letters == {
+        "n": "Fi&nd what:",
+        "c": "Match &case",
+        "w": "Match &whole word",
+        "r": "Use &regular expressions",
+        "u": "&Up",
+        "d": "&Down",
+        "p": "Wra&p around",
+        "f": "&Find Next",
+        "a": "Find &All",
+    }
 
 
 def test_the_reader_menu_with_the_stories_commands_has_no_two_items_sharing_a_letter(main_with_a_story):
@@ -218,6 +230,9 @@ def test_the_reader_menu_with_the_stories_commands_has_no_two_items_sharing_a_le
         "&Previous chapter",
         "&Next chapter",
         "&Go to chapter list",
+        "&Find...",
+        "Find ne&xt",
+        "Find previous",
         "&Add bookmark",
         "&Bookmarks...",
         "&Larger text",

@@ -199,10 +199,12 @@ def _inside(dialog, key: str, notebook) -> bool:
 
 
 def reader_tab_screens(frame) -> list[Screen]:
-    """The Reader tab's screens, while a story is open on it: its labels together with what shows below every tab (the status pane's), its buttons against the menu bar, and its Bookmarks window. Its commands are on the main window's Reader menu, which main_window_screens covers.
+    """The Reader tab's screens, while a story is open on it: its labels together with what shows below every tab (the status pane's), its buttons against the menu bar, and its Bookmarks, Find and Find All windows. Its commands are on the main window's Reader menu, which main_window_screens covers.
 
     Its labels have always been kept apart from each other, as the reader window's were until it became a tab (2026-12-05), and its buttons keep off the menu bar's letters as every tab's do. The reader isn't translated, and the translation check opens no story, so it doesn't build this; tests/test_alt_letters.py holds it to this in English.
     """
+    from .find_settings import FindSettings
+    from .reader.find_dialog import FindAllDialog, FindDialog
     from .reader.gui import _BookmarksDialog
 
     reader = frame.reader_panel
@@ -217,4 +219,14 @@ def reader_tab_screens(frame) -> list[Screen]:
         screens.append(Screen("the reader's Bookmarks window", _labelled_controls(bookmarks, "bookmarks")))
     finally:
         bookmarks.Destroy()
+    find = FindDialog(frame, query="", history=[], settings=FindSettings(), on_find_next=lambda query, settings: None, on_find_all=lambda query, settings: None)
+    try:
+        screens.append(Screen("the reader's Find window", _labelled_controls(find, "find")))
+    finally:
+        find.Destroy()
+    find_all = FindAllDialog(frame, count=0, first_row=0, label_of=lambda row: "")
+    try:
+        screens.append(Screen("the reader's Find All window", _labelled_controls(find_all, "find all")))
+    finally:
+        find_all.Destroy()
     return screens

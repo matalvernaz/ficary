@@ -21,14 +21,18 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from contextlib import contextmanager
+from typing import NamedTuple
 
 import wx
 from ..gui_layout import fit_to_contents
 
 from ..audio.engine import describe_unavailable, get_engine
 from ..audio.events import Event, ReaderEvent
+from ..find_settings import load_find_history, load_find_settings, remember_search, save_find_settings
 from ..soundscape import library as _sc_library
 from ..soundscape.session import SoundscapeSession
+from ..text_find import FindError, Matcher, Search, TimeBudget, is_empty_query
 from ..prefs import (
     KEY_READER_AUTOADVANCE,
     KEY_READER_FONT_PT,
@@ -49,6 +53,8 @@ from .document import (
     plan_more_after,
     plan_window,
 )
+from .find import AllFound, Found, Place, find_all_in_story, find_in_story, paragraph_to_say, row_label
+from .find_dialog import FindAllDialog, FindDialog
 from .live_tts import LiveTTSController
 from .sleep_timer import MAX_MINUTES, MIN_MINUTES, SleepTimer
 from .state import ReaderStateDB
@@ -65,6 +71,8 @@ _POSITION_SAVE_INTERVAL_S = 5  # debounce for reading-position autosave
 # the reader could see, so a timer is the only way to follow it.
 _FOLLOW_INTERVAL_MS = 400
 _END_OF_CHAPTER = 2 ** 62  # an offset past any chapter's end: the end, once clamped
+_SEARCHING_NOTICE_SECONDS = 0.5  # a Find still going after this long says "Searching"
+_LONGEST_SELECTION_TO_FIND = 100  # characters: a longer selection isn't taken as something to find
 
 
 def _put_on_clipboard(text: str) -> bool:
@@ -79,6 +87,15 @@ def _put_on_clipboard(text: str) -> bool:
     finally:
         wx.TheClipboard.Close()
     return True
+
+
+class _Selection(NamedTuple):
+    """What is selected in the story's text: where it starts and ends in the text box, and the same two as places in the story, which is where Find starts from. With nothing selected, the caret twice."""
+
+    start: int
+    end: int
+    first: Place
+    last: Place
 
 
 class ReaderPanel(wx.Panel):
@@ -110,6 +127,8 @@ class ReaderPanel(wx.Panel):
         # Where the caret was the last time nothing was selected, as a
         # chapter and an offset: the reading place while something is.
         self._unselected_place = None
+        # While the Find windows are open, what was selected when they opened (a _Selection), when something was, until the reader moves the caret itself (_put_caret): on Linux the Find dialog's box takes the selection from the story's text, and the dialog's searches start from it, and the reading place is kept from it (see find).
+        self._selection_before_find = None
         self._paused = False
         self._engine = get_engine()
         self._live = None
@@ -293,7 +312,9 @@ class ReaderPanel(wx.Panel):
         return self._unselected_place
 
     def _selecting(self) -> bool:
-        """Whether any of the text is selected."""
+        """Whether any of the text is selected. While the Find windows are open, what was selected when they opened still counts, until the reader moves the caret itself (_put_caret): on Linux the story's text loses its selection to the Find dialog's box while they are, and gets it back when they close (see find), and meanwhile the caret left at one end of it would be taken for the reading place and saved."""
+        if self._selection_before_find is not None:
+            return True
         try:
             start, end = self.text.GetSelection()
         except RuntimeError:
@@ -423,6 +444,8 @@ class ReaderPanel(wx.Panel):
     def _put_caret(self, position) -> None:
         if position is None:
             return
+        # The reader moving the caret itself (to a chapter, on into the next as the app voice reads on, to where Stop left the voice, or after loading the text again) ends the Find windows' hold on what was selected: it isn't selected again when they close, and doesn't count as selected meanwhile (find).
+        self._selection_before_find = None
         self.text.SetInsertionPoint(position)
         self.text.ShowPosition(position)
 
@@ -699,6 +722,228 @@ class ReaderPanel(wx.Panel):
             chosen = dlg.chosen
         if chosen is not None:
             self._go_to(chosen.chapter_number, chosen.char_offset)
+
+    # ── find ──────────────────────────────────────────────────────
+    # Paperback's Find, through the whole story, with Notepad's Direction and Wrap around (Matt, 2026-12-09). The searching itself is in find.py.
+    def _current_search(self):
+        """What F3 finds again: the last thing searched for this run of Ficary. The main window keeps it, so it carries on from one story to the next. None before anything has been searched for."""
+        holder = self._main if self._main is not None else self
+        return getattr(holder, "current_search", None)
+
+    def _set_current_search(self, search) -> None:
+        holder = self._main if self._main is not None else self
+        holder.current_search = search
+
+    def _short_selection(self) -> str:
+        """What is selected, when it is short enough to be something to find: one line of at most ``_LONGEST_SELECTION_TO_FIND`` characters. Paperback starts Find with whatever is selected; after Ctrl+A that would be the whole story. Empty otherwise."""
+        try:
+            selected = self.text.GetStringSelection()
+        except RuntimeError:
+            return ""
+        if is_empty_query(selected) or len(selected) > _LONGEST_SELECTION_TO_FIND:
+            return ""
+        if "\n" in selected or "\r" in selected:
+            return ""
+        return selected
+
+    def _find_text_of(self, number: int) -> str:
+        """Chapter ``number`` as Find searches it: exactly as the text box shows it (heading, blank line, text), so a match's place in it is its place in the box. A chapter that can't be read has nothing to find in it; the reader says so where it shows it."""
+        if number in self._unreadable:
+            return ""
+        block = self.loaded.block(number)
+        if block is not None:
+            return block.text
+        try:
+            chapter = self.source.load_chapter(number)
+        except Exception:  # noqa: BLE001 - a chapter that can't be read is passed over; it says so when it is shown
+            logger.debug("Find passed over chapter %d of %s, which couldn't be read", number, self.source.story_key, exc_info=True)
+            return ""
+        return make_block(number, chapter.heading, chapter.text).text
+
+    def _place_at(self, position):
+        """A text-box position as a place in the story for Find: a chapter and a character index into its text. None before anything is loaded."""
+        located = self.loaded.locate(position)
+        if located is None:
+            return None
+        chapter, offset = located
+        block = self.loaded.block(chapter)
+        return Place(chapter, index_for_units(block.text, offset, self.loaded.measure))
+
+    def _selection_now(self):
+        """What is selected, as a _Selection: the caret twice when nothing is. None before anything is loaded."""
+        try:
+            start, end = self.text.GetSelection()
+        except RuntimeError:
+            return None
+        first = self._place_at(start)
+        last = self._place_at(end)
+        if first is None or last is None:
+            return None
+        return _Selection(start, end, first, last)
+
+    def _select_again(self) -> None:
+        """Select again what was selected when the Find dialog opened, if the dialog's box took it: on Linux the box takes the selection from the story's text as it selects what is in it (X has one selection at a time), and F3 starts from what is selected. The same positions in the text box, as places in the story would put an end on the blank line between two chapters at the end of the chapter before it. Nothing when the reader has moved the caret itself meanwhile (_put_caret): the app voice reading on into the next chapter, say, which isn't to be undone."""
+        held = self._selection_before_find
+        if held is None:
+            return
+        try:
+            if self.text.GetSelection() != (held.start, held.end):
+                self.text.SetSelection(held.start, held.end)
+        except RuntimeError:
+            return
+
+    def _find_origin(self, forward: bool):
+        """Where a find starts: where the app voice has got to while it is reading; otherwise, as Paperback's does, the end of what is selected going forward and its start going back, which is the caret when nothing is. While the Find dialog is open, what was selected when it opened, unless the reader has moved the caret itself since (_put_caret)."""
+        if self._live is not None:
+            listening = self._listening_position()
+            if listening is not None:
+                return self._place_at(listening)
+        selection = self._selection_before_find or self._selection_now()
+        if selection is None:
+            return None
+        return selection.last if forward else selection.first
+
+    @contextmanager
+    def _searching(self):
+        """Around a whole-story search. It runs here and holds the window up while it does, as Paperback's does, and as Matt chose over searching in the background (2026-12-09). Reading the chapters of a long story off the disk the first time takes a few seconds: 1.7 to 3.7 for the three longest stories in his library, on the homelab, where the time limit on matching doesn't count it. After that they are kept, and a search takes a fraction of a second. So the busy cursor shows, and "Searching" is said if it is still going after half a second, from a timer of its own, since nothing here gets a turn until the search is done. The timer gets its turn during a slow regular expression too, as the matching lets go of Python's lock (text_find.Matcher)."""
+        # Held while "Searching" is said, and while the search is marked done, so it is never said after what the search found: cancelling the timer doesn't stop it once it has started.
+        lock = threading.Lock()
+        done = []
+
+        def say_searching() -> None:
+            with lock:
+                if not done:
+                    self._announce("Searching")
+
+        notice = threading.Timer(_SEARCHING_NOTICE_SECONDS, say_searching)
+        notice.daemon = True
+        notice.start()
+        try:
+            with wx.BusyCursor():
+                yield
+        finally:
+            with lock:
+                done.append(True)
+            notice.cancel()
+
+    def _look_for(self, search, *, forward: bool, wrap: bool):
+        """The match ``search`` finds from the reading place going ``forward`` (or back), to go to; or None, after saying why there is none to go to: "Not found." when the story has no match, "No more matches." when the only ones are the other way and Wrap around is off, or what is wrong with the search."""
+        try:
+            with self._searching():
+                matcher = Matcher(search.query, search.options)
+                origin = self._find_origin(forward)
+                if origin is None:
+                    return None
+                found = find_in_story(
+                    matcher, TimeBudget(),
+                    chapter_count=self.source.chapter_count(), text_of=self._find_text_of,
+                    origin=origin, forward=forward)
+        except FindError as error:
+            self._reply(str(error))
+            return None
+        if found is None:
+            self._reply("Not found.")
+            return None
+        if found.wrapped and not wrap:
+            self._reply("No more matches.")
+            return None
+        return found
+
+    def _go_to_match(self, found: Found) -> None:
+        """Select the match ``found`` in the story's text and say the paragraph it is in, after "No more results. Wrapping search." when the search went round an end of the story. The app voice stops and the reading place moves to the match, as going to a chapter does."""
+        text = self._find_text_of(found.chapter)
+        start_units = self.loaded.measure(text[:found.start])
+        end_units = self.loaded.measure(text[:found.end])
+        # This loads the chapter if it isn't loaded, saves the place (the match's start: the caret is there, with nothing selected yet), stops the voice and puts the cursor in the text. The match is then found in the text as it is loaded now.
+        self._go_to(found.chapter, start_units)
+        start = self.loaded.position_of(found.chapter, start_units)
+        end = self.loaded.position_of(found.chapter, end_units)
+        if start is not None and end is not None:
+            self.text.SetSelection(start, end)
+            self.text.ShowPosition(start)
+        said = paragraph_to_say(text, found.start, found.end) or "Blank line."
+        if found.wrapped:
+            said = f"No more results. Wrapping search. {said}"
+        self._announce(said)
+
+    def _searched_for(self, query: str, settings):
+        """The search typed into the Find dialog, as F3's from now on and at the top of the history, with the dialog's choices saved; or None, after saying so, when nothing was typed."""
+        if is_empty_query(query):
+            self._reply("Type what to find first.")
+            return None
+        save_find_settings(self.prefs, settings)
+        remember_search(self.prefs, query)
+        search = Search(query, settings.options)
+        self._set_current_search(search)
+        return search
+
+    def _find_next_from_dialog(self, query: str, settings):
+        """Find Next in the Find dialog: the match to go to, or None to leave the dialog open."""
+        search = self._searched_for(query, settings)
+        if search is None:
+            return None
+        return self._look_for(search, forward=not settings.up, wrap=settings.wrap)
+
+    def _find_all_from_dialog(self, query: str, settings):
+        """Find All in the Find dialog: every paragraph with a match, or None, after saying why, to leave the dialog open. It goes through the whole story whichever way Direction says, and doesn't wrap."""
+        search = self._searched_for(query, settings)
+        if search is None:
+            return None
+        try:
+            with self._searching():
+                matcher = Matcher(search.query, search.options)
+                origin = self._find_origin(forward=True) or Place(1, 0)
+                all_found = find_all_in_story(
+                    matcher, TimeBudget(),
+                    chapter_count=self.source.chapter_count(), text_of=self._find_text_of, origin=origin)
+        except FindError as error:
+            self._reply(str(error))
+            return None
+        if not all_found.lines:
+            self._reply("Not found.")
+            return None
+        return all_found
+
+    def _chosen_in_find_all(self, all_found: AllFound):
+        """The Find All list: the match of the row chosen there, to go to, or None when it was closed without one."""
+        labels: dict[int, str] = {}
+
+        def label_of(row: int) -> str:
+            if row not in labels:
+                line = all_found.lines[row]
+                labels[row] = row_label(self.source.chapter_heading(line.chapter), self._find_text_of(line.chapter), line)
+            return labels[row]
+
+        dialog = FindAllDialog(self, count=len(all_found.lines), first_row=all_found.first_row, label_of=label_of)
+        try:
+            if dialog.ShowModal() != wx.ID_OK or dialog.chosen is None:
+                return None
+            line = all_found.lines[dialog.chosen]
+        finally:
+            dialog.Destroy()
+        return Found(line.chapter, line.match_start, line.match_end)
+
+    def _find_again(self, *, the_other_way: bool) -> None:
+        """F3, or Shift+F3 with ``the_other_way``: the last search again from the reading place, the way Direction says or the other way, with the options as the Find dialog last had them. Paperback's F3 searches with its dialog's options as they are, so one ticked there and then cancelled counts too."""
+        settings = load_find_settings(self.prefs)
+        current = self._current_search()
+        if current is not None:
+            query = current.query
+        else:
+            # Nothing searched for yet: a short selection is, as Paperback's F3 searches for it; with none, the Find dialog asks what to find.
+            query = self._short_selection()
+            if not query:
+                self.find()
+                return
+            remember_search(self.prefs, query)
+        search = Search(query, settings.options)
+        self._set_current_search(search)
+        going_down = not settings.up
+        if the_other_way:
+            going_down = not going_down
+        found = self._look_for(search, forward=going_down, wrap=settings.wrap)
+        if found is not None:
+            self._go_to_match(found)
 
     # ── font + theme ──────────────────────────────────────────────
     def _bump_font(self, delta: int) -> None:
@@ -1140,6 +1385,49 @@ class ReaderPanel(wx.Panel):
     def go_to_chapter_list(self) -> None:
         """Reader > Go to chapter list."""
         self._on_go_to_chapter_list(None)
+
+    def find(self) -> None:
+        """Reader > Find (Ctrl+F): the Find dialog, with what to find filled in from a short selection, else from the last search, as Paperback's is."""
+        settings = load_find_settings(self.prefs)
+        history = load_find_history(self.prefs)
+        current = self._current_search()
+        query = self._short_selection()
+        if not query and current is not None:
+            query = current.query
+        if not query and history:
+            query = history[0]
+        # What is selected is taken before the dialog opens, and held until the Find windows have closed, or the reader moves the caret itself (_put_caret): on Linux the dialog's box takes the selection from the story's text, so a search from the dialog would start from the start of the match selected, and find it again, and the caret left at one end of it would be taken for the reading place and saved (_selecting). A caret with nothing selected isn't taken, so isn't held, and a caret alone doesn't count as something selected.
+        selected = self._selection_now()
+        dialog = FindDialog(
+            self, query=query, history=history, settings=settings,
+            on_find_next=self._find_next_from_dialog, on_find_all=self._find_all_from_dialog)
+        if selected is not None and selected.start != selected.end:
+            self._selection_before_find = selected
+        try:
+            try:
+                dialog.ShowModal()
+                outcome = dialog.outcome
+                # Kept whether a search was made or not, as Paperback keeps them on Cancel.
+                save_find_settings(self.prefs, dialog.chosen_settings())
+            finally:
+                dialog.Destroy()
+            if isinstance(outcome, AllFound):
+                outcome = self._chosen_in_find_all(outcome)
+            if not isinstance(outcome, Found):
+                # Nowhere gone to: what was selected is again, for F3 to start from.
+                self._select_again()
+        finally:
+            self._selection_before_find = None
+        if isinstance(outcome, Found):
+            self._go_to_match(outcome)
+
+    def find_next(self) -> None:
+        """Reader > Find next (F3): the next match of the last search, the way Direction says; the Find dialog when nothing has been searched for."""
+        self._find_again(the_other_way=False)
+
+    def find_previous(self) -> None:
+        """Reader > Find previous (Shift+F3): as Find next, the other way."""
+        self._find_again(the_other_way=True)
 
     def add_bookmark(self) -> None:
         """Reader > Add bookmark, where the caret is."""

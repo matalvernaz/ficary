@@ -145,6 +145,11 @@ class StoryCommand:
     shows_reader_tab: bool = True
 
 
+# Find again, and Find again the other way: F3 and Shift+F3, as in Paperback and Notepad; Cmd+G and Cmd+Shift+G on a Mac, where those are the keys for it (wx writes Cmd as Ctrl).
+FIND_NEXT_SHORTCUT = "Ctrl+G" if sys.platform == "darwin" else "F3"
+FIND_PREVIOUS_SHORTCUT = "Ctrl+Shift+G" if sys.platform == "darwin" else "Shift+F3"
+
+
 # The Reader menu's items for the open story, after Open reader; None is a line between groups. Close story and the Soundscape editor come after them.
 STORY_COMMANDS = (
     None,
@@ -153,6 +158,11 @@ STORY_COMMANDS = (
     StoryCommand(N_("&Next chapter"), "]", "next_chapter", key_on_reader_tab_only=True),
     # Paperback's table of contents key. It was the theme's until 2026-12-04; the theme keeps its menu item.
     StoryCommand(N_("&Go to chapter list"), "Ctrl+T", "go_to_chapter_list"),
+    None,
+    # Paperback's Find, through the whole story, with Notepad's Direction and Wrap around (Matt, 2026-12-09). The keys work on the Reader tab only, as Matt approved: the Library tab is to have Ctrl+F for finding in its stories. Every letter in "Find previous" is taken on this menu, so it has none; Shift+F3 is its key.
+    StoryCommand(N_("&Find..."), "Ctrl+F", "find", key_on_reader_tab_only=True),
+    StoryCommand(N_("Find ne&xt"), FIND_NEXT_SHORTCUT, "find_next", key_on_reader_tab_only=True),
+    StoryCommand(N_("Find previous"), FIND_PREVIOUS_SHORTCUT, "find_previous", key_on_reader_tab_only=True),
     None,
     StoryCommand(N_("&Add bookmark"), "Ctrl+B", "add_bookmark"),
     StoryCommand(N_("&Bookmarks..."), "Ctrl+Shift+B", "show_bookmarks"),
@@ -719,6 +729,8 @@ class MainFrame(wx.Frame):
         # The story open on the Reader tab, which is there only while one is, and the tab that showed when it was opened, which closing it goes back to.
         self.reader_panel = None
         self._tab_before_reader = None
+        # What F3 on the Reader tab finds again: the last search this run (a ficary.text_find.Search), kept here so it carries on from one story to the next.
+        self.current_search = None
         # Whether the keys that work only on the Reader tab are on its Reader menu items just now (_show_whether_reading).
         self._reader_keys_given = False
         self._update_dialog = None  # live only while a self-update downloads
@@ -6237,7 +6249,7 @@ class MainFrame(wx.Frame):
         return reader is not None and self.notebook.GetCurrentPage() is reader
 
     def _show_whether_reading(self) -> None:
-        """Make the window match whether the Reader tab is the one showing. There, the title names the story (NVDA+T and Alt+Tab say what is open, as the reader window's title did), the status bar starts with the chapter being read, and the Reader menu has the keys that work only there: [ and ], which pressed in the story list on another tab would turn the chapter of a story that isn't showing and bring its tab up (Windows leaves them to a text box either way); Ctrl+. and Ctrl+Shift+A, which the other tabs' Stop downloads and Manage Abandoned Stories lend it; and Ctrl+F4. A menu item's key is part of its label, so a key moves by relabelling: on Windows a greyed item's key is still taken, and does nothing."""
+        """Make the window match whether the Reader tab is the one showing. There, the title names the story (NVDA+T and Alt+Tab say what is open, as the reader window's title did), the status bar starts with the chapter being read, and the Reader menu has the keys that work only there: [ and ], which pressed in the story list on another tab would turn the chapter of a story that isn't showing and bring its tab up (Windows leaves them to a text box either way); Ctrl+F, F3 and Shift+F3, the reader's Find; Ctrl+. and Ctrl+Shift+A, which the other tabs' Stop downloads and Manage Abandoned Stories lend it; and Ctrl+F4. A menu item's key is part of its label, so a key moves by relabelling: on Windows a greyed item's key is still taken, and does nothing."""
         from . import __version__
 
         reading = self._reading()
