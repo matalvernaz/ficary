@@ -61,6 +61,9 @@ def misfits(top, wx) -> list[str]:
                 asked = child.GetEffectiveMinSize() if isinstance(child, (wx.Choice, wx.ComboBox)) else child.GetBestSize()
                 if not shortened and child.GetSize().width < asked.width - 2:
                     problems.append(f"{kind} squeezed: {label!r}")
+                # A box sizer short of height squashes what is in it, which then sits inside the window however little of it shows.
+                if child.GetSize().height < asked.height - 2:
+                    problems.append(f"{kind} squashed flat: {label!r}")
                 if not _scrolls(child, wx):
                     if rect.GetRight() > right_edge + 1:
                         problems.append(f"{kind} past the right-hand edge: {label!r}")
@@ -180,6 +183,8 @@ def _open(name, main):
     from ficary.library.index import LibraryIndex
     from ficary.library.reorganizer import MoveOp
     from ficary.preferences import PreferencesDialog
+    from ficary.find_settings import FindSettings
+    from ficary.reader.find_dialog import FindAllDialog, FindDialog
     from ficary.reader.gui import _BookmarksDialog
     from ficary.soundscape.editor import SoundscapeEditorDialog
 
@@ -208,6 +213,8 @@ def _open(name, main):
         "add search watch": lambda: gui_watchlist.AddSearchWatchDialog(main, channels=["Status pane", "Email"]),
         "reader": lambda: _reader_tab(main, books[0]),
         "bookmarks": lambda: _BookmarksDialog(main, [SimpleNamespace(name="Where I stopped", chapter_number=3, excerpt="The wind came off the ridge")]),
+        "find": lambda: FindDialog(main, query="dragon", history=["dragon", "the ridge"], settings=FindSettings(), on_find_next=lambda query, settings: None, on_find_all=lambda query, settings: None),
+        "find all": lambda: FindAllDialog(main, count=3, first_row=1, label_of=["Chapter 2: The wind came off the ridge.", "Chapter 3: Nobody had seen a dragon in the valley for a hundred years.", "Chapter 7: The dragon was gone by morning."].__getitem__),
         "soundscape editor": lambda: SoundscapeEditorDialog(main),
     }
     for _accelerator, site_key, _label in main._SEARCH_MENU_ITEMS:
@@ -219,7 +226,7 @@ WINDOWS = [
     "add story", "update options", "preferences on its library tab", "library browser", "reorganize preview", "review ambiguous", "abandoned stories",
     "preferences", "story picker", "multi picker", "series parts", "optional features", "tts providers",
     "ai settings", "add from url list", "voice preview", "update progress", "watchlist", "add url watch",
-    "add search watch", "reader", "bookmarks", "soundscape editor",
+    "add search watch", "reader", "bookmarks", "find", "find all", "soundscape editor",
     "search ffn", "search ao3", "search royalroad", "search wattpad", "search erotica",
 ]
 
@@ -557,6 +564,37 @@ def test_a_list_and_a_text_box_squeezed_to_nothing_widen_and_lengthen_the_window
         assert misfits(frame, wx) == []
         assert find.GetSize().width >= 8 * find.GetCharWidth() - 2
         assert channels.GetSize().height >= 3 * channels.GetCharHeight() - 2
+    finally:
+        frame.Destroy()
+        _settle(wx)
+
+
+@needs_display
+def test_buttons_squashed_flat_are_found_and_lengthen_the_window(wx_app):
+    """Short of height, a box sizer squashes what is in it rather than pushing it past the bottom, so a button with no height left sits inside the window, and neither the checker nor the window's own fitting saw it: they measured what was squeezed only for width. The reader's Find window had its Find Next, Find All and Cancel squashed so at 150% (2026-12-09)."""
+    import wx
+
+    from ficary.gui_layout import grow_to_fit
+
+    frame = wx.Frame(None)
+    panel = wx.Panel(frame)
+    sizer = wx.BoxSizer(wx.VERTICAL)
+    for number in range(4):
+        sizer.Add(wx.CheckBox(panel, label=f"Option {number}"), 0, wx.ALL, 4)
+    row = wx.BoxSizer(wx.HORIZONTAL)
+    for label in ("Find Next", "Find All", "Cancel"):
+        row.Add(wx.Button(panel, label=label), 0, wx.ALL, 4)
+    sizer.Add(row, 0, wx.ALIGN_RIGHT)
+    panel.SetSizer(sizer)
+    try:
+        frame.SetClientSize(frame.FromDIP(wx.Size(320, 90)))
+        frame.Show()
+        _settle(wx)
+        before = misfits(frame, wx)
+        assert any(" squashed flat: " in problem for problem in before), before
+        assert grow_to_fit(frame) is True
+        _settle(wx)
+        assert misfits(frame, wx) == []
     finally:
         frame.Destroy()
         _settle(wx)

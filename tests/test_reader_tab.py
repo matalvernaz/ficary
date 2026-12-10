@@ -8,6 +8,7 @@ Matt, 2026-12-05: "the reader acts weird. It doesn't have a menu bar, and someho
 from __future__ import annotations
 
 import os
+import sys
 
 import pytest
 
@@ -506,6 +507,10 @@ def test_ctrl_w_is_still_the_watchlist_on_the_reader_tab(main):
 READER_TAB_KEYS = {
     "Previous chapter": "[",
     "Next chapter": "]",
+    # The Library tab is to have its own Ctrl+F, for finding in its stories. Cmd+G and Cmd+Shift+G find again on a Mac, where wx writes Cmd as Ctrl.
+    "Find...": "Ctrl+F",
+    "Find next": "Ctrl+G" if sys.platform == "darwin" else "F3",
+    "Find previous": "Ctrl+Shift+G" if sys.platform == "darwin" else "Shift+F3",
     "Stop reading": "Ctrl+.",
     "Soundscape for this story...": "Ctrl+Shift+A",
     "Close story": "Ctrl+F4",

@@ -322,12 +322,13 @@ and **Reader → Close story** (Ctrl+F4) puts the story away and takes
 you back to the tab you opened it from. One story is open at a time;
 opening another puts the first away, its place saved.
 
-The reader's commands are on the Reader menu. `[`, `]`, Ctrl+. (Stop
-reading), Ctrl+Shift+A (the story's soundscape) and Ctrl+F4 work on
-the Reader tab; on the other tabs `[` and `]` type themselves,
-Ctrl+. stops downloads and Ctrl+Shift+A is Manage Abandoned Stories.
-Play/Pause (Ctrl+P) and the sleep timer work from any tab, so the app
-voice can read on while you look through your library.
+The reader's commands are on the Reader menu. `[`, `]`, Ctrl+F, F3
+and Shift+F3 (Find), Ctrl+. (Stop reading), Ctrl+Shift+A (the story's
+soundscape) and Ctrl+F4 work on the Reader tab; on the other tabs `[`
+and `]` type themselves, Ctrl+. stops downloads and Ctrl+Shift+A is
+Manage Abandoned Stories. Play/Pause (Ctrl+P) and the sleep timer work
+from any tab, so the app voice can read on while you look through your
+library.
 
 - **Read with your own screen reader.** The whole story sits in one
   plain read-only view, so say-all reads from one chapter straight
@@ -337,6 +338,11 @@ voice can read on while you look through your library.
   next and previous chapter, and Ctrl+T to the chapter list, on the
   chapter you're in. Jump to, adjustable font, and light / dark /
   high-contrast themes.
+- **Find.** Ctrl+F searches the whole story from where you are, with
+  Match case, Match whole word and regular expressions, as Paperback
+  does, and Up or Down and Wrap around, as Notepad does. F3 and
+  Shift+F3 find the next and previous match, and Find All lists every
+  paragraph with a match to go to.
 - **Your place is saved.** Reading position and bookmarks are stored
   per story and restored when you come back.
 - **Or let the app read aloud.** Switch the reading mode to App voice

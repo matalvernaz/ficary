@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+**Find in the reader**
+
+* The reader has Find, on the Reader menu, with Ctrl+F on the Reader
+  tab. It looks through the whole story, not only the chapters showing,
+  starting from where you are reading. Find Next closes the window,
+  selects the match and says the paragraph it is in, and the place you
+  are reading moves there. Find All lists every paragraph with a match,
+  starting at the first one after where you are, and Go or Enter goes
+  to the one chosen.
+* F3 finds the next match and Shift+F3 the one before (Cmd+G and
+  Cmd+Shift+G on a Mac). Up or Down under Direction says which way F3
+  goes, and Shift+F3 goes the other way. With Wrap around on, a search
+  that reaches either end of the story goes on from the other end and
+  says "No more results. Wrapping search."; with it off, it stops and
+  says "No more matches."
+* Match case, Match whole word and Use regular expressions work as they
+  do in Paperback. A regular expression Ficary can't use says what is
+  wrong with it, and one that would take a very long time stops after 5
+  seconds and says so. Find what remembers the last 10 searches, and
+  starts with the text selected when that is a short piece of one line.
+* While the app voice is reading, Find starts from where it has got to,
+  and stops it.
+* Ctrl+F, F3 and Shift+F3 are the reader's only while the Reader tab
+  shows.
+
 ## 2.24.0 — 2026-12-07
 
 **The reader opens stories saved by other programs, and text files**

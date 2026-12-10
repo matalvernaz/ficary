@@ -253,6 +253,14 @@ KEY_READER_AUTOADVANCE = "reader_autoadvance"
 KEY_READER_VOICE = "reader_voice"
 KEY_READER_LANGUAGE = "reader_language"
 
+# Find (the reader's now; the library's and the command line's to come): the options last chosen, which way F3 goes (up, else down) and whether it wraps round past the ends of a story, and the last ten things searched for, as a JSON list, newest first (ficary/find_settings.py).
+KEY_FIND_MATCH_CASE = "find_match_case"
+KEY_FIND_WHOLE_WORD = "find_whole_word"
+KEY_FIND_REGULAR_EXPRESSION = "find_regular_expression"
+KEY_FIND_UP = "find_up"
+KEY_FIND_WRAP = "find_wrap"
+KEY_FIND_HISTORY = "find_history"
+
 # Default GUI polling interval for the watchlist background thread, in
 # seconds. One hour balances freshness against site politeness — FFN's
 # 6s/request floor means even a 50-watch list fits comfortably inside
@@ -303,6 +311,12 @@ DEFAULTS = {
     KEY_READER_AUTOADVANCE: True,
     KEY_READER_VOICE: "",
     KEY_READER_LANGUAGE: "",
+    KEY_FIND_MATCH_CASE: False,
+    KEY_FIND_WHOLE_WORD: False,
+    KEY_FIND_REGULAR_EXPRESSION: False,
+    KEY_FIND_UP: False,
+    KEY_FIND_WRAP: True,
+    KEY_FIND_HISTORY: "",
     KEY_ABS_URL: "",
     KEY_ABS_TOKEN: "",
     KEY_ABS_LIBRARY_ID: "",
