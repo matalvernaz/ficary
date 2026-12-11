@@ -1,8 +1,9 @@
 """Per-story reading position + bookmarks in a small SQLite DB.
 
-Lives beside the JSON library index and the full-text search DB under the
-portable root. The connection/PRAGMA/schema-version idiom is cloned from
-:class:`ficary.library.fulltext.FullTextIndex`. The connection is opened
+Lives beside the JSON library index and the library's search index under
+the portable root. The connection/PRAGMA/schema-version idiom was cloned
+from the library's first full-text index (library/fulltext.py, since
+replaced by :mod:`ficary.library.text_search`). The connection is opened
 with ``check_same_thread=False`` but is NOT internally synchronized —
 callers use it from the wx main thread (position autosave + bookmark ops),
 so a single connection is fine.

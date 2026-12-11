@@ -18,7 +18,6 @@ from ficary import cache_doctor
 from ficary.library import backup as B
 from ficary.library.index import IndexConflictError, LibraryIndex
 from ficary.library.template import _final_segment
-from ficary.models import Chapter
 from ficary.watchlist import (
     WATCH_TYPE_STORY,
     Notification,
@@ -220,39 +219,44 @@ def test_ascii_names_are_unchanged():
 # ── L15: search follows the current files ──────────────────────────
 
 def test_search_reconciles_moved_and_removed_stories(tmp_path):
-    from ficary.library.fulltext import FullTextIndex
+    # Since the library's search came to read stories the way the reader does (library/text_search.py), it follows the library index on its own before each search: a moved story is found at its new place without being read again, and a removed one isn't found.
+    from ficary.library.text_search import using_index
+    from ficary.text_find import Search
 
     root = tmp_path / "lib"
-    root.mkdir()
-    idx_path = tmp_path / "index.json"
+    (root / "old").mkdir(parents=True)
     url = "https://www.fanfiction.net/s/1"
-    index = LibraryIndex.load(idx_path)
-    index.library_state(root)["stories"][url] = {
-        "relpath": "new/place.html", "title": "T",
-    }
+    (root / "old" / "place.html").write_text("<p>a dragon over the keep</p>", encoding="utf-8")
+    index = LibraryIndex.load()
+    index.library_state(root)["stories"][url] = {"relpath": "old/place.html", "title": "T"}
     index.save()
 
-    with FullTextIndex(tmp_path / "search.sqlite3") as fti:
-        fti.index_story(
-            root=str(root), url=url, relpath="old/place.html",
-            title="T", author="A",
-            chapters=[Chapter(number=1, title="One",
-                              html="<p>a dragon over the keep</p>")],
-        )
-        assert fti.search("dragon")[0].relpath == "old/place.html"
-        fixed = fti.search("dragon", reconcile=LibraryIndex.load(idx_path))
-        assert fixed[0].relpath == "new/place.html"
+    def search():
+        library_index = LibraryIndex.load()
 
-        assert fti.update_relpath(str(root), url, "new/place.html") == 1
-        assert fti.search("dragon")[0].relpath == "new/place.html"
+        def work(search_index):
+            report = search_index.bring_up_to_date(library_index)
+            return report, search_index.search(Search("dragon"), library_index, report.roots)
 
-    index = LibraryIndex.load(idx_path)
+        return using_index(work)
+
+    _report, hits = search()
+    assert [hit.relpath for hit in hits] == ["old/place.html"]
+
+    (root / "new").mkdir()
+    (root / "old" / "place.html").rename(root / "new" / "place.html")
+    index = LibraryIndex.load()
+    index.library_state(root)["stories"][url]["relpath"] = "new/place.html"
+    index.save()
+    report, hits = search()
+    assert [hit.relpath for hit in hits] == ["new/place.html"]
+    assert (report.moved, report.read) == (1, 0)
+
+    index = LibraryIndex.load()
     index.remove(root, url)
     index.save()
-    with FullTextIndex(tmp_path / "search.sqlite3") as fti:
-        assert fti.search(
-            "dragon", reconcile=LibraryIndex.load(idx_path)
-        ) == []
+    _report, hits = search()
+    assert hits == []
 
 
 # ── L16: edit scans must not read from the chapter cache ───────────

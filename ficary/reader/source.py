@@ -31,6 +31,9 @@ logger = logging.getLogger(__name__)
 
 _CHAPTER_STEM_PREFIX = "ch_"
 
+READER_SUFFIXES = (".epub", ".html", ".htm", ".txt")
+"""The file types the reader opens from the library: every kind the library lists. The reader works out the chapters of a file from any program, text files included (ficary.reader.any_file). Here rather than in the Library tab's module, which needs wx, so the library's search reads the same kinds."""
+
 
 class ReaderSourceError(Exception):
     """The requested story can't be opened for reading."""

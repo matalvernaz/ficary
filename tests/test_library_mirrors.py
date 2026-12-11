@@ -9,6 +9,7 @@ from ficary.library.mirrors import (
     FIRST_CHAPTER_OVERLAP_THRESHOLD,
     MIN_FIRST_CHAPTER_TOKENS,
     TITLE_JACCARD_THRESHOLD,
+    chapter_text,
     find_mirrors,
     jaccard,
     normalise_author,
@@ -20,6 +21,23 @@ from ficary.models import Chapter, Story
 
 
 # ── Pure helpers ────────────────────────────────────────────────
+
+
+def test_chapter_text_strips_tags_and_collapses_whitespace():
+    # Moved here from the old full-text index's tests: the mirror check is the one thing still using it.
+    html = (
+        "<p>Hello <em>world</em>, meet the <strong>dragon</strong>.</p>\n\n"
+        "<p>Another\tline   with   extra whitespace.</p>"
+    )
+    text = chapter_text(html)
+    assert "<" not in text and ">" not in text
+    assert "dragon" in text
+    assert "Another line with extra whitespace." in text
+
+
+def test_chapter_text_empty_input_returns_empty_string():
+    assert chapter_text(None) == ""
+    assert chapter_text("") == ""
 
 
 def test_normalise_title_folds_case_accents_punctuation():

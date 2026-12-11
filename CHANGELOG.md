@@ -49,10 +49,36 @@
 * Match case, Match whole word and Use regular expressions work as they
   do in Paperback. A regular expression Ficary can't use says what is
   wrong with it, and one that would take a very long time stops after 5
-  seconds and says so. Find what remembers the last 10 searches, and
-  starts with the text selected when that is a short piece of one line.
+  seconds and says so. A search can be up to 20,000 characters long,
+  and a regular expression up to 1,000. Find what remembers the last 10
+  searches, and starts with the text selected when that is a short
+  piece of one line.
 * While the app voice is reading, Find starts from where it has got to,
   and stops it.
+
+**Searching the text of the whole library**
+
+* `ficary --library-search` finds exactly what the reader's Find finds
+  in each story, and takes the same options: `--match-case`,
+  `--whole-word` and `--regex`. Each story with a match is listed with
+  how many it has and up to three of the paragraphs they are in, the
+  stories with the most matches first.
+* The search index keeps itself up to date. Each search first reads
+  any story that is new or has changed since the last one, follows
+  stories that were moved without reading them again, and drops
+  stories that are gone. The first search reads every story, which
+  took 11 to 16 minutes for a library of 838 stories on a small ARM
+  computer. `--populate-search` reads a library in again from scratch.
+* Wildcards (`dragon*`) and AND, OR and NOT are no longer special in a
+  library search: it is found as typed, or as a regular expression with
+  `--regex`. A search written the old way that finds nothing says so.
+* `ficary --find-in FILE QUERY` lists every paragraph of one story file
+  with a match, as the reader's Find All does.
+* The old search index, library-search.db in Ficary's settings folder,
+  is no longer used. A library search says where it is and how big it
+  is while it is there; it can be deleted, with any
+  library-search.db-wal and library-search.db-shm beside it, while no
+  copy of Ficary is open.
 * Ctrl+F, F3 and Shift+F3 are the reader's only while the Reader tab
   shows.
 

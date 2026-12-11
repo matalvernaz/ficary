@@ -3439,101 +3439,204 @@ def _handle_find_mirrors(args: argparse.Namespace) -> None:
     sys.exit(2 if candidates else 0)
 
 
-def _handle_populate_search(args: argparse.Namespace) -> None:
-    """Rebuild the full-text search index for a library root."""
-    from .library import (
-        FullTextIndex,
-        default_search_db_path,
-        populate_fulltext_from_library,
-    )
+_OLD_SEARCH_SYNTAX = re.compile(r'\*|"|\bNEAR\(|\s(?:OR|AND|NOT)\s')
+"""What the old library search's own syntax looked like: dragon*, "a phrase", NEAR(a b), a OR b."""
 
-    root = Path(args.populate_search)
+_PROGRESS_EVERY = 50
+"""Stories between the lines saying how far reading the library for its search has got."""
+
+
+def _find_options(args: argparse.Namespace):
+    """The Find options given on the command line."""
+    from .text_find import FindOptions
+    return FindOptions(match_case=args.match_case, whole_word=args.whole_word, regular_expression=args.regex)
+
+
+def _say_old_search_index() -> None:
+    """When the old library search index is still about: one line on stderr saying it is no longer used and can be deleted. The file is only looked at, never opened."""
+    from .library.text_search import old_index_note
+    note = old_index_note()
+    if note:
+        print(note, file=sys.stderr)
+
+
+def _library_root_key(folder: str, library_index) -> str:
+    """The library ``folder`` as library-index.json names it, or exit with why not."""
+    root = Path(folder).expanduser()
     if not root.is_dir():
         print(f"Error: {root} is not a directory.", file=sys.stderr)
         sys.exit(1)
-    root_resolved = root.resolve()
+    key = str(root.resolve())
+    if key not in library_index.library_roots():
+        print(f"Error: no library is indexed at {key}. --scan-library {key} indexes it.", file=sys.stderr)
+        sys.exit(1)
+    return key
 
-    db_path = default_search_db_path()
-    print(
-        f"Building full-text index for {root_resolved}\n"
-        f"(DB: {db_path})...\n"
-    )
-    with FullTextIndex(db_path) as fti:
-        report = populate_fulltext_from_library(
-            fti, root_resolved, progress=print,
-        )
-    print("\n" + report.summary())
+
+def _stories(count: int) -> str:
+    return f"{count:,} stor{'y' if count == 1 else 'ies'}"
+
+
+def _say_what_wasnt_found_or_read(report) -> None:
+    """After bringing the search index up to date, on stderr: libraries whose folders aren't there, stories with no file where the library says, and stories that couldn't be read. Each line says what bringing the index up to date found, not what the search left out: the search reads the index after, and another copy of Ficary may change it in between (a story with no file where the library says is still searched where the index found its file before, when that file is there unchanged; a story another copy reads meanwhile is searched). Only libraries that aren't there are never searched: the search is given just the ones that are."""
+    for root in report.missing_libraries:
+        print(f"The library folder {root} isn't there, so its stories weren't searched.", file=sys.stderr)
+    if report.missing:
+        print(f"{_stories(report.missing)} had no file where the library says. --library-doctor DIR looks into that.", file=sys.stderr)
+    if report.unreadable:
+        print(f"{_stories(report.unreadable)} couldn't be read. --populate-search DIR tries them again and says why.", file=sys.stderr)
+
+
+def _handle_populate_search(args: argparse.Namespace) -> None:
+    """Read every story in a library into the library's search index again."""
+    from .library.index import LibraryIndex
+    from .library.text_search import SearchIndexError, using_index
+
+    library_index = LibraryIndex.load()
+    key = _library_root_key(args.populate_search, library_index)
+    _say_old_search_index()
+    print(f"Reading every story in {key} for the library's search...")
+
+    def progress(done: int, total: int, read: int) -> None:
+        if done and done % _PROGRESS_EVERY == 0 and done < total:
+            print(f"  {done:,} of {total:,} stories read.", flush=True)
+
+    try:
+        report = using_index(lambda index: index.bring_up_to_date(library_index, [key], force=True, progress=progress))
+    except SearchIndexError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        sys.exit(1)
+    print(f"Read {_stories(report.read)} ({report.chapters_read:,} chapter{'s' if report.chapters_read != 1 else ''}).")
+    if report.unreadable_now:
+        print(f"{_stories(len(report.unreadable_now))} couldn't be read:")
+        for relpath, why in report.unreadable_now:
+            # A place the search can't store can have half a UTF-16 pair in it, which no console prints: written as \udcff instead.
+            print(f"  {relpath}: {why}".encode("utf-8", "backslashreplace").decode("utf-8"))
+    if report.missing:
+        print(f"{_stories(report.missing)} had no file where the library says. --library-doctor {key} looks into that.")
     sys.exit(0)
 
 
 def _handle_library_search(args: argparse.Namespace) -> None:
-    """Full-text search across the library index's chapter content."""
-    from .library import FullTextIndex, default_search_db_path
+    """Find text in every story in the library, the way the reader's Find does."""
     from .library.index import LibraryIndex
+    from .library.text_search import SearchIndexError, using_index
+    from .text_find import FindError, Matcher, Search, is_empty_query
 
-    if not args.library_search.strip():
-        print(
-            "Error: --library-search query must not be empty.",
-            file=sys.stderr,
-        )
+    query = args.library_search
+    if is_empty_query(query):
+        print("Error: --library-search needs something to search for.", file=sys.stderr)
         sys.exit(1)
-
-    db_path = default_search_db_path()
-    if not db_path.exists():
-        print(
-            f"No full-text index at {db_path}. "
-            "Run --populate-search DIR first.",
-        )
+    search = Search(query, _find_options(args))
+    try:
+        # A pattern that can't be used is said before anything is read.
+        Matcher(search.query, search.options)
+    except FindError as error:
+        print(f"Error: {error}", file=sys.stderr)
         sys.exit(1)
+    library_index = LibraryIndex.load()
+    roots = [_library_root_key(args.library_dir, library_index)] if args.library_dir else None
+    _say_old_search_index()
 
-    root_filter: str | None = None
-    if args.library_dir:
-        root = Path(args.library_dir)
-        if not root.is_dir():
-            print(f"Error: {root} is not a directory.", file=sys.stderr)
-            sys.exit(1)
-        root_filter = str(root.resolve())
+    def progress(done: int, total: int, read: int) -> None:
+        if read and done and done % _PROGRESS_EVERY == 0 and done < total:
+            print(f"Reading stories for the search: {done:,} of {total:,} checked, {read:,} read.", file=sys.stderr, flush=True)
 
-    idx = LibraryIndex.load()
-    with FullTextIndex(db_path) as fti:
-        try:
-            hits = fti.search(
-                args.library_search,
-                root=root_filter,
-                limit=args.library_search_limit,
-                # The metadata index owns identity: a story removed or
-                # moved since it was indexed must not be reported at a
-                # path that no longer exists.
-                reconcile=idx,
+    def bring_up_to_date_and_search(index):
+        report = index.bring_up_to_date(library_index, roots, progress=progress)
+        return report, index.search(search, library_index, report.roots)
+
+    try:
+        report, found = using_index(bring_up_to_date_and_search)
+    except FindError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        sys.exit(1)
+    except SearchIndexError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        sys.exit(1)
+    if report.read:
+        print(f"Read {_stories(report.read)} into the search index.", file=sys.stderr)
+    _say_what_wasnt_found_or_read(report)
+
+    if not found:
+        print(f"Nothing in the library matches {query!r}.")
+        if not search.options.regular_expression and _OLD_SEARCH_SYNTAX.search(query):
+            print(
+                "Searches no longer use the old search syntax (OR, AND, NOT, NEAR, * and quotes): "
+                "the text is found exactly as typed. --regex searches with a regular expression."
             )
-        except ValueError as exc:
-            print(f"Error: {exc}", file=sys.stderr)
-            sys.exit(1)
-
-    if not hits:
-        print(f"No chapters match {args.library_search!r}.")
         sys.exit(1)
 
-    last_root: str | None = None
-    for hit in hits:
-        if hit.root != last_root:
+    shown = found[:args.library_search_limit] if args.library_search_limit and args.library_search_limit > 0 else found
+    # Most matches first, whichever library each story is in: the library is said wherever the next story is in another.
+    last_root = None
+    for story in shown:
+        if story.root != last_root:
             if last_root is not None:
                 print()
-            print(f"Library: {hit.root}")
-            last_root = hit.root
-        title = hit.title or "(no title)"
-        author = hit.author or "(no author)"
-        ch = hit.chapter_number or "?"
-        ch_title = hit.chapter_title or ""
-        ch_label = f"ch. {ch}"
-        if ch_title:
-            ch_label += f" — {ch_title}"
-        print(f"  {title} — {author}")
-        print(f"    {hit.relpath or '(unknown path)'} [{ch_label}]")
-        print(f"    {hit.url}")
-        print(f"    {hit.snippet}")
+            print(f"Library: {story.root}")
+            last_root = story.root
+        name = f"{story.title} — {story.author}" if story.author else story.title
+        print(f"  {name}: {story.count_in_words()}")
+        print(f"    {story.relpath}")
+        for row in story.rows:
+            print(f"    {row.label}")
+    print()
+    if len(shown) < len(found):
+        print(
+            f"{_stories(len(found))} match; only the {_stories(len(shown))} with the most matches "
+            f"{'is' if len(shown) == 1 else 'are'} shown (--library-search-limit)."
+        )
+    else:
+        print(f"{_stories(len(found))} {'matches' if len(found) == 1 else 'match'}.")
+    sys.exit(0)
 
-    print(f"\n{len(hits)} hit(s).")
+
+def _handle_find_in(args: argparse.Namespace) -> None:
+    """Find text in one story file, the way the reader's Find All does: every paragraph with a match."""
+    from .library.text_search import chapter_text_for_find
+    from .reader.find import Place, find_all_in_story, row_label
+    from .reader.source import ReaderSourceError, StorySource
+    from .text_find import FindError, Matcher, TimeBudget, is_empty_query
+
+    file_name, query = args.find_in
+    if is_empty_query(query):
+        print("Error: --find-in needs something to search for.", file=sys.stderr)
+        sys.exit(1)
+    path = Path(file_name).expanduser()
+    if not path.is_file():
+        print(f"Error: {path} is not a file.", file=sys.stderr)
+        sys.exit(1)
+    try:
+        matcher = Matcher(query, _find_options(args))
+    except FindError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        sys.exit(1)
+    try:
+        # As the reader's Open reader reads a file it is given.
+        source = StorySource.from_file(path)
+    except (ReaderSourceError, OSError) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        sys.exit(1)
+    texts: dict[int, str] = {}
+
+    def text_of(number: int) -> str:
+        if number not in texts:
+            texts[number] = chapter_text_for_find(source, number)
+        return texts[number]
+
+    try:
+        all_found = find_all_in_story(matcher, TimeBudget(), chapter_count=source.chapter_count(), text_of=text_of, origin=Place(1, 0))
+    except FindError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        sys.exit(1)
+    if not all_found.lines:
+        print("Not found.")
+        sys.exit(1)
+    for line in all_found.lines:
+        print(row_label(source.chapter_heading(line.chapter), text_of(line.chapter), line))
+    count = len(all_found.lines)
+    print(f"{count:,} paragraph{'s' if count != 1 else ''}.")
     sys.exit(0)
 
 
@@ -4020,51 +4123,30 @@ def _handle_doctor_restore_last() -> None:
     sys.exit(0)
 
 
-def _refresh_fulltext_for(
+def _refresh_library_search_for(
     index: "LibraryIndex",
     root: Path,
     url: str,
-    path: Path,
 ) -> None:
-    """Re-index one story into the full-text DB if the DB already exists.
+    """Read one just-updated story into the library's search index, if there is one yet.
 
-    This is best-effort: if the FTS DB hasn't been built yet (user
-    never ran ``--populate-search``) we skip silently — the update
-    path shouldn't force a full bootstrap on them. If the DB does
-    exist, we keep it in sync so the next ``--library-search`` sees
-    the newly-downloaded chapters without requiring a rebuild.
+    Best effort, and only a head start: the next search finds every new or changed file before it searches anyway. Without an index yet (nobody has searched the library) nothing is made here: the first search builds it.
     """
     try:
-        from .library import FullTextIndex, default_search_db_path
-        from .updater import read_chapters
+        from .library.text_search import LibraryStory, StoryTextIndex, default_db_path
+        from .sites import canonical_url
     except ImportError:
         return
-    db_path = default_search_db_path()
-    if not db_path.exists():
+    if not default_db_path().exists():
         return
     entry = index.lookup_by_url(root, url) if hasattr(index, "lookup_by_url") else None
-    try:
-        chapters = read_chapters(path)
-    except Exception:
-        logger.debug(
-            "fulltext refresh skipped for %s: cannot read chapters",
-            url, exc_info=True,
-        )
+    if entry is None:
         return
     try:
-        with FullTextIndex(db_path) as fti:
-            fti.index_story(
-                root=str(root),
-                url=url,
-                relpath=(entry or {}).get("relpath") or "",
-                title=(entry or {}).get("title") or "",
-                author=(entry or {}).get("author") or "",
-                chapters=chapters,
-            )
+        with StoryTextIndex(default_db_path()) as search_index:
+            search_index.refresh_story(LibraryStory(str(root), canonical_url(url) or url, entry))
     except Exception:
-        logger.debug(
-            "fulltext refresh failed for %s", url, exc_info=True,
-        )
+        logger.debug("library search refresh failed for %s", url, exc_info=True)
 
 
 def _handle_update_library(args: argparse.Namespace) -> None:
@@ -4204,7 +4286,7 @@ def _handle_update_library(args: argparse.Namespace) -> None:
                 idx_local = LibraryIndex.load()
                 if store_hashes(idx_local, root_resolved, url, hashes):
                     idx_local.save()
-                _refresh_fulltext_for(idx_local, root_resolved, url, path)
+                _refresh_library_search_for(idx_local, root_resolved, url)
             except (OSError, ValueError):
                 logger.debug(
                     "chapter-hash write skipped for %s", url,
@@ -4679,13 +4761,15 @@ def _build_parser() -> argparse.ArgumentParser:
         "--library-search",
         metavar="QUERY",
         help=(
-            "Full-text search across indexed chapter content (not "
-            "just metadata). Uses SQLite FTS5 syntax: bare terms are "
-            "AND-joined, and prefix wildcards (dragon*), NEAR(a b), "
-            "and boolean operators (OR / AND / NOT) work. Requires "
-            "--populate-search DIR to have been run at least once. "
-            "Stories downloaded via direct URL (not --update-library) "
-            "land in the text index on the next --populate-search run."
+            "Find QUERY in the text of every story in the library, the "
+            "way the reader's Find does: the text exactly as typed, in "
+            "any case (see --match-case, --whole-word and --regex). "
+            "Lists each story with a match, most matches first, with "
+            "its first few paragraphs with a match. The first search "
+            "reads every story, which takes a while on a big library; "
+            "after that only new and changed stories are read. The old "
+            "search syntax (OR, AND, NOT, NEAR, dragon*, quotes) no "
+            "longer applies. --library-dir searches one library."
         ),
     )
     parser.add_argument(
@@ -4694,18 +4778,51 @@ def _build_parser() -> argparse.ArgumentParser:
         default=50,
         metavar="N",
         help=(
-            "With --library-search: cap the number of hits returned "
-            "(default: 50, ranked by FTS5 BM25 relevance)."
+            "With --library-search: show at most the N stories with "
+            "the most matches (default: 50)."
         ),
     )
     parser.add_argument(
         "--populate-search",
         metavar="DIR",
         help=(
-            "Build or rebuild the full-text search index for DIR's "
-            "library by re-parsing each story's EPUB/HTML body. "
-            "Bootstrap step before --library-search; subsequent "
-            "downloads refresh affected entries automatically."
+            "Read every story in DIR's library into the library's "
+            "search index again, and list the ones that can't be read. "
+            "Searches keep the index up to date on their own; this is "
+            "for when something about it seems wrong."
+        ),
+    )
+    parser.add_argument(
+        "--find-in",
+        nargs=2,
+        metavar=("FILE", "QUERY"),
+        help=(
+            "Find QUERY in one story file, as the reader's Find All "
+            "does: prints every paragraph with a match, after its "
+            "chapter's heading, then how many."
+        ),
+    )
+    parser.add_argument(
+        "--match-case",
+        action="store_true",
+        help="With --library-search or --find-in: find only text in the same case.",
+    )
+    parser.add_argument(
+        "--whole-word",
+        action="store_true",
+        help=(
+            "With --library-search or --find-in: find only whole "
+            "words, with no letter, digit or underscore just before "
+            "or after."
+        ),
+    )
+    parser.add_argument(
+        "--regex",
+        action="store_true",
+        help=(
+            "With --library-search or --find-in: QUERY is a regular "
+            "expression. ^ and $ match at the start and end of each "
+            "paragraph."
         ),
     )
     parser.add_argument(
@@ -6691,6 +6808,9 @@ _MODIFIERS_AND_THEIR_COMMANDS = (
     ("force_rehash", "--force-rehash", "--populate-hashes DIR"),
     ("mirrors_metadata_only", "--mirrors-metadata-only", "--find-mirrors"),
     ("library_dir", "--library-dir", "--library-find, --library-search, --list-abandoned or --revive-abandoned"),
+    ("match_case", "--match-case", "--library-search or --find-in"),
+    ("whole_word", "--whole-word", "--library-search or --find-in"),
+    ("regex", "--regex", "--library-search or --find-in"),
     ("dry_run", "--dry-run", "-U DIR or --update-library DIR"),
 )
 
@@ -6810,6 +6930,9 @@ def main(argv: list[str] | None = None) -> None:
         return
     if args.populate_search:
         _handle_populate_search(args)
+        return
+    if args.find_in:
+        _handle_find_in(args)
         return
     if args.find_mirrors is not None:
         _handle_find_mirrors(args)

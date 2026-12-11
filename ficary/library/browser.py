@@ -56,6 +56,7 @@ from ..gui_layout import fit_to_contents
 from .. import prefs as _prefs
 from ..gui_help import is_own_destroy, set_help
 from ..author_favourites import site_of
+from ..reader.source import READER_SUFFIXES
 from .scanner import IMPORT_EXISTING_FOLDER, LIBRARY_FOLDER_MENU_PATH
 
 logger = logging.getLogger(__name__)
@@ -105,11 +106,6 @@ applied. Filtering rebuilds the list; a person typing a word does not
 need one rebuild per letter, and with a screen reader attached each
 rebuild is work the reader has to observe too."""
 
-
-READER_SUFFIXES = (".epub", ".html", ".htm", ".txt")
-"""The file types the reader opens: every kind the library lists. The
-reader works out the chapters of a file from any program, text files
-included (ficary.reader.any_file)."""
 
 REEXPORT_SUFFIXES = (".epub", ".html", ".htm")
 """The file types Re-export can read back. It rebuilds a story from the

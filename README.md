@@ -458,11 +458,23 @@ Library covers both folders in one pass.
 
 - **Search your library's details** — title, author, fandom, or
   link: `ficary --library-find "time travel"`.
-- **Search the full text of every chapter you've downloaded:** run
-  `ficary --populate-search ~/Fanfic` once to build the text index,
-  then `ficary --library-search "orphanage scene"`. Wildcards
-  (`dragon*`) and AND / OR / NOT all work. Library update runs keep
-  the index fresh from then on.
+- **Search the text of every story in your library:**
+  `ficary --library-search "orphanage scene"`. It finds exactly what
+  the reader's Find would find in each story, and takes the same
+  options: `--match-case`, `--whole-word` and `--regex`. Each story
+  with a match is listed with how many it has and up to three of the
+  paragraphs they're in, the stories with the most matches first. The
+  first search reads every story into a search index, which takes a
+  while in a big library (11 to 16 minutes for 838 stories on a small
+  ARM computer); after that, each search reads only the stories that
+  are new or have changed.
+  `ficary --populate-search ~/Fanfic` reads a library in again from
+  scratch. A search is found as typed, or as a regular expression
+  with `--regex`; wildcards (`dragon*`) and AND / OR / NOT aren't
+  special any more.
+- **Search one story file:** `ficary --find-in story.epub "the
+  dragon"` lists every paragraph with a match, as the reader's Find
+  All does.
 - **Find duplicate copies of the same story from different sites**
   (the same fic on FanFiction.net and AO3, say):
   `ficary --find-mirrors ~/Fanfic`. It only flags a pair when at

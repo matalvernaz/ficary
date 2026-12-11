@@ -18,7 +18,7 @@ if not os.environ.get("DISPLAY"):
 
 from ficary.find_settings import FindSettings, load_find_history, load_find_settings, remember_search  # noqa: E402
 from ficary.reader.find_dialog import FindAllDialog, FindDialog  # noqa: E402
-from ficary.text_find import FindOptions  # noqa: E402
+from ficary.text_find import LONGEST_SEARCH, FindOptions  # noqa: E402
 
 from .test_reader_continuous import EMOJI, a_story, fifty_thousand, recorded_voice, start_the_voice  # noqa: E402,F401
 from .test_reader_tab import choose, cursor_on, main, showing  # noqa: E402,F401
@@ -305,6 +305,44 @@ def test_find_next_with_nothing_typed_asks_for_something(main, monkeypatch):
     find(main)
     assert seen == {"open": True, "said": "Type what to find first."}
     assert main.current_search is None
+
+
+@pytest.mark.parametrize("button", ["find_next_button", "find_all_button"])
+def test_a_search_longer_than_find_takes_is_refused_before_anything_is_kept(main, monkeypatch, button):
+    reader = open_dragons(main, key=f"find:too-long:{button}")
+    before = {}
+    seen = {}
+
+    def note_what_the_first_search_kept(dialog):
+        before.update(search=main.current_search, history=load_find_history(reader.prefs), settings=load_find_settings(reader.prefs))
+
+    def refused(dialog):
+        note_what_the_first_search_kept(dialog)
+        # A choice changed too, which a search that was made would save.
+        dialog.match_case.SetValue(True)
+        dialog.query_box.SetValue("a" * (LONGEST_SEARCH + 1))
+        click(getattr(dialog, button))
+        seen.update(
+            open=dialog.IsModal(), said=main.said[-1],
+            search=main.current_search, history=load_find_history(reader.prefs), settings=load_find_settings(reader.prefs),
+        )
+
+    answer(monkeypatch, FindDialog, find_next_for("dragon"), refused)
+    find(main)
+    find(main)
+    assert before["history"] == ["dragon"]
+    assert before["search"] is not None and before["search"].query == "dragon"
+    assert seen == {
+        "open": True,
+        "said": f"That search is {LONGEST_SEARCH + 1:,} characters long, and Find takes up to {LONGEST_SEARCH:,}.",
+        "search": before["search"],
+        "history": ["dragon"],
+        "settings": before["settings"],
+    }
+    # Closed with Cancel, the dialog's choices are kept, as they always are (Paperback's way); the history and F3's search stay as they were.
+    assert main.current_search == before["search"]
+    assert load_find_history(reader.prefs) == ["dragon"]
+    assert load_find_settings(reader.prefs).options.match_case
 
 
 def test_find_chosen_from_another_tab_shows_the_reader_tab_first(main, monkeypatch):

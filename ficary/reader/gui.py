@@ -32,7 +32,7 @@ from ..audio.events import Event, ReaderEvent
 from ..find_settings import load_find_history, load_find_settings, remember_search, save_find_settings
 from ..soundscape import library as _sc_library
 from ..soundscape.session import SoundscapeSession
-from ..text_find import FindError, Matcher, Search, TimeBudget, is_empty_query
+from ..text_find import FindError, Matcher, Search, SearchTooLong, TimeBudget, check_search_length, is_empty_query
 from ..prefs import (
     KEY_READER_AUTOADVANCE,
     KEY_READER_FONT_PT,
@@ -805,7 +805,7 @@ class ReaderPanel(wx.Panel):
 
     @contextmanager
     def _searching(self):
-        """Around a whole-story search. It runs here and holds the window up while it does, as Paperback's does, and as Matt chose over searching in the background (2026-12-09). Reading the chapters of a long story off the disk the first time takes a few seconds: 1.7 to 3.7 for the three longest stories in his library, on the homelab, where the time limit on matching doesn't count it. After that they are kept, and a search takes a fraction of a second. So the busy cursor shows, and "Searching" is said if it is still going after half a second, from a timer of its own, since nothing here gets a turn until the search is done. The timer gets its turn during a slow regular expression too, as the matching lets go of Python's lock (text_find.Matcher)."""
+        """Around a whole-story search. It runs here and holds the window up while it does, as Paperback's does, and as Matt chose over searching in the background (2026-12-09). Reading the chapters of a long story off the disk the first time takes a few seconds: 1.7 to 3.7 for the three longest stories in his library, on the homelab, where the time limit on matching doesn't count it. After that they are kept, and a search takes a fraction of a second. So the busy cursor shows, and "Searching" is said if it is still going after half a second, from a timer of its own, since nothing here gets a turn until the search is done. The timer gets its turn during a slow regular expression too, as the matching lets go of Python's lock (text_find.Matcher); setting a search up doesn't let go of it, and the limits on how long a search can be keep that short."""
         # Held while "Searching" is said, and while the search is marked done, so it is never said after what the search found: cancelling the timer doesn't stop it once it has started.
         lock = threading.Lock()
         done = []
@@ -867,9 +867,15 @@ class ReaderPanel(wx.Panel):
         self._announce(said)
 
     def _searched_for(self, query: str, settings):
-        """The search typed into the Find dialog, as F3's from now on and at the top of the history, with the dialog's choices saved; or None, after saying so, when nothing was typed."""
+        """The search typed into the Find dialog, as F3's from now on and at the top of the history, with the dialog's choices saved; or None, after saying why, with nothing saved, when nothing was typed or it is longer than Find takes."""
         if is_empty_query(query):
             self._reply("Type what to find first.")
+            return None
+        try:
+            check_search_length(query, settings.options)
+        except SearchTooLong as error:
+            # Before anything is kept: a search Find won't make mustn't push one it will out of the history, or take F3's place.
+            self._reply(str(error))
             return None
         save_find_settings(self.prefs, settings)
         remember_search(self.prefs, query)

@@ -41,7 +41,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
-from .fulltext import chapter_text
+from bs4 import BeautifulSoup
+
 from .index import LibraryIndex
 
 logger = logging.getLogger(__name__)
@@ -86,6 +87,27 @@ empty-title guard dropped them, and the feature quietly missed
 every non-Latin fanfic in the library."""
 
 _WS_RE = re.compile(r"\s+")
+
+
+def chapter_text(chapter_html: str | None) -> str:
+    """Return plain text extracted from an HTML chapter body.
+
+    Uses a newline separator so paragraph boundaries don't run
+    together, then collapses runs of whitespace. Returns ``""`` for
+    ``None`` / empty input so the caller can compare an empty chapter
+    without a branch.
+
+    Uses ``lxml`` to match the parser the rest of ficary uses
+    (exporters, scrapers, hash extractor). It lived in the old
+    full-text index module, library/fulltext.py, until the library's
+    search came to read stories the way the reader does; the mirror
+    check is the one thing still using it.
+    """
+    if not chapter_html:
+        return ""
+    soup = BeautifulSoup(chapter_html, "lxml")
+    raw = soup.get_text(separator="\n")
+    return _WS_RE.sub(" ", raw).strip()
 
 
 def _strip_accents(s: str) -> str:
@@ -146,7 +168,7 @@ def first_chapter_tokens(file_path: Path) -> set[str] | None:
     cheaply.
 
     Uses :func:`ficary.updater.read_chapters` to parse the file, then
-    :func:`ficary.library.fulltext.chapter_text` to strip HTML. Short
+    :func:`chapter_text` to strip HTML. Short
     first chapters return ``None`` (see ``MIN_FIRST_CHAPTER_TOKENS``)
     so the caller can ignore them in the signal tally rather than
     passing a noisy small-set Jaccard value through.
