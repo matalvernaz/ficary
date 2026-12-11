@@ -65,6 +65,14 @@ ADULT_FICTION_ADAPTERS = frozenset({
 })
 
 
+def story_is_adult(entry: dict, root_is_adult: bool) -> bool:
+    """Whether the library counts a story as adult, hidden until Show adult is ticked: its own mark when it has one (Mark Adult or Mark Not Adult on its menu), else whether it is in the separate adult library (``root_is_adult``) or from a site whose stories all are. The story list and Find in stories both go by this."""
+    override = entry.get("adult")
+    if override is not None:
+        return bool(override)
+    return root_is_adult or (entry.get("adapter") or "") in ADULT_FICTION_ADAPTERS
+
+
 # `/` is included so a title or author containing a slash can't
 # hijack the template's path structure. We strip it before substitution
 # then split on `/` to recover the template-intended separators.

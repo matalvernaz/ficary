@@ -79,8 +79,37 @@
   is while it is there; it can be deleted, with any
   library-search.db-wal and library-search.db-shm beside it, while no
   copy of Ficary is open.
-* Ctrl+F, F3 and Shift+F3 are the reader's only while the Reader tab
-  shows.
+
+**Find in stories, on the Library tab**
+
+* Library > Find in Stories, Ctrl+F on the Library tab, looks for words
+  in the text of every story in the library, with the reader's Find
+  options: Match case, Match whole word and Use regular expressions.
+  Each story with a match is listed with how many matches it has and
+  the words around the first one, the stories with the most matches
+  first.
+* Enter or Open opens the story in the reader at its first match and
+  says the paragraph it is in. The search carries over, so F3 goes on
+  to the next match in that story. Closing the story goes back to the
+  Library tab, and Ctrl+F there shows the same results again, on the
+  story last opened.
+* The first search reads every story into the search, which takes
+  several minutes on a big library. The window can be closed while it
+  does: the search carries on, the status bar says how far it has got,
+  and when it ends a line in the status pane says how it went, which
+  the screen reader says too. Stop ends a search, and the stories read
+  so far stay read for the next one.
+* After that the search keeps itself up to date: stories downloaded or
+  updated go into it as they are saved, and each search first reads
+  any story that is new or has changed.
+* Adult stories are listed only while Show adult is ticked, and the
+  window has the same tick. While it isn't, the window says how many
+  adult stories also match.
+* A story that has changed since the search opens at the first match it
+  has now, or says it has none.
+* Ctrl+F is Find in Stories on the Library tab and the reader's Find on
+  the Reader tab. F3 and Shift+F3 are the reader's only while the
+  Reader tab shows.
 
 ## 2.24.0 — 2026-12-07
 

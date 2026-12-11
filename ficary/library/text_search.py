@@ -105,7 +105,10 @@ STORIES_WAITING_PER_WORKER = 2
 """How many stories' text, read and not yet matched, may wait for each thread. More would only hold more text in memory."""
 
 BUSY_WAIT_MILLISECONDS = 5000
-"""How long SQLite waits for another copy of Ficary's change to the index to finish before saying the index is busy."""
+"""How long SQLite waits for another copy of Ficary's change to the index to finish before saying the index is busy. A stop isn't seen while it waits (SQLite asks nothing then), so it can take this long more."""
+
+PROGRESS_STEPS = 10000
+"""While a statement runs for a search or the reading before it that can be stopped, SQLite asks whether it has been, every this many of its steps (about a millisecond's work), and a yes interrupts the statement. ROLLBACK takes a handful of steps, so it is never interrupted itself."""
 
 UNTITLED = "(untitled)"
 """A library story's title when its entry has none: what the Library tab lists, and gives the reader."""
@@ -260,6 +263,8 @@ class StoryMatches:
     """How many matches, counted to COUNT_LIMIT."""
     first: Found
     """The first match in the story, in the reader's terms: what Find Next finds from the start of the story."""
+    first_label: str
+    """The words for the first match, as a row of the reader's Find All shows a match: its chapter's heading, then the words around it. A match of nothing but line breaks and spaces has no paragraph, and no row in Find All: "blank line" after the heading."""
     rows: tuple[FoundRow, ...]
     """The first ROWS_PER_STORY rows of the story's Find All."""
 
@@ -315,8 +320,8 @@ def reset_damaged_index(path: Path) -> None:
         connection.close()
 
 
-def using_index(work: Callable[["StoryTextIndex"], _T], path: Optional[Path] = None) -> _T:
-    """Run ``work`` with the index at ``path`` (the usual place when None) open, and close it after. When SQLite finds the file damaged, the index is emptied in place and ``work`` run once more, which reads the library's stories again; where this Python can't do that, SearchIndexDamaged says how to."""
+def using_index(work: Callable[["StoryTextIndex"], _T], path: Optional[Path] = None, *, cancelled: Optional[Callable[[], bool]] = None) -> _T:
+    """Run ``work`` with the index at ``path`` (the usual place when None) open, and close it after. When SQLite finds the file damaged, the index is emptied in place and ``work`` run once more, which reads the library's stories again; where this Python can't do that, SearchIndexDamaged says how to. ``cancelled()`` is asked before the index is emptied and again before ``work`` runs once more: a search stopped meanwhile, or a Ficary closing, leaves the file as it is (SearchCancelled)."""
     path = Path(path) if path is not None else default_db_path()
     for attempt in (1, 2):
         try:
@@ -330,8 +335,12 @@ def using_index(work: Callable[["StoryTextIndex"], _T], path: Optional[Path] = N
                     f"The library's search index, {path}, was damaged, and was still damaged after Ficary emptied it to build it again. "
                     "Close every copy of Ficary, delete that file, and search again."
                 ) from None
+            if cancelled is not None and cancelled():
+                raise SearchCancelled() from None
             logger.warning("The library's search index at %s is damaged; emptying it to build it again.", path)
             reset_damaged_index(path)
+            if cancelled is not None and cancelled():
+                raise SearchCancelled() from None
     raise AssertionError("not reached")
 
 
@@ -454,18 +463,28 @@ _SCRATCH_TABLES = (
 class StoryTextIndex:
     """The library's story text, open. ``using_index`` opens one and deals with a damaged file; open one directly only where a damaged file should simply be reported.
 
-    One connection, used by one thread at a time (any thread: it is opened with check_same_thread=False). Other copies of Ficary may use the same file at the same time: every change is one transaction, a search reads one snapshot, and SQLite waits up to BUSY_WAIT_MILLISECONDS for another copy's change to finish before saying the index is busy."""
+    One connection, used by one thread at a time (any thread: it is opened with check_same_thread=False). Other copies of Ficary may use the same file at the same time: every change is one transaction, a search reads one snapshot, and SQLite waits up to BUSY_WAIT_MILLISECONDS for another copy's change to finish before saying the index is busy.
 
-    def __init__(self, path: Optional[Path] = None):
+    ``create=False`` opens only a file that is there, never making one (SearchIndexError when there is none): for keeping an index up to date as stories download, which mustn't make one nobody has searched with, nor one deleted by hand a moment before."""
+
+    def __init__(self, path: Optional[Path] = None, *, create: bool = True):
         self.path = Path(path) if path is not None else default_db_path()
         self._connection: Optional[sqlite3.Connection] = None
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-        except OSError as error:
-            raise SearchIndexError(f"The library's search index can't be made at {self.path}: {error.strerror or error}.") from error
+        if create:
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+            except OSError as error:
+                raise SearchIndexError(f"The library's search index can't be made at {self.path}: {error.strerror or error}.") from error
         try:
             with self._sqlite_errors():
-                self._connection = sqlite3.connect(str(self.path), isolation_level=None, check_same_thread=False, timeout=BUSY_WAIT_MILLISECONDS / 1000)
+                if create:
+                    self._connection = sqlite3.connect(str(self.path), isolation_level=None, check_same_thread=False, timeout=BUSY_WAIT_MILLISECONDS / 1000)
+                else:
+                    # SQLite's read-write mode, which opens the file only if it is there.
+                    self._connection = sqlite3.connect(
+                        self.path.absolute().as_uri() + "?mode=rw", uri=True,
+                        isolation_level=None, check_same_thread=False, timeout=BUSY_WAIT_MILLISECONDS / 1000,
+                    )
                 self._connection.execute(f"PRAGMA busy_timeout = {int(BUSY_WAIT_MILLISECONDS)}")
                 self._connection.execute("PRAGMA journal_mode = WAL")
                 self._connection.execute("PRAGMA synchronous = NORMAL")
@@ -528,12 +547,20 @@ class StoryTextIndex:
         return found == _META
 
     @contextmanager
-    def _sqlite_errors(self) -> Iterator[None]:
-        """SQLite's errors as SearchIndexError, in words for the person searching."""
+    def _sqlite_errors(self, cancelled: Optional[Callable[[], bool]] = None) -> Iterator[None]:
+        """SQLite's errors as SearchIndexError, in words for the person searching. With ``cancelled``, SQLite asks it every PROGRESS_STEPS steps of any statement run meanwhile, and a yes interrupts the statement, which comes out as SearchCancelled. An interrupted change is rolled back whole (SQLite rolls back a transaction whose INSERT, UPDATE or DELETE it interrupts; _WriteTransaction any other); what was stored before is kept."""
+        connection = self._connection
+        if cancelled is not None:
+            connection.set_progress_handler(lambda: 1 if cancelled() else 0, PROGRESS_STEPS)
         try:
             yield
         except sqlite3.Error as error:
+            if cancelled is not None and _error_name(error) == "SQLITE_INTERRUPT" and cancelled():
+                raise SearchCancelled() from error
             raise _index_error(error, self.path) from error
+        finally:
+            if cancelled is not None:
+                connection.set_progress_handler(None, 0)
 
     def _write(self) -> "_WriteTransaction":
         return _WriteTransaction(self._connection)
@@ -551,7 +578,7 @@ class StoryTextIndex:
     ) -> UpdateReport:
         """Make the index hold what the libraries ``roots`` (every library ``library_index`` lists when None) have now, reading only what is new or has changed: a story it hasn't got, a file of another size or kind, or read with another title; a file of the same size somewhere else or with another time is read again only when its SHA-256 differs; a file that couldn't be read from disk last time, before its SHA-256 was taken, is read again. Stories gone from the library, or whose files are gone, are taken out; with every library asked for, so are libraries the library index no longer lists. A library whose folder isn't there is left as it is. ``force`` reads every story again.
 
-        ``progress(done, total, read)`` is called before each story and once at the end; ``cancelled()`` is asked before each story, and SearchCancelled raised when it says so. What was read before then is kept."""
+        ``progress(done, total, read)`` is called before each story and once at the end; ``cancelled()`` is asked before each story, and by SQLite while a statement runs, and SearchCancelled raised when it says so. What was read before then is kept."""
         every_library = roots is None
         asked_for = [str(root) for root in (library_index.library_roots() if every_library else roots)]
         report = UpdateReport()
@@ -562,7 +589,7 @@ class StoryTextIndex:
                 report.missing_libraries.append(root)
         stories = library_stories(library_index, report.roots)
         report.stories = len(stories)
-        with self._sqlite_errors():
+        with self._sqlite_errors(cancelled):
             known = self._rows(None if every_library else asked_for)
             wanted = {(story.root, story.url) for story in stories}
             kept_as_they_are = set(report.missing_libraries)
@@ -791,9 +818,9 @@ class StoryTextIndex:
         progress: Optional[Callable[[int, int], None]] = None,
         cancelled: Optional[Callable[[], bool]] = None,
     ) -> list[StoryMatches]:
-        """Every story in the libraries ``roots`` with a match for ``search``: most matches first, then by title. Bring the index up to date first (``bring_up_to_date``); its report's ``roots`` are the ones to search. Titles and authors are ``library_index``'s.
+        """Every story in the libraries ``roots`` with a match for ``search``: most matches first, then by title. Bring the index up to date first (``bring_up_to_date``); its report's ``roots`` are the ones to search. Titles and authors are ``library_index``'s, and a story it doesn't list isn't searched: another copy of Ficary, or a download, put it in the index after ``library_index`` was read, and there is no title or author to show for it, nor anything to say whether it is an adult story. The next search, with the library index read again, finds it.
 
-        Raises SearchTooLong for a search longer than Find takes, BadPattern for a regular expression Find can't use, TookTooLong (worded for the library) when matching runs out of its time in a story, and SearchCancelled when ``cancelled()`` says so. ``progress(done, total)`` is called as stories are matched."""
+        Raises SearchTooLong for a search longer than Find takes, BadPattern for a regular expression Find can't use, TookTooLong (worded for the library) when matching runs out of its time in a story, and SearchCancelled when ``cancelled()`` says so; SQLite asks it too, while a statement runs. ``progress(done, total)`` is called as stories are matched."""
         if is_empty_query(search.query) or not roots:
             return []
         matcher = Matcher(search.query, search.options)
@@ -807,7 +834,7 @@ class StoryTextIndex:
             pending: set[Future] = set()
             done = 0
             try:
-                with self._sqlite_errors(), self._snapshot() as connection:
+                with self._sqlite_errors(cancelled), self._snapshot() as connection:
                     # Which chapters to look in, and their text, all read in one snapshot: the words looked up, the word index and the text agree with one another whatever another copy of Ficary writes meanwhile.
                     plan = _plan_for(connection, search)
                     if cancelled is not None and cancelled():
@@ -815,18 +842,20 @@ class StoryTextIndex:
                     plan = self._fill_candidates(connection, plan)
                     stories = self._stories_to_search(connection, plan, roots)
                     total = len(stories)
-                    for story_id, root, url, relpath, title_hint in stories:
+                    for story_id, root, url, relpath, _title_hint in stories:
                         if cancelled is not None and cancelled():
                             raise SearchCancelled()
+                        listed = entries.get((root, url))
+                        if listed is None:
+                            done += 1
+                            continue
                         chapters = self._chapters_to_search(connection, plan, story_id)
                         if not chapters:
                             done += 1
                             continue
-                        listed = entries.get((root, url))
                         work = _StoryWork(
                             root=root, url=url, relpath=relpath,
-                            title=listed.title if listed is not None else title_hint,
-                            author=listed.author if listed is not None else "",
+                            title=listed.title, author=listed.author,
                             chapters=chapters,
                         )
                         while len(pending) >= worker_count * STORIES_WAITING_PER_WORKER:
@@ -934,11 +963,16 @@ class _WriteTransaction:
 
 
 def _roll_back(connection: sqlite3.Connection) -> None:
-    try:
-        if connection.in_transaction:
-            connection.execute("ROLLBACK")
-    except sqlite3.Error:
-        pass
+    for attempt in (1, 2):
+        try:
+            if connection.in_transaction:
+                connection.execute("ROLLBACK")
+            return
+        except sqlite3.Error as error:
+            if attempt == 2 or _error_name(error) != "SQLITE_INTERRUPT":
+                return
+            # Stopped (StoryTextIndex._sqlite_errors) and the ROLLBACK itself interrupted, which PROGRESS_STEPS should never let happen: a transaction left open would refuse every later one, so it is rolled back without the asking. The stop is on its way out already.
+            connection.set_progress_handler(None, 0)
 
 
 # ── what the word index lets through ─────────────────────────────
@@ -1266,6 +1300,7 @@ def _match_story(matcher: Matcher, work: _StoryWork, stop: threading.Event) -> O
     budget = TimeBudget(STORY_TIME_LIMIT_SECONDS)
     count = 0
     first: Optional[Found] = None
+    first_label = ""
     rows: list[FoundRow] = []
     for number, stored_heading, stored_text in work.chapters:
         if stop.is_set():
@@ -1279,6 +1314,7 @@ def _match_story(matcher: Matcher, work: _StoryWork, stop: threading.Event) -> O
             for start, end in spans:
                 if first is None:
                     first = Found(number, start, end)
+                    first_label = _label_for(heading, text, number, start, end)
                 if count < COUNT_LIMIT:
                     count += 1
                 if len(rows) < ROWS_PER_STORY and start > row_paragraph_end:
@@ -1296,8 +1332,16 @@ def _match_story(matcher: Matcher, work: _StoryWork, stop: threading.Event) -> O
         return None
     return StoryMatches(
         root=work.root, url=work.url, relpath=work.relpath, title=work.title, author=work.author,
-        count=count, first=first, rows=tuple(rows),
+        count=count, first=first, first_label=first_label, rows=tuple(rows),
     )
+
+
+def _label_for(heading: str, text: str, number: int, start: int, end: int) -> str:
+    """The words for the match from ``start`` to ``end`` in chapter ``number``: the row Find All shows for its paragraph, or, for a match of nothing but line breaks and spaces, which is in no paragraph, the heading and "blank line"."""
+    paragraph = owning_line(text, start, end)
+    if paragraph is None:
+        return f"{heading}: blank line"
+    return row_label(heading, text, FoundLine(number, paragraph[0], paragraph[1], start, end))
 
 
 # ── reading and storing text ─────────────────────────────────────
@@ -1392,6 +1436,7 @@ _NAMES_BY_MESSAGE = (
     ("unable to open database file", "SQLITE_CANTOPEN"),
     ("disk i/o error", "SQLITE_IOERR"),
     ("access permission denied", "SQLITE_PERM"),
+    ("interrupted", "SQLITE_INTERRUPT"),
 )
 
 

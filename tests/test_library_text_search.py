@@ -12,6 +12,7 @@ import random
 import re
 import shutil
 import sqlite3
+import threading
 import time
 from contextlib import closing
 from pathlib import Path
@@ -787,6 +788,224 @@ def test_a_search_cancelled_while_it_is_planned_doesnt_go_on_to_ask_the_word_ind
         with pytest.raises(text_search.SearchCancelled):
             index.search(Search("dragon"), library_index, report.roots, cancelled=lambda: True)
     assert asked == []
+
+
+SLOW_STATEMENT = "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 3000000) SELECT count(*) FROM n"
+"""Some millions of SQLite's steps, as a big word index search can take."""
+
+
+def test_a_stop_while_the_word_index_is_asked_interrupts_what_it_is_doing(tmp_path, monkeypatch):
+    root = _root(tmp_path)
+    _write(root, "story.txt", _story_file("A dragon."))
+    _add(root, URL, "story.txt")
+    library_index = LibraryIndex.load()
+    stopped = threading.Event()
+    finished = []
+    progress = []
+    real = StoryTextIndex._fill_candidates
+
+    def slow_candidates(connection, plan):
+        plan = real(connection, plan)
+        stopped.set()
+        connection.execute(SLOW_STATEMENT).fetchone()
+        finished.append(True)
+        return plan
+
+    monkeypatch.setattr(StoryTextIndex, "_fill_candidates", staticmethod(slow_candidates))
+    with StoryTextIndex() as index:
+        report = index.bring_up_to_date(library_index)
+        with pytest.raises(text_search.SearchCancelled):
+            index.search(Search("dragon"), library_index, report.roots, cancelled=stopped.is_set, progress=lambda done, total: progress.append(done))
+        assert finished == []
+        assert progress == []
+        assert not index._connection.in_transaction
+        # SQLite no longer asks: the next search, not stopped, runs to the end on the same connection.
+        monkeypatch.setattr(StoryTextIndex, "_fill_candidates", staticmethod(real))
+        assert _urls(index.search(Search("dragon"), library_index, report.roots)) == [URL]
+
+
+def _word_count(word: str) -> int:
+    with closing(sqlite3.connect(default_db_path())) as connection:
+        chapters = connection.execute("SELECT count(*) FROM words WHERE words MATCH ?", (f'"{word}"',)).fetchone()[0]
+        listed = connection.execute("SELECT count(*) FROM terms WHERE term = ?", (word,)).fetchone()[0]
+    return chapters + listed
+
+
+def test_a_stop_while_a_story_is_stored_keeps_the_stories_stored_before_and_nothing_of_that_one(tmp_path, monkeypatch):
+    root = _root(tmp_path)
+    words = " ".join(f"word{number}" for number in range(400))
+    texts = ["An amber dragon.", f"A basalt dragon, and {words}.", "A cobalt dragon."]
+    urls = []
+    for number, text in enumerate(texts):
+        _write(root, f"s{number}.txt", _story_file(text))
+        urls.append(f"https://example.com/{number}")
+        _add(root, urls[-1], f"s{number}.txt")
+    # Asked every 500 steps: the second story's words, put in the list of words by one statement of thousands of steps at the end of its write, are where the stop lands, after everything else of it was written.
+    monkeypatch.setattr(text_search, "PROGRESS_STEPS", 500)
+    stopped = threading.Event()
+    statements: list[str] = []
+    stored = []
+    real = StoryTextIndex._store_story
+
+    def store(self, story, read, force):
+        if story.url == urls[1]:
+            stopped.set()
+            self._connection.set_trace_callback(statements.append)
+        stored.append(story.url)
+        return real(self, story, read, force)
+
+    monkeypatch.setattr(StoryTextIndex, "_store_story", store)
+    library_index = LibraryIndex.load()
+    with StoryTextIndex() as index:
+        with pytest.raises(text_search.SearchCancelled):
+            index.bring_up_to_date(library_index, cancelled=stopped.is_set)
+        index._connection.set_trace_callback(None)
+        assert stored == urls[:2]
+        assert any(statement.startswith("INSERT INTO chapters") for statement in statements)
+        assert any(statement.startswith("INSERT OR IGNORE INTO terms") for statement in statements)
+        assert not index._connection.in_transaction
+        assert _stories_kept(root) == 1
+        assert _word_count("amber") == 2
+        assert _word_count("basalt") == 0
+        assert _word_count("word123") == 0
+        with closing(sqlite3.connect(default_db_path())) as connection:
+            assert connection.execute("SELECT count(*) FROM chapters").fetchone()[0] == 1
+            connection.execute("INSERT INTO words (words) VALUES ('integrity-check')")
+        # The same index, brought up to date again with nothing to stop it: it reads only what wasn't stored.
+        monkeypatch.setattr(StoryTextIndex, "_store_story", real)
+        report = index.bring_up_to_date(library_index)
+        assert report.read == 2
+        assert _urls(index.search(Search("word123"), library_index, report.roots)) == [urls[1]]
+
+
+def test_a_stop_that_interrupts_the_rollback_too_leaves_no_transaction_open(tmp_path, monkeypatch):
+    root = _root(tmp_path)
+    urls = []
+    for number, text in enumerate(["An amber dragon.", "A basalt dragon."]):
+        _write(root, f"s{number}.txt", _story_file(text))
+        urls.append(f"https://example.com/{number}")
+        _add(root, urls[-1], f"s{number}.txt")
+    # Asked at every step: the stop lands in the first SELECT of the second story's write, which SQLite doesn't roll back by itself, and again in the ROLLBACK.
+    monkeypatch.setattr(text_search, "PROGRESS_STEPS", 1)
+    stopped = threading.Event()
+    real = StoryTextIndex._rows_for
+
+    def rows_for(self, root_key, url):
+        if url == urls[1] and self._connection.in_transaction:
+            stopped.set()
+        return real(self, root_key, url)
+
+    monkeypatch.setattr(StoryTextIndex, "_rows_for", rows_for)
+    library_index = LibraryIndex.load()
+    with StoryTextIndex() as index:
+        with pytest.raises(text_search.SearchCancelled):
+            index.bring_up_to_date(library_index, cancelled=stopped.is_set)
+        assert not index._connection.in_transaction
+        report = index.bring_up_to_date(library_index)
+    assert report.read == 1
+    assert _stories_kept(root) == 2
+
+
+def test_an_interrupted_statement_is_known_as_one_where_python_doesnt_name_sqlites_errors():
+    # Python 3.10 has no sqlite_errorname: the name comes from SQLite's message, as it is for the other errors.
+    error = sqlite3.OperationalError("interrupted")
+    assert getattr(error, "sqlite_errorname", None) is None
+    assert text_search._error_name(error) == "SQLITE_INTERRUPT"
+
+
+def test_a_story_the_library_index_given_doesnt_list_isnt_searched(tmp_path):
+    root = _root(tmp_path)
+    _write(root, "one.txt", _story_file("A dragon."))
+    _add(root, URL, "one.txt")
+    # The library index as a search read it, before another story was added to the library and read into the index (by another copy of Ficary, or as it downloaded).
+    read_before = LibraryIndex.load()
+    _write(root, "two.txt", _story_file("Another dragon."))
+    _add(root, OTHER_URL, "two.txt", title="Added Meanwhile")
+    _search("dragon")
+    with StoryTextIndex() as index:
+        found = index.search(Search("dragon"), read_before, [_key(root)])
+    assert _urls(found) == [URL]
+
+
+def test_a_first_match_in_no_paragraph_is_said_as_a_blank_line_not_as_a_later_row(tmp_path):
+    root = _root(tmp_path)
+    _write(root, "story.txt", _story_file("A dragon here."))
+    _add(root, URL, "story.txt")
+    heading = _library_story(root, URL).source().chapter_heading(1)
+    # The empty line after the heading, then the dragon: the first match is in no paragraph.
+    _report, found = _search(r"^\n|dragon", regular_expression=True)
+    [story] = found
+    assert story.first_label == f"{heading}: blank line"
+    [row] = story.rows
+    assert row.line.match_start > story.first.start
+    assert story.first_label != row.label
+    _report, found = _search("dragon")
+    [story] = found
+    assert story.first_label == story.rows[0].label == f"{heading}: A dragon here."
+
+
+def test_an_index_opened_only_if_it_is_there_is_never_made(tmp_path):
+    # A folder name with characters a file address writes otherwise.
+    path = tmp_path / "a b#c%d&e'f" / "library-find.db"
+    with pytest.raises(SearchIndexError):
+        StoryTextIndex(path, create=False)
+    assert not path.exists()
+    assert not path.parent.exists()
+    StoryTextIndex(path).close()
+    with StoryTextIndex(path, create=False) as index:
+        assert index._connection.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone() == (SCHEMA_VERSION,)
+
+
+class _SaysItIsThere(type(Path())):
+    """A path that says it is there whether or not it is: the index deleted between a look at it and its opening."""
+
+    def exists(self, *args, **kwargs) -> bool:
+        return True
+
+
+def test_a_downloaded_story_doesnt_make_the_index_again_when_it_was_deleted_a_moment_before(tmp_path, monkeypatch):
+    from ficary.cli import _refresh_library_search_for
+
+    root = _root(tmp_path)
+    _write(root, "story.txt", _story_file("A dragon."))
+    _add(root, URL, "story.txt")
+    gone = default_db_path()
+    assert not gone.exists()
+    monkeypatch.setattr(text_search, "default_db_path", lambda: _SaysItIsThere(gone))
+    _refresh_library_search_for(LibraryIndex.load(), root.resolve(), URL)
+    assert not os.path.exists(gone)
+
+
+@pytest.mark.skipif(not text_search.can_reset_damaged_index(), reason="SQLite's reset needs Python 3.12")
+def test_a_stopped_search_never_empties_a_damaged_index(tmp_path):
+    path = default_db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"not a database at all " * 200)
+    before = path.read_bytes()
+    ran = []
+    with pytest.raises(text_search.SearchCancelled):
+        using_index(ran.append, cancelled=lambda: True)
+    assert path.read_bytes() == before
+    assert ran == []
+
+
+@pytest.mark.skipif(not text_search.can_reset_damaged_index(), reason="SQLite's reset needs Python 3.12")
+def test_a_search_stopped_while_a_damaged_index_is_emptied_doesnt_go_on_to_read_the_library(tmp_path):
+    path = default_db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"not a database at all " * 200)
+    asked = []
+    ran = []
+
+    def cancelled() -> bool:
+        # Not before the emptying, and stopped by the time it is done.
+        asked.append(True)
+        return len(asked) > 1
+
+    with pytest.raises(text_search.SearchCancelled):
+        using_index(ran.append, cancelled=cancelled)
+    assert len(asked) == 2
+    assert ran == []
 
 
 # ── keeping current ──────────────────────────────────────────────

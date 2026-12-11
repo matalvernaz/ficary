@@ -316,6 +316,38 @@ def open_in_default_program(path: Path) -> None:
     subprocess.Popen(["xdg-open", str(path)])
 
 
+def story_file_or_say_why(parent: wx.Window, abs_path: str) -> Optional[Path]:
+    """The story's file at ``abs_path`` when it is on disk; otherwise None, after a box in front of ``parent`` saying why. The story list and Find in stories ask this before opening a story."""
+    if not abs_path:
+        wx.MessageBox(
+            "This entry has no file path on record (index-only).",
+            BOX_TITLE, wx.OK | wx.ICON_WARNING, parent,
+        )
+        return None
+    path = Path(abs_path)
+    if not path.exists():
+        wx.MessageBox(
+            f"The file is no longer on disk:\n\n{path}\n\n"
+            "Library > Rescan Library Folders takes it off the list.",
+            BOX_TITLE, wx.OK | wx.ICON_WARNING, parent,
+        )
+        return None
+    return path
+
+
+def open_story_in_reader(main, path: Path, *, url: str, title: str, author: str, reply: Callable[[str], None]):
+    """Open the story file ``path`` on the main window's Reader tab, with the title and author the story list has for it. Returns the reader's tab, or None after saying why it couldn't be opened (``reply`` for a kind of file the reader doesn't open; the main window says the rest)."""
+    # The library lists only kinds the reader opens, so this answers
+    # only a file whose name the list doesn't expect.
+    if path.suffix.lower() not in READER_SUFFIXES:
+        reply(
+            f"The reader opens EPUB books, web pages and text files; "
+            f"this is a {path.suffix or 'file without a type'}."
+        )
+        return None
+    return main._open_reader_for_file(str(path), url=url, title=title, author=author)
+
+
 def show_in_file_manager(path: Path) -> "Optional[subprocess.Popen]":
     """Ask the system's file manager for the folder ``path`` is in, with
     the file itself picked out where it can be asked for that. Raises
@@ -617,7 +649,7 @@ class LibraryPanel(wx.Panel):
         instead of sorting them again, for a reload while a library update
         is still running (see ``refresh_soon``)."""
         from .index import LibraryIndex
-        from .template import ADULT_FICTION_ADAPTERS
+        from .template import story_is_adult
 
         previous_rows = self._rows
         self._rows = []
@@ -640,19 +672,12 @@ class LibraryPanel(wx.Panel):
                 adult_root is not None and root_resolved == adult_root
             )
             for url, entry in idx.stories_in(root):
-                adapter = entry.get("adapter") or ""
                 fandoms = entry.get("fandoms") or []
                 rel = entry.get("relpath") or ""
-                # An explicit per-story ``adult`` override (True/False)
-                # wins over the site/folder-derived guess; only fall back
-                # to the guess when no override has been set.
                 override = entry.get("adult")
-                derived_adult = (
-                    root_is_adult or adapter in ADULT_FICTION_ADAPTERS
-                )
-                is_adult = (
-                    bool(override) if override is not None else derived_adult
-                )
+                # The story's own mark (True/False) wins over the site and
+                # folder; Find in stories goes by the same rule.
+                is_adult = story_is_adult(entry, root_is_adult)
                 self._rows.append(_Row(
                     url=url,
                     title=entry.get("title") or "(untitled)",
@@ -1517,37 +1542,15 @@ class LibraryPanel(wx.Panel):
 
     def _require_file(self, row: _Row) -> Optional[Path]:
         """Return the story's existing Path, or warn and return None."""
-        if not row.abs_path:
-            wx.MessageBox(
-                "This entry has no file path on record (index-only).",
-                BOX_TITLE, wx.OK | wx.ICON_WARNING, self,
-            )
-            return None
-        path = Path(row.abs_path)
-        if not path.exists():
-            wx.MessageBox(
-                f"The file is no longer on disk:\n\n{path}\n\n"
-                "Library > Rescan Library Folders takes it off the list.",
-                BOX_TITLE, wx.OK | wx.ICON_WARNING, self,
-            )
-            return None
-        return path
+        return story_file_or_say_why(self, row.abs_path)
 
-    def _open_story(self, row: _Row) -> None:
-        """Open ``row`` in the built-in reader, or say why it can't be."""
+    def _open_story(self, row: _Row):
+        """Open ``row`` in the built-in reader, or say why it can't be. Returns the reader's tab, or None."""
         path = self._require_file(row)
         if path is None:
-            return
-        # The library lists only kinds the reader opens, so this answers
-        # only a file whose name the list doesn't expect.
-        if path.suffix.lower() not in READER_SUFFIXES:
-            self._reply(
-                f"The reader opens EPUB books, web pages and text files; "
-                f"this is a {path.suffix or 'file without a type'}."
-            )
-            return
-        self._main._open_reader_for_file(
-            str(path), url=row.url, title=row.title, author=row.author,
+            return None
+        return open_story_in_reader(
+            self._main, path, url=row.url, title=row.title, author=row.author, reply=self._reply,
         )
 
     def _update_story_with_fresh_copy(self, row: _Row) -> None:
@@ -2093,6 +2096,32 @@ class LibraryPanel(wx.Panel):
 
     def _on_toggle_adult(self, event: wx.Event) -> None:
         self._apply_filter()
+
+    # ── For Find in stories, which follows this list ─────────────
+
+    def shows_adult(self) -> bool:
+        """Whether Show adult is ticked. Find in stories lists adult stories only while it is (Matt chose this, 2026-12-10)."""
+        return self.adult_chk.GetValue()
+
+    def set_show_adult(self, show: bool) -> None:
+        """Tick or untick Show adult, and show or hide the adult stories: Find in stories' "Show adult stories" is the same tick."""
+        if self.adult_chk.GetValue() == show:
+            return
+        self.adult_chk.SetValue(show)
+        self._apply_filter()
+
+    def lists_as_adult(self, root: str, url: str) -> Optional[bool]:
+        """Whether the list counts the story at ``url`` in the library ``root`` (library-index.json's name for its folder) as adult, as it has the library now; None when it doesn't list it."""
+        row = self._row_for_key((root, url))
+        return None if row is None else row.is_adult
+
+    def story_count(self) -> int:
+        """How many stories the list has, hidden ones included."""
+        return len(self._rows)
+
+    def adult_root(self) -> Optional[Path]:
+        """The separate adult library folder from Preferences, resolved, or None."""
+        return self._configured_adult_root()
 
 
 class LibraryBrowserFrame(wx.Frame):

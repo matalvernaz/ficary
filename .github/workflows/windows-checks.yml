@@ -179,3 +179,13 @@ jobs:
         env:
           DISPLAY: windows
         run: python -m pytest tests/test_reader_document.py tests/test_reader_continuous.py tests/test_reader_tab.py tests/test_reader_find.py tests/test_reader_find_window.py tests/test_reader_keys_on_windows.py -v -rP
+
+      - name: Find in stories, the library's search through the text of every story, and its window
+        # The search keeps its index in SQLite, reads stories from files
+        # under a drive letter, and stops part-way from another thread,
+        # none of which the Linux run shows of Windows. The window's tests
+        # open the real main window.
+        if: success() || failure()
+        env:
+          DISPLAY: windows
+        run: python -m pytest tests/test_library_text_search.py tests/test_library_text_search_superset.py tests/test_cli_library_search.py tests/test_library_find_job.py tests/test_library_find_window.py -v -rs

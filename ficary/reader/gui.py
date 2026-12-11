@@ -29,7 +29,7 @@ from ..gui_layout import fit_to_contents
 
 from ..audio.engine import describe_unavailable, get_engine
 from ..audio.events import Event, ReaderEvent
-from ..find_settings import load_find_history, load_find_settings, remember_search, save_find_settings
+from ..find_settings import FindSettings, load_find_history, load_find_settings, remember_search, save_find_settings
 from ..soundscape import library as _sc_library
 from ..soundscape.session import SoundscapeSession
 from ..text_find import FindError, Matcher, Search, SearchTooLong, TimeBudget, check_search_length, is_empty_query
@@ -1434,6 +1434,27 @@ class ReaderPanel(wx.Panel):
     def find_previous(self) -> None:
         """Reader > Find previous (Shift+F3): as Find next, the other way."""
         self._find_again(the_other_way=True)
+
+    def go_to_first_match(self, search: Search) -> None:
+        """For a story opened from Find in stories on the Library tab: go to ``search``'s first match in it, the one Find Next finds from the start of the story, which is where the search found it unless the story has changed since. ``search`` becomes F3's, its options the Find dialog's (Direction and Wrap around as they were), and it goes to the top of Find's history, as a search made with the Find dialog does, so F3 goes on to the story's next match. With no match in the story now, says so, and the reader stays where the story opened."""
+        settings = load_find_settings(self.prefs)
+        save_find_settings(self.prefs, FindSettings(options=search.options, up=settings.up, wrap=settings.wrap))
+        remember_search(self.prefs, search.query)
+        self._set_current_search(search)
+        try:
+            with self._searching():
+                matcher = Matcher(search.query, search.options)
+                found = find_in_story(
+                    matcher, TimeBudget(),
+                    chapter_count=self.source.chapter_count(), text_of=self._find_text_of,
+                    origin=Place(1, 0), forward=True)
+        except FindError as error:
+            self._reply(str(error))
+            return
+        if found is None:
+            self._reply("No match for that in this story now. It has changed since the search.")
+            return
+        self._go_to_match(found)
 
     def add_bookmark(self) -> None:
         """Reader > Add bookmark, where the caret is."""

@@ -1,4 +1,4 @@
-"""On Windows, with real key presses: [ and ] move between chapters, and on the other tabs turn none and are typed in boxes, Ctrl+Home and Ctrl+End reach the ends of a long story, Ctrl+Left and Right move by word, Ctrl+T goes to the chapter list, Ctrl+A then Ctrl+C copies the whole of a long story, a long story loads and grows in good time, the Reader tab's Alt letters reach what they say and leave the menus theirs, Ctrl+Tab reaches the Reader tab, Ctrl+F4 closes the story, Ctrl+. and Ctrl+Shift+A are the reader's on its tab and the other tabs' elsewhere, and Ctrl+F, F3 and Shift+F3 are the reader's Find on its tab and nothing elsewhere, with Find working from Ctrl+F to the match, past an emoji, and Find All's list.
+"""On Windows, with real key presses: [ and ] move between chapters, and on the other tabs turn none and are typed in boxes, Ctrl+Home and Ctrl+End reach the ends of a long story, Ctrl+Left and Right move by word, Ctrl+T goes to the chapter list, Ctrl+A then Ctrl+C copies the whole of a long story, a long story loads and grows in good time, the Reader tab's Alt letters reach what they say and leave the menus theirs, Ctrl+Tab reaches the Reader tab, Ctrl+F4 closes the story, Ctrl+. and Ctrl+Shift+A are the reader's on its tab and the other tabs' elsewhere, and Ctrl+F, F3 and Shift+F3 are the reader's Find on its tab, Ctrl+F is Find in Stories on the Library tab, and they are nothing elsewhere, with Find working from Ctrl+F to the match, past an emoji, and Find All's list, and Find in stories from Ctrl+F on the story list to the story, at its first match, and F3.
 
 The story is open on the Reader tab of the real main window, as it is in Ficary; the reader was a window of its own until 2026-12-05.
 
@@ -550,14 +550,15 @@ def test_a_long_story_with_emoji_in_it_loads_grows_and_keeps_its_positions(shown
     )
 
 
-def test_ctrl_f_f3_and_shift_f3_are_the_readers_find_on_its_tab_and_nothing_on_the_others(shown_reader):
-    """Ctrl+F, F3 and Shift+F3 are the reader's Find, Find next and Find previous while the Reader tab shows, and reach none of them from the other tabs: the Library tab is to have a Ctrl+F of its own, for finding in its stories. They move by relabelling as the tab changes (MainFrame._show_whether_reading), as Ctrl+. does, so what is asserted is the item each press reached. The items are caught instead of run: Find opens a window."""
+def test_ctrl_f_f3_and_shift_f3_are_the_readers_find_on_its_tab_ctrl_f_find_in_stories_on_the_library_tab_and_nothing_elsewhere(shown_reader):
+    """Ctrl+F, F3 and Shift+F3 are the reader's Find, Find next and Find previous while the Reader tab shows. On the Library tab Ctrl+F is Find in Stories, and F3 and Shift+F3 are nothing; on the Search and Watchlist tabs all three are nothing. They move by relabelling as the tab changes (MainFrame._show_whether_reading), as Ctrl+. does, so what is asserted is the item each press reached. The items are caught instead of run: each opens a window."""
     reader = shown_reader(a_story(3, short, key="windows:find-keys"))
     main = reader._main
     items = {
         "Find": main.story_menu_items["find"],
         "Find next": main.story_menu_items["find_next"],
         "Find previous": main.story_menu_items["find_previous"],
+        "Find in Stories": main.find_in_stories_item,
     }
     reached = []
     for name, item in items.items():
@@ -586,8 +587,12 @@ def test_ctrl_f_f3_and_shift_f3_are_the_readers_find_on_its_tab_and_nothing_on_t
     assert press_from("the story text", reader.text, "Shift+F3") == ["Find previous"]
     main._select_tab(main.library_panel, focus=False)
     story_list = main.library_panel.list_ctrl
-    for key in keys:
+    assert press_from("the story list", story_list, "Ctrl+F") == ["Find in Stories"]
+    for key in ("F3", "Shift+F3"):
         assert press_from("the story list", story_list, key) == []
+    ffn = main._open_search("ffn").panel_for("ffn")
+    for key in keys:
+        assert press_from("the search box", ffn.query_ctrl, key) == []
     # Back on the Reader tab, they are the reader's again.
     main._select_tab(reader)
     pump(0.3)
@@ -689,3 +694,95 @@ def test_find_with_real_keys_from_ctrl_f_to_the_match_then_f3_and_find_all(shown
     assert seen == {"filled in": "dragon", "find all windows": 1, "rows": 3, "on row": 2, "cursor on the list": True}
     assert reader.text.GetSelection() == span(3)
     assert focused is reader.text
+
+
+def test_find_in_stories_with_real_keys_from_ctrl_f_on_the_story_list_to_the_story_and_f3(wx_app, monkeypatch, tmp_path):
+    """As Matt will use it, with real key presses: Ctrl+F on the story list opens Find in stories with the cursor in Find what; typing and Enter search (Find is the default button), and the cursor lands on the first story found; Enter there, which the window takes before its default button can, opens the story on the Reader tab with its first match selected and said; F3 goes on to its next match. Each step in the window is taken from inside the window's own wait, where the keys arrive; a window still open after a while is closed, and the test fails."""
+    from ficary import announce, gui
+    from ficary.library.find_dialog import FindInStoriesDialog
+
+    from .test_library_text_search import _add, _root, _story_file, _write
+
+    said = []
+    monkeypatch.setattr(announce, "announce", said.append)
+    root = _root(tmp_path)
+    _write(root, "hills.txt", _story_file("A dragon slept under the hill.", "Nobody woke the dragon."))
+    _add(root, "https://example.com/s/1", "hills.txt", title="Hills", author="Ann")
+    main = gui.MainFrame()
+    try:
+        main.Show()
+        main.library_panel.reload()
+        main.Raise()
+        bring_to_front(main)
+        story_list = main.library_panel.list_ctrl
+        story_list.SetFocus()
+        pump(0.5)
+        if not in_front(main) or wx.Window.FindFocus() is not story_list:
+            pytest.skip("the main window could not come to the front, so key presses would go elsewhere")
+        seen = {}
+
+        def the_window():
+            windows = [window for window in wx.GetTopLevelWindows() if isinstance(window, FindInStoriesDialog) and window.IsModal()]
+            return windows[0] if windows else None
+
+        def enter_on_the_first_story(tries):
+            window = the_window()
+            if window is None:
+                return
+            if main.find_in_stories.outcome is None or not window.filled():
+                if tries:
+                    wx.CallLater(250, enter_on_the_first_story, tries - 1)
+                return
+            seen["rows"] = window.results.GetItemCount()
+            seen["on row"] = window.results.GetFirstSelected()
+            seen["cursor on the results"] = wx.Window.FindFocus() is window.results
+            wx.UIActionSimulator().Char(wx.WXK_RETURN)
+
+        def type_and_press_enter():
+            window = the_window()
+            seen["windows"] = 0 if window is None else 1
+            seen["cursor in Find what"] = window is not None and wx.Window.FindFocus() is window.query_box
+            # A key at a time, as the other tests here type.
+            for letter in "dragon":
+                send_character(letter)
+            wx.UIActionSimulator().Char(wx.WXK_RETURN)
+            wx.CallLater(500, enter_on_the_first_story, 60)
+
+        def close_what_is_left():
+            window = the_window()
+            if window is not None:
+                seen["closed by the test"] = True
+                window.EndModal(wx.ID_CANCEL)
+
+        wx.CallLater(800, type_and_press_enter)
+        guard = wx.CallLater(25000, close_what_is_left)
+        press_character("f", VK_CONTROL)
+        pump(1.0)
+        guard.Stop()
+        reader = main.reader_panel
+
+        def span(nth):
+            body = reader.loaded.block(1).body
+            index = -1
+            for _ in range(nth + 1):
+                index = body.index("dragon", index + 1)
+            return reader.loaded.body_position(1, index), reader.loaded.body_position(1, index + len("dragon"))
+
+        focused = wx.Window.FindFocus()
+        print(f"\nCtrl+F, dragon, Enter, Enter: {seen}; reader open={reader is not None}; selection {reader.text.GetSelection() if reader else None}; cursor on {type(focused).__name__ if focused else None}; said {said[-2:]}")
+        assert seen == {"windows": 1, "cursor in Find what": True, "rows": 1, "on row": 0, "cursor on the results": True}
+        assert reader is not None
+        assert reader.text.GetSelection() == span(0)
+        assert focused is reader.text
+        assert said[-1] == "A dragon slept under the hill."
+        press(wx.WXK_F3)
+        print(f"F3: selection {reader.text.GetSelection()}, the second dragon at {span(1)}; said {said[-1:]}")
+        assert reader.text.GetSelection() == span(1)
+        assert said[-1] == "Nobody woke the dragon."
+    finally:
+        if main:
+            if main.reader_panel is not None:
+                main._on_close_story()
+            main._clip_timer.Stop()
+            main.Destroy()
+        pump(0.2)

@@ -196,7 +196,10 @@ A quick tour of the menus:
   tab; see the next section.
 - **Library** — the list of everything you've downloaded is the main
   window's Library tab, and Go to Story List (Ctrl+L) puts the cursor
-  on it.
+  on it. Find in Stories (Ctrl+F on the Library tab) looks for words in
+  the text of every story, lists the stories that have them, most
+  matches first, and opens the one you choose in the reader at its
+  first match, where F3 goes on to the next.
   Import Existing Folder reads stories already in your library folder
   into the list, including ones Ficary didn't download; Rescan Library
   Folders reads the folders again and takes off the list any story
@@ -325,8 +328,9 @@ opening another puts the first away, its place saved.
 The reader's commands are on the Reader menu. `[`, `]`, Ctrl+F, F3
 and Shift+F3 (Find), Ctrl+. (Stop reading), Ctrl+Shift+A (the story's
 soundscape) and Ctrl+F4 work on the Reader tab; on the other tabs `[`
-and `]` type themselves, Ctrl+. stops downloads and Ctrl+Shift+A is
-Manage Abandoned Stories. Play/Pause (Ctrl+P) and the sleep timer work
+and `]` type themselves, Ctrl+. stops downloads, Ctrl+Shift+A is
+Manage Abandoned Stories, and on the Library tab Ctrl+F is Find in
+Stories. Play/Pause (Ctrl+P) and the sleep timer work
 from any tab, so the app voice can read on while you look through your
 library.
 
@@ -458,7 +462,8 @@ Library covers both folders in one pass.
 
 - **Search your library's details** — title, author, fandom, or
   link: `ficary --library-find "time travel"`.
-- **Search the text of every story in your library:**
+- **Search the text of every story in your library:** Library →
+  Find in Stories (Ctrl+F on the Library tab), or
   `ficary --library-search "orphanage scene"`. It finds exactly what
   the reader's Find would find in each story, and takes the same
   options: `--match-case`, `--whole-word` and `--regex`. Each story

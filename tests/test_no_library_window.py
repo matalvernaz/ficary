@@ -70,6 +70,8 @@ def test_the_library_menu_has_the_windows_commands_each_with_its_own_letter(main
     labels = [item.GetItemLabel() for item in library_menu(main).GetMenuItems() if not item.IsSeparator()]
     assert labels == [
         "Go to Story &List\tCtrl+L",
+        # Ctrl+F is Find in Stories while the Library tab shows (tests/test_library_find_window.py).
+        "&Find in Stories...\tCtrl+F",
         "&Import Existing Folder...",
         "&Rescan Library Folders",
         "Download &New Chapters\tCtrl+Shift+N",

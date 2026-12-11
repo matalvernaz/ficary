@@ -731,8 +731,12 @@ class MainFrame(wx.Frame):
         self._tab_before_reader = None
         # What F3 on the Reader tab finds again: the last search this run (a ficary.text_find.Search), kept here so it carries on from one story to the next.
         self.current_search = None
-        # Whether the keys that work only on the Reader tab are on its Reader menu items just now (_show_whether_reading).
+        # Whether the keys that work only on the Reader tab are on its Reader menu items just now, and the Library tab's on theirs (_show_whether_reading).
         self._reader_keys_given = False
+        self._library_keys_given = False
+        # Find in stories (Ctrl+F on the Library tab): one search at a time, its window, and what it found, kept for the rest of the run; and the reading of stories just downloaded into its search.
+        from .library.find_dialog import FindInStories
+        self.find_in_stories = FindInStories(self)
         self._update_dialog = None  # live only while a self-update downloads
         # Per-session record of fandom-subfolder create decisions:
         # fandom-folder name → True (create) / False (don't create).
@@ -1202,6 +1206,8 @@ class MainFrame(wx.Frame):
         # Menu bar — built after the log handlers exist (the View menu
         # toggles them).
         self._build_menu_bar()
+        # The Library tab shows first, with its keys.
+        self._show_whether_reading()
 
         # Timer for clipboard polling (2 second interval)
         self._clip_timer = wx.Timer(self)
@@ -2289,6 +2295,10 @@ class MainFrame(wx.Frame):
         # this stopped the library's jobs even when the answer was to
         # stay open.)
         self.library_jobs.shutdown()
+        # Find in stories stops, keeping every story it has read into its
+        # search, and so does reading stories just downloaded into it: the
+        # next search finds those. Nothing it was doing comes to the window.
+        self.find_in_stories.shut_down()
         # And the check for new chapters, for good: a round still asking a
         # site has nothing to tell a window that's gone.
         self._end_story_checks()
@@ -4664,6 +4674,7 @@ class MainFrame(wx.Frame):
                 # Reflect the new story in the embedded list immediately.
                 # Runs on a worker thread, so hop to the main thread.
                 wx.CallAfter(self._refresh_library_panel)
+                self._read_into_find(path)
             else:
                 self._log(
                     "  " + library_skip_reason(path, library_root, adult_root),
@@ -5603,9 +5614,10 @@ class MainFrame(wx.Frame):
 
     def _build_menu_bar(self):
         bar = wx.MenuBar()
-        # The keys that work only while the Reader tab shows, and the main window's own keys that it lends that tab, as (item, label, key) (_show_whether_reading).
+        # The keys that work only while the Reader tab shows, the main window's own keys that it lends that tab, and the keys that work only while the Library tab shows, as (item, label, key) (_show_whether_reading).
         self._keys_for_the_reader_tab = []
         self._keys_lent_to_the_reader_tab = []
+        self._keys_for_the_library_tab = []
 
         file_menu = wx.Menu()
         add_story_item = file_menu.Append(
@@ -5682,7 +5694,7 @@ class MainFrame(wx.Frame):
         bar.Append(search_menu, _("&Search"))
 
         library_menu = wx.Menu()
-        # Every Alt letter in this menu is its own: L I R N U O P G V A S.
+        # Every Alt letter in this menu is its own: L F I R N U O P G V A S.
         # "Library..." (Ctrl+L) opened the Library window here; its jobs
         # are the items below and its settings are Library Settings.
         story_list_item = library_menu.Append(
@@ -5690,6 +5702,15 @@ class MainFrame(wx.Frame):
             _("Put the cursor on the list of your stories."),
         )
         self.Bind(wx.EVT_MENU, self._on_go_to_story_list, story_list_item)
+        # Its key, Ctrl+F, is put on as the Library tab shows (_show_whether_reading): on the Reader tab Ctrl+F is the reader's Find.
+        find_in_stories_label = _("&Find in Stories...")
+        self.find_in_stories_item = library_menu.Append(
+            wx.ID_ANY, find_in_stories_label,
+            _("Find words in the text of every story in your library, and open "
+            "a story at the first place it has them."),
+        )
+        self.Bind(wx.EVT_MENU, self._on_find_in_stories, self.find_in_stories_item)
+        self._keys_for_the_library_tab.append((self.find_in_stories_item, find_in_stories_label, "Ctrl+F"))
         library_menu.AppendSeparator()
         # "Browse Library" (Ctrl+B) stood here. It dated from when the
         # story list was a window of its own, and since the list moved
@@ -6060,6 +6081,16 @@ class MainFrame(wx.Frame):
         self._select_tab(self.library_panel, focus=False)
         self.library_panel.list_ctrl.SetFocus()
 
+    def _on_find_in_stories(self, event=None):
+        """Library > Find in Stories (Ctrl+F on the Library tab): find words in the text of every story in the library. Chosen from another tab, it shows the Library tab first, so closing the window, or the story opened from it, comes back there."""
+        if self.notebook.GetCurrentPage() is not self.library_panel:
+            self._select_tab(self.library_panel)
+        self.find_in_stories.open()
+
+    def _read_into_find(self, path) -> None:
+        """A story just saved in the library, at ``path``, goes into Find in stories' search now, so the next search needn't read it. Safe from any thread."""
+        self.find_in_stories.read_in(path)
+
     def _on_import_existing_folder(self, event):
         """Library > Import Existing Folder: read the library folders into the index."""
         self.library_jobs.import_folder()
@@ -6154,17 +6185,17 @@ class MainFrame(wx.Frame):
         self._open_reader_for_file(path)
 
     def _open_reader_for_file(self, path, *, url="", title="", author=""):
-        """Build a StorySource from an exported file and show the reader."""
+        """Build a StorySource from an exported file and show the reader. Returns the reader's tab, or None when the story couldn't be opened, which has been said."""
         from .reader.source import StorySource, ReaderSourceError
         try:
             source = StorySource.from_file(path, url=url, title=title, author=author)
         except (ReaderSourceError, OSError) as exc:
             wx.MessageBox(str(exc), "Reader", wx.OK | wx.ICON_ERROR, self)
-            return
-        self._show_reader(source)
+            return None
+        return self._show_reader(source)
 
     def _show_reader(self, source):
-        """Open ``source`` on the Reader tab, after the Watchlist tab, with the cursor in its text where it was left. A story open there already is put away first, its place saved, and its tab goes."""
+        """Open ``source`` on the Reader tab, after the Watchlist tab, with the cursor in its text where it was left. A story open there already is put away first, its place saved, and its tab goes. Returns the reader's tab, or None when the reader couldn't open the story, which has been said."""
         old = self.reader_panel
         showing = self.notebook.GetCurrentPage()
         # Closing the story goes back to the tab it was opened from; when another story is opened from the Reader tab, to the one the first came from.
@@ -6190,7 +6221,7 @@ class MainFrame(wx.Frame):
                 self._tab_before_reader = None
             self._show_whether_reading()
             self._reply(_("The reader couldn't open this story: {error}").format(error=exc))
-            return
+            return None
         panel.Bind(wx.EVT_CHILD_FOCUS, lambda event, page=panel: self._remember_tab_focus(event, page))
         self.reader_panel = panel
         self._tab_before_reader = came_from
@@ -6202,6 +6233,26 @@ class MainFrame(wx.Frame):
         # Measured on this tab only: measuring every tab shows each in turn, and on Windows the cursor goes into each one shown.
         grow_to_fit(self, every_page=False)
         panel.text.SetFocus()
+        return panel
+
+    def _open_story_at_first_match(self, matches, search) -> None:
+        """Find in stories' Open: the story ``matches`` names (a text_search.StoryMatches) on the Reader tab, at ``search``'s first match in it, with ``search`` as F3's from then on. Opened as the story list's Enter opens it, with the same title and author, which the search read it with. When it can't be opened, says why, and whatever was open stays open, with F3's search as it was."""
+        from .library.browser import open_story_in_reader, story_file_or_say_why
+
+        path = story_file_or_say_why(self, str(Path(matches.root) / matches.relpath))
+        if path is None:
+            return
+        panel = open_story_in_reader(self, path, url=matches.url, title=matches.title, author=matches.author, reply=self._reply)
+        if panel is None:
+            return
+
+        def go_to_the_match() -> None:
+            # Once the cursor has gone into the story's text, so what the reader says about the match comes after the screen reader has said where the cursor is. Not when the story has been put away meanwhile, or Ficary has begun closing.
+            if not self or self.reader_panel is not panel or self.find_in_stories.closing.is_set():
+                return
+            panel.go_to_first_match(search)
+
+        wx.CallAfter(go_to_the_match)
 
     def _on_close_story(self, event=None):
         """Reader > Close story (Ctrl+F4 on the Reader tab): put the story away, its place saved, and take its tab away, going back to the tab it was opened from with the cursor where it was there."""
@@ -6249,9 +6300,14 @@ class MainFrame(wx.Frame):
         return reader is not None and self.notebook.GetCurrentPage() is reader
 
     def _show_whether_reading(self) -> None:
-        """Make the window match whether the Reader tab is the one showing. There, the title names the story (NVDA+T and Alt+Tab say what is open, as the reader window's title did), the status bar starts with the chapter being read, and the Reader menu has the keys that work only there: [ and ], which pressed in the story list on another tab would turn the chapter of a story that isn't showing and bring its tab up (Windows leaves them to a text box either way); Ctrl+F, F3 and Shift+F3, the reader's Find; Ctrl+. and Ctrl+Shift+A, which the other tabs' Stop downloads and Manage Abandoned Stories lend it; and Ctrl+F4. A menu item's key is part of its label, so a key moves by relabelling: on Windows a greyed item's key is still taken, and does nothing."""
+        """Make the window match whether the Reader tab is the one showing. There, the title names the story (NVDA+T and Alt+Tab say what is open, as the reader window's title did), the status bar starts with the chapter being read, and the Reader menu has the keys that work only there: [ and ], which pressed in the story list on another tab would turn the chapter of a story that isn't showing and bring its tab up (Windows leaves them to a text box either way); Ctrl+F, F3 and Shift+F3, the reader's Find; Ctrl+. and Ctrl+Shift+A, which the other tabs' Stop downloads and Manage Abandoned Stories lend it; and Ctrl+F4. On the Library tab, Ctrl+F is Find in Stories instead; on the other tabs it is nothing. A menu item's key is part of its label, so a key moves by relabelling: on Windows a greyed item's key is still taken, and does nothing."""
         from . import __version__
 
+        on_library_tab = self.notebook.GetCurrentPage() is self.library_panel
+        if on_library_tab != self._library_keys_given:
+            self._library_keys_given = on_library_tab
+            for item, label, key in getattr(self, "_keys_for_the_library_tab", []):
+                item.SetItemLabel(label + "\t" + key if on_library_tab else label)
         reading = self._reading()
         if reading:
             # Translators: the main window's title while the Reader tab shows. {story} is the title of the story being read, {version} Ficary's version number.

@@ -449,6 +449,10 @@ class LibraryJobs:
                 updated_files.append(path)
                 # Saved and indexed by now (cli._auto_index_exported).
                 wx.CallAfter(self._story_saved)
+                # And read into Find in stories' search, so the next search needn't read it.
+                read_in = getattr(self._main, "_read_into_find", None)
+                if callable(read_in):
+                    read_in(path)
 
             def on_cannot_update(url: str, path: Path, why: str) -> None:
                 """Leave the story out of later updates while its book is unchanged: every launch counted it as having new chapters, and every update failed on it again (Matt, 2026-12-04)."""

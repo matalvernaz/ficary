@@ -4143,7 +4143,8 @@ def _refresh_library_search_for(
     if entry is None:
         return
     try:
-        with StoryTextIndex(default_db_path()) as search_index:
+        # create=False: an index deleted since the look above isn't made again here, holding one story.
+        with StoryTextIndex(default_db_path(), create=False) as search_index:
             search_index.refresh_story(LibraryStory(str(root), canonical_url(url) or url, entry))
     except Exception:
         logger.debug("library search refresh failed for %s", url, exc_info=True)
