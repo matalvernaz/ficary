@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.25.0 — 2026-12-11
 
 **New chapters are found while Ficary is open, and said at once**
 
