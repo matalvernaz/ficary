@@ -367,9 +367,11 @@ def test_a_downloaded_story_in_a_library_inside_another_is_found_in_whichever_li
     inner = _root(outer, "adult")
     _write(inner, "new.txt", _story_file("A new dragon."))
     if listed_in == "the outer library":
-        _add(outer, "https://example.com/new", "adult/new.txt")
+        # As Ficary writes a place in a library: with the system's own separator, a backslash on Windows.
+        relpath = str(Path("adult") / "new.txt")
+        _add(outer, "https://example.com/new", relpath)
         _add(inner, "https://example.com/other", "other.txt")
-        key, relpath = _key(outer), str(Path("adult") / "new.txt")
+        key = _key(outer)
     else:
         _add(inner, "https://example.com/new", "new.txt")
         _add(outer, "https://example.com/other", "elsewhere.txt")

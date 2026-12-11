@@ -456,7 +456,8 @@ def test_with_show_adult_ticked_adult_stories_are_listed_too(main, monkeypatch, 
 
 def test_the_first_search_says_it_is_reading_then_searching_then_what_it_found(main, monkeypatch, tmp_path):
     the_library(tmp_path, main)
-    monkeypatch.setattr(find_dialog, "SEARCHING_SAID_AFTER_SECONDS", 0.0)
+    # However quick: Windows' clock moves in steps of about 15 ms, so it can say no time has passed at all.
+    monkeypatch.setattr(find_dialog, "SEARCHING_SAID_AFTER_SECONDS", -1.0)
     answers(monkeypatch, search_for(main, "dragon"))
     find_in_stories(main)
     assert main.heard == [find_dialog.READING_SAID, "Searching.", "Found in 3 stories."]
