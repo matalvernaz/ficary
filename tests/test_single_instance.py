@@ -1278,7 +1278,11 @@ def windows_front_test(wx_app, tmp_path, *options, launch_options=(), by_way_of_
             "main minimized after": bool(user32.IsIconic(int(main_window))),
         }
     finally:
+        # Destroy() only marks a top-level window to be deleted when the event loop is next idle, and the tests after the last of these run none: the window was still there when the program ended, and wx's own cleanup at the end then crashed on it on some Windows machines (an access violation in wxWindow::MSWHandleMessage, exit code 1, 2026-12-11). So it goes now.
         own.Destroy()
+        deadline = time.monotonic() + 5
+        while own and time.monotonic() < deadline:
+            run_event_loop(0.05)
         first.end()
 
 

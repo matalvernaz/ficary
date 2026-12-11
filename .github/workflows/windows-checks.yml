@@ -65,6 +65,12 @@ permissions:
 jobs:
   claude-code:
     runs-on: windows-latest
+    env:
+      # pytest turns faulthandler off as it finishes, so a crash while
+      # Python ends (wx's own cleanup, say) printed nothing: the step just
+      # ended with exit code 1. On, it says "Windows fatal exception" and
+      # which thread. It's quiet otherwise.
+      PYTHONFAULTHANDLER: "1"
     steps:
       - uses: actions/checkout@v7
 
