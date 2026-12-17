@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.26.0 — 2026-12-17
 
 **Every story in the library has a status: Complete, Abandoned or In progress**
 
@@ -24,15 +24,15 @@
   another drive) set that clock back to zero.
 * The Library preference is now "Show unfinished stories as abandoned
   after (days)", and it goes by when the story last updated on its site.
-  It is two years unless you change it; it was off unless set. Changing
-  it updates the list at once. It no longer marks anything: a story shown as abandoned this way is
-  still checked for new chapters, now and then as before, and shows as
-  in progress as soon as the check finds new chapters, before they are
-  even downloaded. Mark Abandoned on a story's
-  Story Actions still stops its update checks, as does the command
-  line's --abandoned-after-days, which also goes by the story's own
-  last-updated date now. Stories already marked stay marked; Library >
-  Manage Abandoned Stories brings them back.
+  It is two years unless you change it (it used to be off unless set),
+  and a change shows in the list at once. It no longer marks anything:
+  a story shown as abandoned this way is still checked for new chapters
+  now and then, as before, and shows as in progress as soon as a check
+  finds new chapters, before they are even downloaded.
+* Mark Abandoned on a story's Story Actions still stops its update
+  checks, as does the command line's --abandoned-after-days, which now
+  goes by the story's own last-updated date too. Stories already marked
+  stay marked; Library > Manage Abandoned Stories brings them back.
 * --library-stats counts stories by the same three statuses.
 
 ## 2.25.2 — 2026-12-16
