@@ -63,14 +63,29 @@ def says_abandoned(status: object) -> bool:
     return status.strip().lower() in _ABANDONED_WORDS
 
 
+def has_chapters_waiting(entry: Mapping) -> bool:
+    """Whether the update check found more chapters on the story's site than its file has."""
+    on_site = entry.get("remote_chapter_count")
+    in_file = entry.get("chapter_count")
+    if type(on_site) is not int or type(in_file) is not int:
+        return False
+    return on_site > in_file
+
+
 def story_status(entry: Mapping, *, quiet_after_days: int, today: date) -> StoryStatus:
     """The status to show for the story with this library-index entry.
 
-    Complete comes first: a finished story is shown finished even if it was marked abandoned by hand. Then Abandoned, for any of three reasons: Ficary marked it, so update checks skip it; the story's own status says so; or it hasn't updated on its site in more than ``quiet_after_days`` days (Preferences, "Show unfinished stories as abandoned after"; 0 turns that last one off). A story abandoned only for being quiet is still checked for new chapters, and shows as in progress again once a new chapter is saved, since that moves its updated date. Everything else is in progress, including a status nobody recognises and no status at all.
+    Complete comes first: a finished story is shown finished even if it was marked abandoned by hand. A story with new chapters found and not yet downloaded is in progress, as its author is writing again. Then Abandoned, for any of three reasons: Ficary marked it, so update checks skip it; the story's own status says so; or it hasn't updated on its site in more than ``quiet_after_days`` days (Preferences, "Show unfinished stories as abandoned after"; 0 turns that last one off). A story abandoned only for being quiet is still checked for new chapters, and shows as in progress again once a new chapter is saved, since that moves its updated date. Everything else is in progress, including a status nobody recognises and no status at all.
     """
     status = entry.get("status")
     if says_complete(status):
         return StoryStatus(COMPLETE)
+
+    # The update check found chapters the file doesn't have yet: the
+    # author is writing again, whatever the file's date or a mark says.
+    # An update downloads them even for a marked story (refresh.py).
+    if has_chapters_waiting(entry):
+        return StoryStatus(IN_PROGRESS)
 
     marked_at = entry.get("abandoned_at")
     if marked_at:

@@ -446,6 +446,31 @@ def test_a_library_folder_changed_in_preferences_refreshes_the_story_list(main, 
     assert refreshed == [True]
 
 
+def test_changing_when_stories_show_as_abandoned_refreshes_the_story_list(main, monkeypatch):
+    """Which stories show as abandoned goes by this setting, worked out
+    when the list loads. Without a reload a new number did nothing
+    until something else reloaded the list."""
+    refreshed = []
+    monkeypatch.setattr(main, "_refresh_library_panel", lambda: refreshed.append(True))
+    main.prefs.set(prefs_module.KEY_LIBRARY_ABANDONED_AFTER_DAYS, "730")
+
+    class Preferences:
+        def __init__(self, parent, prefs, main_frame=None, *, page=None):
+            self.prefs = prefs
+            self.new_language = None
+
+        def ShowModal(self):
+            self.prefs.set(prefs_module.KEY_LIBRARY_ABANDONED_AFTER_DAYS, "365")
+            return wx.ID_OK
+
+        def Destroy(self):
+            pass
+
+    monkeypatch.setattr("ficary.preferences.PreferencesDialog", Preferences)
+    main._on_preferences_menu(None, page="library")
+    assert refreshed == [True]
+
+
 # The question before closing says what the job is busy with
 
 class _QuestionBox:

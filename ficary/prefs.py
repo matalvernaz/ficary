@@ -200,7 +200,7 @@ KEY_LIBRARY_ADULT_FOLDER = "library_adult_folder"
 KEY_LIBRARY_ADULT_PATH = "library_adult_path"
 # Show unfinished stories as abandoned in the library once they have
 # not updated on their site for this many days (story_status.py).
-# Non-positive turns it off, the default. Until 2026-12-17 this marked
+# Non-positive turns it off; two years by default. Until 2026-12-17 this marked
 # them on every scan, which also stopped their update checks; now they
 # are only shown so and still checked, and marking is by hand (or the
 # command line's --abandoned-after-days).
@@ -307,6 +307,10 @@ DEFAULTS = {
     KEY_INTERFACE_LANGUAGE: "",
     KEY_LIBRARY_PATH_TEMPLATE: "{fandom}/{title} - {author}.{ext}",
     KEY_LIBRARY_MISC_FOLDER: "Misc",
+    # Two years, the starting point the setting's help suggests. It was
+    # 0 (off) while the setting marked stories and so stopped their
+    # update checks; showing them as abandoned stops nothing.
+    KEY_LIBRARY_ABANDONED_AFTER_DAYS: "730",
     KEY_LIBRARY_AMBIGUOUS_PROMPT: True,
     KEY_LIBRARY_REORGANIZE_CONFIRM_EACH: True,
     KEY_WATCH_AUTOPOLL: False,

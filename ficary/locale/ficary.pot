@@ -756,36 +756,36 @@ msgstr ""
 
 #. asked after the language is changed in Preferences. {language} is the new
 #. language's own name ("Français").
-#: ficary/gui.py:5965
+#: ficary/gui.py:5968
 #, python-brace-format
 msgid ""
 "Ficary will be in {language} from the next time it starts. Restart it now?"
 msgstr ""
 
-#: ficary/gui.py:5966 ficary/preferences.py:307
+#: ficary/gui.py:5969 ficary/preferences.py:307
 msgid "Language"
 msgstr ""
 
-#: ficary/gui.py:5969
+#: ficary/gui.py:5972
 msgid "&Restart now"
 msgstr ""
 
-#: ficary/gui.py:5969
+#: ficary/gui.py:5972
 msgid "&Later"
 msgstr ""
 
-#: ficary/gui.py:6229
+#: ficary/gui.py:6232
 #, python-brace-format
 msgid "The reader couldn't open this story: {error}"
 msgstr ""
 
 #. the name of the tab that shows the story being read, there while one is
 #. open.
-#: ficary/gui.py:6235
+#: ficary/gui.py:6238
 msgid "Reader"
 msgstr ""
 
-#: ficary/gui.py:6301
+#: ficary/gui.py:6304
 msgid ""
 "No story is open in the reader. Press Enter on a story in the story list, or"
 " choose Open reader (Ctrl+R) on the Reader menu."
@@ -793,7 +793,7 @@ msgstr ""
 
 #. the main window's title while the Reader tab shows. {story} is the title of
 #. the story being read, {version} Ficary's version number.
-#: ficary/gui.py:6320
+#: ficary/gui.py:6323
 #, python-brace-format
 msgid "{story} - Ficary {version}"
 msgstr ""
@@ -1508,10 +1508,10 @@ msgstr ""
 msgid ""
 "An unfinished story that hasn't updated on its site in this many days shows "
 "as Abandoned in the Library tab. It is still checked for new chapters, and "
-"shows as in progress again when one arrives. Set 0 to turn this off. Around "
-"730 (two years) is a reasonable starting point. To stop checking a story at "
-"all, choose Mark Abandoned from its Story Actions; Library > Manage "
-"Abandoned Stories (Ctrl+Shift+A) brings those back."
+"shows as in progress again when one arrives. 730 (two years) unless you "
+"change it; set 0 to turn this off. To stop checking a story at all, choose "
+"Mark Abandoned from its Story Actions; Library > Manage Abandoned Stories "
+"(Ctrl+Shift+A) brings those back."
 msgstr ""
 
 #: ficary/preferences.py:951

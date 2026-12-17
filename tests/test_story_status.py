@@ -111,6 +111,48 @@ def test_a_quiet_complete_story_is_complete():
     assert _status({"status": "Completed", "story_updated": "2011-06-05"}, quiet_after_days=30).word == COMPLETE
 
 
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"story_updated": "2019-06-02"},
+        {"abandoned_at": "2026-12-03T10:15:00+00:00"},
+        {"status": "Abandoned"},
+    ],
+)
+def test_new_chapters_found_and_not_downloaded_make_a_story_in_progress(entry):
+    """The update check found chapters the file doesn't have: the author is writing again. The file's date is still the old one until they are downloaded, and saying "no update on its site since 2019" then would be wrong. Matt chose to keep quiet stories checked for exactly this."""
+    waiting = dict(entry, chapter_count=12, remote_chapter_count=14)
+
+    assert _status(entry, quiet_after_days=730).word == ABANDONED
+    assert _status(waiting, quiet_after_days=730).word == IN_PROGRESS
+
+
+@pytest.mark.parametrize(
+    ("in_file", "on_site"),
+    [(12, 12), (12, 11), (12, None), (None, 14), (12, "14"), (True, 14)],
+)
+def test_no_chapters_waiting_leaves_a_quiet_story_abandoned(in_file, on_site):
+    entry = {"story_updated": "2019-06-02", "chapter_count": in_file, "remote_chapter_count": on_site}
+
+    assert _status(entry, quiet_after_days=730).word == ABANDONED
+
+
+def test_chapters_waiting_do_not_undo_complete():
+    entry = {"status": "Complete", "chapter_count": 12, "remote_chapter_count": 13}
+
+    assert _status(entry).word == COMPLETE
+
+
+def test_the_setting_is_two_years_until_changed():
+    """It was off unless set, while it marked stories and so stopped their update checks. Showing them as abandoned stops nothing."""
+    from ficary.prefs import Prefs
+
+    unsaved = Prefs.__new__(Prefs)
+    unsaved._cfg = None
+
+    assert quiet_after_days_from(unsaved) == 730
+
+
 class _Prefs:
     def __init__(self, value):
         self._value = value

@@ -5941,17 +5941,20 @@ class MainFrame(wx.Frame):
         # them back on OK, and apply_preferences() then pushes the
         # stale values into the live form.
         self._save_prefs()
-        library_folders = [self.prefs.get(key, "") or "" for key in (_p.KEY_LIBRARY_PATH, _p.KEY_LIBRARY_ADULT_PATH)]
+        # What the story list is drawn from: the library folders, and how
+        # long an unfinished story goes quiet before it shows as abandoned.
+        library_settings_keys = (_p.KEY_LIBRARY_PATH, _p.KEY_LIBRARY_ADULT_PATH, _p.KEY_LIBRARY_ABANDONED_AFTER_DAYS)
+        library_settings = [self.prefs.get(key, "") or "" for key in library_settings_keys]
         dlg = PreferencesDialog(self, self.prefs, main_frame=self, page=page)
         try:
             dlg.ShowModal()
             new_language = dlg.new_language
         finally:
             dlg.Destroy()
-        # The story list shows the library folders' stories: a folder
-        # changed there shows its own now. The Library window reloaded
-        # the list when it closed.
-        if [self.prefs.get(key, "") or "" for key in (_p.KEY_LIBRARY_PATH, _p.KEY_LIBRARY_ADULT_PATH)] != library_folders:
+        # The story list shows the library folders' stories, and which of
+        # them count as abandoned: a change to either shows now. The
+        # Library window reloaded the list when it closed.
+        if [self.prefs.get(key, "") or "" for key in library_settings_keys] != library_settings:
             self._refresh_library_panel()
         if new_language:
             self._offer_restart_for_language(new_language)

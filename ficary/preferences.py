@@ -941,8 +941,8 @@ class PreferencesDialog(wx.Dialog):
                 _("An unfinished story that hasn't updated on its site in "
                 "this many days shows as Abandoned in the Library tab. It is "
                 "still checked for new chapters, and shows as in progress "
-                "again when one arrives. Set 0 to turn this off. Around 730 "
-                "(two years) is a reasonable starting point. To stop checking "
+                "again when one arrives. 730 (two years) unless you change "
+                "it; set 0 to turn this off. To stop checking "
                 "a story at all, choose Mark Abandoned from its Story Actions; "
                 "Library > Manage Abandoned Stories (Ctrl+Shift+A) brings "
                 "those back.")

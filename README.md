@@ -451,7 +451,8 @@ Library covers both folders in one pass.
 - **Every story has a status.** The Details box under the story list
   says Complete, Abandoned or In progress. An unfinished story that
   hasn't updated on its site for a long time (two years, say) shows as
-  abandoned; set how long in Library → Library Settings. It is still
+  abandoned (after two years; change it in Library → Library
+  Settings). It is still
   checked for new chapters now and then, and shows as in progress again
   if the author comes back.
 - **Give up on dead WIPs.** Mark Abandoned on a story's Story Actions
