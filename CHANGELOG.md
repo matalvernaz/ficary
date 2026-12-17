@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.25.1 — 2026-12-16
 
 **The AI note check through Claude Code no longer fills the status log**
 
