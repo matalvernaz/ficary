@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+**The AI note check through Claude Code no longer fills the status log**
+
+* With the AI provider set to Claude Code, every request put a long
+  line in the status log: where the Claude Code program is, its
+  version, how long it took, how many tokens it used and how the
+  request was signed in. That was one line or more for each chapter
+  checked, and two more before the first. Those lines go to the log
+  file only now. The same holds for the Test button in AI settings and
+  for the command line.
+* A request that fails is still shown, and each story's closing line
+  ("AI note check: 3 chapters checked, notes removed from 1.") is
+  unchanged.
+
 ## 2.25.0 — 2026-12-11
 
 **New chapters are found while Ficary is open, and said at once**

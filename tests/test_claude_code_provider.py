@@ -1219,6 +1219,55 @@ class TestTheNoteCheckThroughClaudeCode:
         assert any("AI note check did not run" in line for line in lines), lines
 
 
+# ── What the person is shown ─────────────────────────────────────
+#
+# The main window's status log, and the terminal on the command line, show every log record at Info or above that is not marked ``ui_already_emitted``. A marked record goes to the log file only.
+
+
+def shown_to_the_person(records) -> list[str]:
+    return [record.getMessage() for record in records if record.levelno >= logging.INFO and not getattr(record, "ui_already_emitted", False)]
+
+
+def from_claude_code(records) -> list:
+    return [record for record in records if record.name == "ficary.claude_code"]
+
+
+class TestWhatTheStatusLogShows:
+    def test_a_book_checked_without_trouble_shows_nothing_but_what_the_note_check_says(self, stand_in, tmp_path, cache_root, caplog):
+        """Every request used to put a line in the status log naming the program's file, its version, the tokens it used and how it was signed in: one or more for each chapter, and two more before the first."""
+        caplog.set_level(logging.INFO)
+        stand_in.replies('{"1": false, "2": false, "3": false, "4": false}')
+        export(make_story(3), tmp_path / "out", stand_in.config())
+        assert len(stand_in.story_requests()) == 3
+        assert shown_to_the_person(caplog.records) == []
+
+    def test_the_log_file_still_has_a_line_for_every_request(self, stand_in, tmp_path, cache_root, caplog):
+        """It is the only record that each request went out on the plan, and the only account of a run on somebody else's computer."""
+        caplog.set_level(logging.INFO)
+        stand_in.replies('{"1": false, "2": false, "3": false, "4": false}')
+        export(make_story(3), tmp_path / "out", stand_in.config())
+        said = [record.getMessage() for record in from_claude_code(caplog.records)]
+        # The question asked before any story is sent, then one for each chapter.
+        assert len([line for line in said if "answered" in line and "plan sign-in confirmed" in line]) == 4
+        assert len([line for line in said if "found at" in line]) == 1
+
+    def test_a_request_that_fails_is_still_shown(self, stand_in, tmp_path, cache_root, caplog):
+        """The note check's own line about a chapter it could not check is kept out of the status log, so this is the only word of a failure before the book's closing line."""
+        caplog.set_level(logging.INFO)
+        stand_in.behaves("prints-nonsense")
+        export(make_story(2), tmp_path / "out", stand_in.config())
+        shown = shown_to_the_person(from_claude_code(caplog.records))
+        assert len([line for line in shown if "failed" in line]) == 2, shown
+
+    def test_the_test_button_shows_nothing_of_claude_codes_either(self, stand_in, caplog):
+        """Its answer is in the settings window. The status log is behind that window."""
+        caplog.set_level(logging.INFO)
+        result = attribution.probe_llm_endpoint(provider="claude-code", endpoint=str(stand_in.program), model="haiku")
+        assert result.ok
+        assert any("sign-in" in record.getMessage() for record in from_claude_code(caplog.records))
+        assert shown_to_the_person(from_claude_code(caplog.records)) == []
+
+
 # ── The Test button ──────────────────────────────────────────────
 
 
