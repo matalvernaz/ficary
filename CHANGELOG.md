@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.25.2 — 2026-12-16
 
 **BookNLP works with PyTorch 2.16**
 
