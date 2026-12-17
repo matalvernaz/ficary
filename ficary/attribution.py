@@ -1346,6 +1346,7 @@ def _refine_with_fastcoref(segments, full_text):
 _booknlp_cache: dict[str, object] = {}
 _booknlp_windows_patched = False
 _booknlp_state_dict_patched = False
+_booknlp_base_model_patched = False
 _booknlp_text_encoding_patched = False
 
 
@@ -1596,6 +1597,56 @@ def _patch_booknlp_state_dict() -> None:
     _booknlp_state_dict_patched = True
 
 
+def _patch_booknlp_base_model() -> None:
+    """Build each BookNLP model's BERT from its config alone, never from
+    Google's saved weights.
+
+    BookNLP builds its three models with
+    ``BertModel.from_pretrained("google/bert_uncased_...")`` and then
+    loads its own file over the result with a strict
+    ``load_state_dict``, which replaces every one of those weights. So
+    the download of Google's weights (38 to 440 MB a model) is thrown
+    away. It is also what breaks: on Hugging Face those weights are a
+    ``pytorch_model.bin`` in the format torch used before 1.6, and
+    torch 2.16 refuses that format when asked for weights only, which
+    is how transformers asks. The backend then fell back to builtin on
+    every story.
+
+    We replace ``BertModel`` inside the three modules that build one
+    (``tagger``, ``bert_coref_quote_pronouns``, ``speaker_attribution``)
+    with a stand-in whose ``from_pretrained`` reads the model's config,
+    a small JSON file, and builds the model from that, in eval mode as
+    the real ``from_pretrained`` leaves it. The finished models are the
+    same number for number. A call with any other arguments goes to the
+    real class unchanged, since it is not the call this was written for.
+
+    This leans on BookNLP's ``load_state_dict`` being strict: a weight
+    missing from BookNLP's file raises there, so nothing can be left at
+    the random values a model built from its config starts with.
+    """
+    global _booknlp_base_model_patched
+    if _booknlp_base_model_patched:
+        return
+
+    from booknlp.english import bert_coref_quote_pronouns, speaker_attribution, tagger
+
+    class _BertModelFromItsConfig:
+        @staticmethod
+        def from_pretrained(name, *a, **k):
+            from transformers import BertConfig, BertModel
+
+            if a or k:
+                return BertModel.from_pretrained(name, *a, **k)
+            model = BertModel(BertConfig.from_pretrained(name))
+            model.eval()
+            return model
+
+    for mod in (tagger, bert_coref_quote_pronouns, speaker_attribution):
+        mod.BertModel = _BertModelFromItsConfig
+
+    _booknlp_base_model_patched = True
+
+
 def _patch_booknlp_text_encoding() -> None:
     """Force every text-mode ``open()`` inside BookNLP to use UTF-8.
 
@@ -1729,6 +1780,7 @@ def _get_booknlp_model(model_size: str):
     _load_booknlp_modules()
     _patch_booknlp_windows_paths()
     _patch_booknlp_state_dict()
+    _patch_booknlp_base_model()
     _patch_booknlp_text_encoding()
     from booknlp.booknlp import BookNLP
     logger.info("BookNLP: constructing model (size=%s)", model_size)

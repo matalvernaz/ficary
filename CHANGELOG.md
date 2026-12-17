@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+**BookNLP works with PyTorch 2.16**
+
+* With PyTorch 2.16, BookNLP stopped working: every story fell back to
+  the built-in speech attribution, with a warning in the status log
+  that the backend failed on "a checkpoint that is not in the zipfile
+  format". A BookNLP add-on installed, or installed again, since that
+  PyTorch came out has it. One installed earlier kept working.
+* The cause was a download BookNLP never needed. Before loading its
+  own model it fetched Google's base model, which is saved in a format
+  PyTorch 2.16 no longer reads, and then replaced every number in it
+  with its own. Ficary now has BookNLP build that base model from its
+  small settings file instead, so Google's file is never fetched or
+  read. The finished model is the same, number for number, and so are
+  BookNLP's results.
+* BookNLP's first use downloads less because of it: about 140 MB less
+  for the small model and about 710 MB less for the big one.
+* The Docker image for 2.25.1 was never published. The check that runs
+  BookNLP inside each new image failed on this, so the image stayed at
+  2.25.0.
+
 ## 2.25.1 — 2026-12-16
 
 **The AI note check through Claude Code no longer fills the status log**

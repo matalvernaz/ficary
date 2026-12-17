@@ -1,8 +1,13 @@
 """Regression tests for the two attribution backends that fell back to builtin on every story:
 fastcoref (its clusters were read as spans when they were strings, and its last release can't
-load under transformers 5) and BookNLP (setuptools 82 removed the pkg_resources it imports).
+load under transformers 5) and BookNLP (setuptools 82 removed the pkg_resources it imports, and
+torch 2.16 refuses the format Google's base weights are saved in).
 The fakes copy the real libraries' behaviour, including fastcoref returning strings by default."""
+import importlib.util
+import json
 import os
+import pickle
+import subprocess
 import sys
 import types
 
@@ -250,6 +255,192 @@ def test_booknlp_modules_load_before_anything_patches_them(monkeypatch):
         attribution._get_booknlp_model("small")
 
     assert calls == ["models", "load modules", "first patch"]
+
+
+# ── BookNLP and Google's base weights ─────────────────────────────
+
+BASE_MODEL = "google/bert_uncased_L-4_H-256_A-4"
+
+# What torch 2.16 answers when transformers asks it for Google's weights, which are saved in
+# the format torch used before 1.6. Earlier torch versions loaded them.
+THE_REFUSAL = "Cannot use ``weights_only=True`` with a checkpoint that is not in the zipfile format"
+
+
+class _FakeBertConfig:
+    def __init__(self, name):
+        self.name = name
+
+    @classmethod
+    def from_pretrained(cls, name):
+        return cls(name)
+
+
+class _FakeBertModel:
+    """Behaves like transformers' BertModel where it matters here: built from a config it starts
+    in training mode, and ``from_pretrained`` reads the saved weights, which torch 2.16 refuses."""
+
+    asked_for_weights = []
+
+    def __init__(self, config):
+        self.config = config
+        self.training = True
+
+    def eval(self):
+        self.training = False
+        return self
+
+    @classmethod
+    def from_pretrained(cls, name, *args, **kwargs):
+        cls.asked_for_weights.append((name, args, kwargs))
+        raise pickle.UnpicklingError(THE_REFUSAL)
+
+
+BOOKNLP_MODULES_THAT_BUILD_A_BASE_MODEL = ("tagger", "bert_coref_quote_pronouns", "speaker_attribution")
+
+# The line each of the three real modules builds its base model with.
+A_MODULE_THAT_BUILDS_A_BASE_MODEL = (
+    "from transformers import BertModel\n"
+    "def build(name):\n"
+    "    return BertModel.from_pretrained(name)\n"
+)
+
+
+def _write_a_booknlp_that_builds_base_models(folder):
+    english = folder / "booknlp" / "english"
+    english.mkdir(parents=True)
+    (folder / "booknlp" / "__init__.py").write_text("")
+    (folder / "booknlp" / "booknlp.py").write_text(
+        "from booknlp.english import tagger\n"
+        "class BookNLP:\n"
+        "    def __init__(self, language, settings):\n"
+        f"        self.base_model = tagger.build({BASE_MODEL!r})\n"
+    )
+    (english / "__init__.py").write_text("")
+    for name in BOOKNLP_MODULES_THAT_BUILD_A_BASE_MODEL:
+        (english / f"{name}.py").write_text(A_MODULE_THAT_BUILDS_A_BASE_MODEL)
+
+
+@pytest.fixture
+def booknlp_that_builds_base_models(tmp_path, monkeypatch):
+    """A booknlp package whose three model modules build a base model the way the real ones do,
+    beside a transformers whose saved weights torch refuses. Gives the three modules."""
+    _write_a_booknlp_that_builds_base_models(tmp_path)
+    transformers = types.ModuleType("transformers")
+    transformers.BertConfig = _FakeBertConfig
+    transformers.BertModel = _FakeBertModel
+    monkeypatch.setitem(sys.modules, "transformers", transformers)
+    monkeypatch.setattr(_FakeBertModel, "asked_for_weights", [])
+    monkeypatch.setattr(attribution, "_booknlp_base_model_patched", False)
+    for loaded in [name for name in sys.modules if name == "booknlp" or name.startswith("booknlp.")]:
+        monkeypatch.delitem(sys.modules, loaded)
+    monkeypatch.setattr(sys, "path", [str(tmp_path)] + sys.path)
+    import booknlp.english
+    modules = [importlib.import_module(f"booknlp.english.{name}") for name in BOOKNLP_MODULES_THAT_BUILD_A_BASE_MODEL]
+    yield modules
+    for loaded in [name for name in sys.modules if name == "booknlp" or name.startswith("booknlp.")]:
+        del sys.modules[loaded]
+
+
+def test_booknlp_left_alone_is_refused_googles_weights(booknlp_that_builds_base_models):
+    for module in booknlp_that_builds_base_models:
+        with pytest.raises(pickle.UnpicklingError):
+            module.build(BASE_MODEL)
+
+
+def test_booknlp_builds_its_base_models_without_reading_googles_weights(booknlp_that_builds_base_models):
+    attribution._patch_booknlp_base_model()
+
+    built = [module.build(BASE_MODEL) for module in booknlp_that_builds_base_models]
+
+    assert [model.config.name for model in built] == [BASE_MODEL] * 3
+    assert _FakeBertModel.asked_for_weights == []
+
+
+def test_the_base_model_is_in_eval_mode_as_from_pretrained_leaves_it(booknlp_that_builds_base_models):
+    attribution._patch_booknlp_base_model()
+
+    built = [module.build(BASE_MODEL) for module in booknlp_that_builds_base_models]
+
+    assert [model.training for model in built] == [False] * 3
+
+
+def test_a_call_with_other_arguments_goes_to_the_real_class(booknlp_that_builds_base_models):
+    attribution._patch_booknlp_base_model()
+    tagger = booknlp_that_builds_base_models[0]
+
+    with pytest.raises(pickle.UnpicklingError):
+        tagger.BertModel.from_pretrained(BASE_MODEL, revision="main")
+
+    assert _FakeBertModel.asked_for_weights == [(BASE_MODEL, (), {"revision": "main"})]
+
+
+def test_the_base_models_are_patched_before_booknlp_is_constructed(booknlp_that_builds_base_models, monkeypatch):
+    for step in ("_ensure_booknlp_models", "_load_booknlp_modules", "_patch_booknlp_windows_paths",
+                 "_patch_booknlp_state_dict", "_patch_booknlp_text_encoding"):
+        monkeypatch.setattr(attribution, step, lambda *args: None)
+
+    model = attribution._get_booknlp_model("small")
+
+    assert model.base_model.config.name == BASE_MODEL
+    assert _FakeBertModel.asked_for_weights == []
+
+
+# The same thing against the real transformers, in a process of its own so that torch is not
+# loaded into the test run. The model folder's saved weights are not weights at all, so reading
+# them fails under any torch; the first step checks that, and the last that nothing read them.
+THE_REAL_LIBRARY_CHECK = r"""
+import sys
+import transformers
+from ficary import attribution
+from booknlp.english import tagger
+
+folder = sys.argv[1]
+try:
+    transformers.BertModel.from_pretrained(folder)
+except Exception:
+    print("the real from_pretrained fails on these weights")
+attribution._patch_booknlp_base_model()
+model = tagger.build(folder)
+print("built a", type(model).__name__)
+print("hidden size", model.config.hidden_size)
+print("training", model.training)
+print("weights", sum(parameter.numel() for parameter in model.parameters()) > 0)
+"""
+
+
+@pytest.mark.skipif(
+    importlib.util.find_spec("transformers") is None or importlib.util.find_spec("torch") is None,
+    reason="needs transformers and torch, which only the speech attribution add-ons install",
+)
+def test_the_real_transformers_builds_a_base_model_whose_saved_weights_cannot_be_read(tmp_path):
+    model_folder = tmp_path / "a-base-model"
+    model_folder.mkdir()
+    (model_folder / "config.json").write_text(json.dumps({
+        "model_type": "bert", "vocab_size": 40, "hidden_size": 16, "num_hidden_layers": 1,
+        "num_attention_heads": 2, "intermediate_size": 32, "max_position_embeddings": 24,
+    }))
+    (model_folder / "pytorch_model.bin").write_bytes(b"these are not weights" * 50)
+    package_folder = tmp_path / "packages"
+    package_folder.mkdir()
+    _write_a_booknlp_that_builds_base_models(package_folder)
+    repository = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    environment = dict(os.environ)
+    environment["PYTHONPATH"] = os.pathsep.join([str(package_folder), repository])
+    environment["HF_HUB_OFFLINE"] = "1"
+
+    finished = subprocess.run(
+        [sys.executable, "-c", THE_REAL_LIBRARY_CHECK, str(model_folder)],
+        capture_output=True, text=True, env=environment, timeout=300,
+    )
+
+    assert finished.returncode == 0, finished.stderr[-2000:]
+    assert finished.stdout.splitlines() == [
+        "the real from_pretrained fails on these weights",
+        "built a BertModel",
+        "hidden size 16",
+        "training False",
+        "weights True",
+    ]
 
 
 # ── BookNLP output parsing ────────────────────────────────────────
