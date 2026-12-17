@@ -230,7 +230,13 @@ class TestBuildMetadata:
             {"words": 99, "chapters": 5, "status": "ongoing"}
         )
         assert extra["words"] == 99
-        assert extra["status"] == "ongoing"
+        # FicHub's "ongoing", in the words a scrape of FFN writes.
+        assert extra["status"] == "In-Progress"
+
+    def test_fichub_status_words_become_ffn_words(self):
+        assert fichub._build_metadata({"status": "complete"})["status"] == "Complete"
+        assert fichub._build_metadata({"status": "ongoing"})["status"] == "In-Progress"
+        assert fichub._build_metadata({"status": "something new"})["status"] == "something new"
 
     def test_bad_epoch_dropped(self):
         extra = fichub._build_metadata(

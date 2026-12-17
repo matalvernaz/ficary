@@ -174,6 +174,14 @@ def _plain_text(html: Optional[str]) -> str:
     return BeautifulSoup(html, "lxml").get_text(" ", strip=True)
 
 
+# FicHub's own status words, in the words a scrape of FanFiction.net
+# writes. Any other word is kept as FicHub gives it.
+_FICHUB_STATUS_WORDS = {
+    "complete": "Complete",
+    "ongoing": "In-Progress",
+}
+
+
 def _build_metadata(meta: dict) -> dict:
     """Map a FicHub ``meta`` block to the ``Story.metadata`` keys the
     exporters and metadata-header builder read.
@@ -196,8 +204,14 @@ def _build_metadata(meta: dict) -> dict:
     put("words", raw.get("words"), meta.get("words"))
     put("chapters", raw.get("chapters"), meta.get("chapters"))
     # FFN's own wording is "Complete"; FicHub's top-level status is the
-    # lowercase "complete"/"ongoing". Prefer the raw FFN string.
-    put("status", raw.get("status"), meta.get("status"))
+    # lowercase "complete"/"ongoing". Prefer the raw FFN string, and put
+    # FicHub's in the words a scrape of FFN writes, so a story's title
+    # page says the same whichever way it was fetched.
+    put(
+        "status",
+        raw.get("status"),
+        _FICHUB_STATUS_WORDS.get(str(meta.get("status") or "").strip().lower(), meta.get("status")),
+    )
     put("rating", raw.get("rated"))
     put("language", raw.get("language"))
     put("genre", raw.get("genres"))

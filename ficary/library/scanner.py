@@ -153,27 +153,6 @@ class ScanResult:
     error_files: list[tuple[Path, str]] = field(default_factory=list)
 
 
-def _resolve_abandoned_threshold(override: int | None) -> int:
-    """Return the abandonment threshold in days, or 0 when disabled.
-
-    Precedence: explicit ``override`` arg > ``KEY_LIBRARY_ABANDONED_
-    AFTER_DAYS`` pref > 0. The pref lookup is lazy so the scanner
-    stays importable in test/headless contexts where Prefs' wx-
-    settings backend can't initialise.
-    """
-    if override is not None:
-        return max(0, int(override))
-    try:
-        from ..prefs import KEY_LIBRARY_ABANDONED_AFTER_DAYS, Prefs
-        raw = Prefs().get(KEY_LIBRARY_ABANDONED_AFTER_DAYS) or ""
-    except Exception:
-        return 0
-    try:
-        return max(0, int(raw))
-    except (TypeError, ValueError):
-        return 0
-
-
 def _resolve_bucket_folders() -> tuple[str, str]:
     """Return ``(adult_folder, original_folder)`` from user prefs, or
     the built-in defaults when prefs can't be read (test/headless).
@@ -212,15 +191,15 @@ def scan(
     results instead of merging — use it when the user wants orphans
     (files deleted off disk) dropped from the index.
 
-    ``abandoned_after_days`` controls the inline abandoned-WIP sweep
-    that runs at the end of every scan. ``None`` (the default) reads
-    the threshold from ``KEY_LIBRARY_ABANDONED_AFTER_DAYS`` in user
-    prefs; ``0`` disables the sweep for this run regardless of the
-    pref; any positive integer forces the threshold to that value.
-    Rolling the sweep into ``scan`` matches user expectation —
-    "just a thing that happens when I scan" — and folds the
-    newly-marked count into :class:`ScanResult` so the CLI summary
-    can surface it.
+    ``abandoned_after_days`` asks for the abandoned-WIP sweep at the
+    end of this scan: any positive number of days marks the unfinished
+    stories that have been quiet that long, so update checks skip them
+    (``abandoned.mark_abandoned``). ``None`` (the default) and ``0`` mark
+    nothing. Only the command line's ``--abandoned-after-days`` asks.
+    The setting in Preferences used to run the sweep on every scan; since
+    2026-12-17 it only decides which stories the library shows as
+    abandoned, and they go on being checked (Matt chose that: a story
+    whose author comes back after years is still found).
     """
     root = Path(root).expanduser().resolve()
     if not root.is_dir():
@@ -314,7 +293,7 @@ def scan(
         index, root, entries_before, unidentified_before, unlisted_folders, result,
     )
 
-    days = _resolve_abandoned_threshold(abandoned_after_days)
+    days = max(0, int(abandoned_after_days or 0))
     if days > 0:
         # Late import: abandoned.py imports extract_status out of
         # updater.py, and scanner.py is itself imported from cli.py

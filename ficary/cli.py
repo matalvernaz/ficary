@@ -3116,7 +3116,7 @@ def _handle_scan_library(args: argparse.Namespace) -> None:
     if result.newly_abandoned:
         print(
             f"Marked {result.newly_abandoned} WIP(s) as abandoned "
-            "(unchanged beyond the configured threshold). "
+            f"(no update on their site in over {args.abandoned_after_days} days). "
             "--list-abandoned to review, --revive-abandoned URL to undo."
         )
     if result.duplicates:
@@ -3332,8 +3332,11 @@ def _handle_library_stats(args: argparse.Namespace) -> None:
         sys.exit(1)
     root_resolved = root.resolve()
 
+    from .library.story_status import quiet_after_days_from
+    from .prefs import Prefs
+
     idx = LibraryIndex.load()
-    stats = compute_stats(root_resolved, idx)
+    stats = compute_stats(root_resolved, idx, quiet_after_days=quiet_after_days_from(Prefs()))
     if stats.total_stories == 0 and stats.untrackable_files == 0:
         print(
             f"No stories indexed for {root_resolved}. "
@@ -4658,12 +4661,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="DAYS",
         help=(
-            "With --scan-library: auto-mark WIPs (status != Complete) "
-            "whose file mtime is older than DAYS days as abandoned, "
-            "so subsequent --update-library runs skip them. Overrides "
-            "the KEY_LIBRARY_ABANDONED_AFTER_DAYS user pref for this "
-            "run. 0 disables the sweep regardless of pref. Unset: "
-            "use the pref (default: 0 / off)."
+            "With --scan-library: mark WIPs (status != Complete) "
+            "that last updated on their site more than DAYS days ago "
+            "as abandoned (by the file's modified time when the file "
+            "gives no date), so later update checks skip them. "
+            "Unset or 0: mark nothing."
         ),
     )
     parser.add_argument(

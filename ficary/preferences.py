@@ -935,18 +935,20 @@ class PreferencesDialog(wx.Dialog):
         # A whole number of days; 9999 (about 27 years) is past the point
         # where anyone would want a story checked.
         row, self.library_abandoned_ctrl = self._labeled_row(
-            panel, _("Mark WIPs as &abandoned after (days; 0 = off):"),
+            panel, _("Show unfinished stories as &abandoned after (days; 0 = off):"),
             lambda p: wx.SpinCtrl(p, min=0, max=9999, initial=0),
             help_text=(
-                _("When Import Existing Folder runs, unfinished stories whose "
-                "file hasn't changed in this many days are marked abandoned "
-                "and skipped in later update checks. Set 0 to turn this "
-                "off. Around 730 (two years) is a reasonable starting point. "
+                _("An unfinished story that hasn't updated on its site in "
+                "this many days shows as Abandoned in the Library tab. It is "
+                "still checked for new chapters, and shows as in progress "
+                "again when one arrives. Set 0 to turn this off. Around 730 "
+                "(two years) is a reasonable starting point. To stop checking "
+                "a story at all, choose Mark Abandoned from its Story Actions; "
                 "Library > Manage Abandoned Stories (Ctrl+Shift+A) brings "
-                "them back.")
+                "those back.")
             ),
         )
-        self.library_abandoned_ctrl.SetName(_("Abandoned-after threshold in days"))
+        self.library_abandoned_ctrl.SetName(_("Show unfinished stories as abandoned after, in days"))
         sizer.Add(row, 0, wx.ALL, 6)
 
         panel.SetSizer(sizer)

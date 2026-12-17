@@ -14,16 +14,23 @@ Reviving (unmarking) one or all stories is a single CLI flag away
 — there's no delete step, just a flag flip, so a silently-restored
 author's update path stays painless.
 
-Two signals determine abandonment in the auto-mark sweep:
+Two signals determine abandonment in the sweep, which only runs when
+asked for (``--scan-library --abandoned-after-days``):
 
 1. **Status is NOT Complete** — finished fics are the
    ``--skip-stale-complete`` feature's territory. Abandonment is
    specifically about WIPs the author has walked away from.
-2. **File mtime is older than ``days`` days.** The local file's
-   last-written time is the best proxy for "when did a new chapter
-   land" that we have without introducing a new tracked field.
-   A fic we re-downloaded yesterday isn't abandoned even if its
-   first chapter went up a decade ago.
+2. **The story last updated on its site more than ``days`` days
+   ago**, by the date in its file (the index's ``story_updated``).
+   Only a story whose file gives no date goes by the file's own
+   modified time. The sweep used to go by that time for every story,
+   and anything that rewrites a file resets it (a fresh copy, copying
+   the library to another drive), so stories quiet for a decade were
+   never marked (Matt's library, 2026-12-17).
+
+Which stories the library SHOWS as abandoned is ``story_status``'s
+business: there a story quiet for too long counts without being
+marked, and goes on being checked for new chapters.
 
 Existing ``abandoned_at`` entries are not re-stamped; the mark is
 sticky until ``revive_abandoned`` clears it.
@@ -110,6 +117,18 @@ class MarkReport:
         return "\n".join(lines)
 
 
+def _story_updated_epoch(entry: dict) -> float | None:
+    """When the story last updated on its site, as epoch seconds at the
+    start of that day (UTC), from the index's ``story_updated``. None
+    when the entry has no date or one that can't be read."""
+    raw = str(entry.get("story_updated") or "")[:10]
+    try:
+        day = datetime.strptime(raw, "%Y-%m-%d")
+    except ValueError:
+        return None
+    return day.replace(tzinfo=timezone.utc).timestamp()
+
+
 def mark_abandoned(
     index: LibraryIndex,
     root: Path,
@@ -118,7 +137,8 @@ def mark_abandoned(
     now_epoch: float | None = None,
 ) -> MarkReport:
     """Stamp ``abandoned_at`` on any WIP stor(y/ies) in ``root``
-    whose file mtime is older than ``days`` days.
+    that last updated on its site more than ``days`` days ago (by the
+    file's modified time when the file gives no date).
 
     The caller is responsible for calling :meth:`LibraryIndex.save`
     afterwards — same contract as :func:`store_hashes` — so a
@@ -169,12 +189,14 @@ def mark_abandoned(
             report.kept_complete += 1
             continue
 
-        try:
-            file_mtime = path.stat().st_mtime
-        except OSError:
-            report.kept_missing += 1
-            continue
-        if file_mtime >= cutoff_epoch:
+        last_change_epoch = _story_updated_epoch(entry)
+        if last_change_epoch is None:
+            try:
+                last_change_epoch = path.stat().st_mtime
+            except OSError:
+                report.kept_missing += 1
+                continue
+        if last_change_epoch >= cutoff_epoch:
             report.kept_fresh += 1
             continue
 

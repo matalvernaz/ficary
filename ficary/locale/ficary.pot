@@ -330,7 +330,7 @@ msgid ""
 "downloads are sorted into it automatically instead."
 msgstr ""
 
-#: ficary/gui.py:1103 ficary/preferences.py:877 ficary/preferences.py:1035
+#: ficary/gui.py:1103 ficary/preferences.py:877 ficary/preferences.py:1037
 msgid "&Browse..."
 msgstr ""
 
@@ -722,7 +722,7 @@ msgstr ""
 msgid "Log &Level"
 msgstr ""
 
-#: ficary/gui.py:5889 ficary/preferences.py:1017
+#: ficary/gui.py:5889 ficary/preferences.py:1019
 msgid "&Save log to file"
 msgstr ""
 
@@ -1501,23 +1501,24 @@ msgid "Miscellaneous folder name"
 msgstr ""
 
 #: ficary/preferences.py:938
-msgid "Mark WIPs as &abandoned after (days; 0 = off):"
+msgid "Show unfinished stories as &abandoned after (days; 0 = off):"
 msgstr ""
 
 #: ficary/preferences.py:941
 msgid ""
-"When Import Existing Folder runs, unfinished stories whose file hasn't "
-"changed in this many days are marked abandoned and skipped in later update "
-"checks. Set 0 to turn this off. Around 730 (two years) is a reasonable "
-"starting point. Library > Manage Abandoned Stories (Ctrl+Shift+A) brings "
-"them back."
+"An unfinished story that hasn't updated on its site in this many days shows "
+"as Abandoned in the Library tab. It is still checked for new chapters, and "
+"shows as in progress again when one arrives. Set 0 to turn this off. Around "
+"730 (two years) is a reasonable starting point. To stop checking a story at "
+"all, choose Mark Abandoned from its Story Actions; Library > Manage "
+"Abandoned Stories (Ctrl+Shift+A) brings those back."
 msgstr ""
 
-#: ficary/preferences.py:949
-msgid "Abandoned-after threshold in days"
+#: ficary/preferences.py:951
+msgid "Show unfinished stories as abandoned after, in days"
 msgstr ""
 
-#: ficary/preferences.py:971
+#: ficary/preferences.py:973
 msgid ""
 "When enabled, ficary polls every watch on a schedule while the app is open "
 "and sends notifications for new chapters, new author works, and new search "
@@ -1525,72 +1526,72 @@ msgid ""
 "watches from Watchlist → Manage watchlist (Ctrl+W)."
 msgstr ""
 
-#: ficary/preferences.py:980
+#: ficary/preferences.py:982
 msgid "&Automatically poll the watchlist while ficary is open"
 msgstr ""
 
-#: ficary/preferences.py:983
+#: ficary/preferences.py:985
 msgid "Automatically poll the watchlist in the background"
 msgstr ""
 
-#: ficary/preferences.py:989
+#: ficary/preferences.py:991
 msgid "Poll &interval:"
 msgstr ""
 
-#: ficary/preferences.py:992
+#: ficary/preferences.py:994
 msgid "Poll interval"
 msgstr ""
 
-#: ficary/preferences.py:996
+#: ficary/preferences.py:998
 msgid ""
 "The interval is also capped internally at 5 minutes — faster polling risks "
 "tripping FFN's captcha on moderately sized watchlists."
 msgstr ""
 
-#: ficary/preferences.py:1010
+#: ficary/preferences.py:1012
 msgid "&Log level:"
 msgstr ""
 
-#: ficary/preferences.py:1013
+#: ficary/preferences.py:1015
 msgid "Log level"
 msgstr ""
 
-#: ficary/preferences.py:1019
+#: ficary/preferences.py:1021
 msgid "Save log to file"
 msgstr ""
 
-#: ficary/preferences.py:1023
+#: ficary/preferences.py:1025
 msgid ""
 "Rotating file (1 MB × 3 backups). Use 'Open log folder' from the View menu "
 "to reveal it."
 msgstr ""
 
-#: ficary/preferences.py:1029
+#: ficary/preferences.py:1031
 msgid "Log &folder:"
 msgstr ""
 
-#: ficary/preferences.py:1033
+#: ficary/preferences.py:1035
 msgid "Log folder"
 msgstr ""
 
-#: ficary/preferences.py:1041
+#: ficary/preferences.py:1043
 msgid ""
 "Where to write the log file. Leave blank for the default (<portable>/logs). "
 "Point it at a synced or shared folder to make logs easy to hand off. Applied"
 " when you click OK; a bad or unwritable path falls back to the default."
 msgstr ""
 
-#: ficary/preferences.py:1155
+#: ficary/preferences.py:1157
 #, python-brace-format
 msgid "(saved: {library})"
 msgstr ""
 
-#: ficary/preferences.py:1159
+#: ficary/preferences.py:1161
 #, python-brace-format
 msgid "(saved: {folder})"
 msgstr ""
 
-#: ficary/preferences.py:1209
+#: ficary/preferences.py:1211
 msgid "Choose log folder"
 msgstr ""
 

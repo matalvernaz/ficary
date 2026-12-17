@@ -448,13 +448,18 @@ Library covers both folders in one pass.
   skipped by default.
 - **Update one file:** File → Update File (Ctrl+Shift+F), or
   `ficary -u "Path/To/Story.epub"`.
-- **Give up on dead WIPs.** Ficary can mark unfinished stories that
-  haven't changed in a long time (two years, say) as abandoned, so
-  update runs stop wasting time on them. If the author comes back,
-  revive the story and it's checked again. Set how long in Library →
-  Library Settings; Library → Manage Abandoned Stories (Ctrl+Shift+A)
-  lists them for reviewing and reviving; the same works from the
-  command line (`--list-abandoned`, `--revive-abandoned`).
+- **Every story has a status.** The Details box under the story list
+  says Complete, Abandoned or In progress. An unfinished story that
+  hasn't updated on its site for a long time (two years, say) shows as
+  abandoned; set how long in Library → Library Settings. It is still
+  checked for new chapters now and then, and shows as in progress again
+  if the author comes back.
+- **Give up on dead WIPs.** Mark Abandoned on a story's Story Actions
+  stops update checks for it altogether. Library → Manage Abandoned
+  Stories (Ctrl+Shift+A) lists those for reviewing and reviving; the
+  same works from the command line (`--list-abandoned`,
+  `--revive-abandoned`, and `--scan-library DIR --abandoned-after-days
+  DAYS` to mark every unfinished story quiet for that long).
 - **Large libraries** have extra speed levers — see
   [Using the command line](#using-the-command-line).
 

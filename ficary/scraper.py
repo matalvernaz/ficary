@@ -2404,6 +2404,12 @@ class FFNScraper(BaseScraper):
                 else:
                     bare.append(seg)
 
+            # FanFiction.net writes "Status: Complete" on a finished story
+            # and nothing at all on one still being written, so a story
+            # without it is in progress. Left out, the story's file had no
+            # status and the library showed none (Matt, 2026-12-17).
+            extra.setdefault("status", "In-Progress")
+
             if len(bare) >= 1:
                 extra["language"] = bare[0]
             if len(bare) >= 2:

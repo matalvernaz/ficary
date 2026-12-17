@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased
+
+**Every story in the library has a status: Complete, Abandoned or In progress**
+
+* The Library tab's Details box now has a Status line in place of
+  "Abandoned: yes/no". A finished story says Complete, whatever words
+  its site used ("Completed", "complete"). A story says Abandoned when
+  it was marked abandoned, when its own status says so (Royal Road's
+  "Dropped" included), or when it hasn't updated on its site for longer
+  than the setting below, and the line says which. Everything else says
+  In progress, including stories with no status at all.
+* Unfinished FanFiction.net stories had no status: the site only says
+  "Status: Complete" once a story is finished, so their files had no
+  Status line. New downloads and updates now write "In-Progress", and
+  FicHub's "ongoing" and "complete" become "In-Progress" and "Complete"
+  as well, so a story's title page says the same however it was
+  fetched. Files already saved aren't rewritten; the library shows them
+  as in progress anyway.
+* Stories that stopped updating years ago were never marked abandoned.
+  The automatic marking went by when the story's file last changed, and
+  anything that rewrites the file (a fresh copy, copying the library to
+  another drive) set that clock back to zero.
+* The Library preference is now "Show unfinished stories as abandoned
+  after (days)", and it goes by when the story last updated on its site.
+  It no longer marks anything: a story shown as abandoned this way is
+  still checked for new chapters, now and then as before, and shows as
+  in progress again as soon as one arrives. Mark Abandoned on a story's
+  Story Actions still stops its update checks, as does the command
+  line's --abandoned-after-days, which also goes by the story's own
+  last-updated date now. Stories already marked stay marked; Library >
+  Manage Abandoned Stories brings them back.
+* --library-stats counts stories by the same three statuses.
+
 ## 2.25.2 — 2026-12-16
 
 **BookNLP works with PyTorch 2.16**

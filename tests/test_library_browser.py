@@ -268,6 +268,90 @@ def test_browser_abandoned_toggle(wx_app, monkeypatch, tmp_path):
         parent.Destroy()
 
 
+class _PrefsShowingAbandonedAfter(_StubPrefs):
+    """Prefs with "Show unfinished stories as abandoned after" set."""
+
+    def __init__(self, adult_root: str, days: str):
+        super().__init__(adult_root)
+        self._days = days
+
+    def get(self, key, default=None):
+        if key == _p.KEY_LIBRARY_ABANDONED_AFTER_DAYS:
+            return self._days
+        return super().get(key, default)
+
+
+def _status_line(frame, title):
+    """The Status line of the Details box for the story called ``title``."""
+    row = _select_by_title(frame, title)
+    lines = [line for line in frame._details_text(row).splitlines() if line.startswith("Status:")]
+    assert len(lines) == 1
+    return lines[0]
+
+
+def test_the_details_box_gives_every_story_a_status(wx_app, monkeypatch, tmp_path):
+    """Matt (2026-12-17): "If a story is complete that should be shown.
+    If it isn't complete or abandoned, then the status is in progress."
+    The Details box had no status at all, only whether Ficary had marked
+    the story abandoned."""
+    from ficary.library.browser import LibraryBrowserFrame
+
+    main_root = tmp_path / "lib"
+    adult_root = tmp_path / "adult"
+    main_root.mkdir()
+    adult_root.mkdir()
+    _install_index(monkeypatch, main_root, adult_root)
+    monkeypatch.setattr(LibraryIndex, "save", lambda self: None)
+    # One is a FanFiction.net story with no status, as every unfinished
+    # one downloaded before this was; Two says it is finished.
+    _entry(main_root, _AO3)["status"] = "Completed"
+
+    parent = wx.Frame(None)
+    frame = LibraryBrowserFrame(parent, _StubPrefs(str(adult_root)))
+    try:
+        frame.reload()
+        assert _status_line(frame, "One") == "Status: In progress"
+        assert _status_line(frame, "Two") == "Status: Complete"
+        assert not any(line.startswith("Abandoned:") for line in frame._details_text(_select_by_title(frame, "One")).splitlines())
+
+        frame._toggle_story_abandoned(_select_by_title(frame, "One"))
+        marked_on = _entry(main_root, _FFN)["abandoned_at"][:10]
+        assert _status_line(frame, "One") == f"Status: Abandoned (marked {marked_on}, so update checks skip it)"
+
+        frame._toggle_story_abandoned(_select_by_title(frame, "One"))
+        assert _status_line(frame, "One") == "Status: In progress"
+    finally:
+        frame.Destroy()
+        parent.Destroy()
+
+
+def test_a_story_quiet_past_the_setting_shows_abandoned_and_stays_unmarked(wx_app, monkeypatch, tmp_path):
+    """Matt chose (2026-12-17) to have old quiet stories shown as
+    abandoned but still checked for new chapters, so being quiet never
+    marks the story: its menu still offers Mark Abandoned."""
+    from ficary.library.browser import LibraryBrowserFrame
+
+    main_root = tmp_path / "lib"
+    adult_root = tmp_path / "adult"
+    main_root.mkdir()
+    adult_root.mkdir()
+    _install_index(monkeypatch, main_root, adult_root)
+    _entry(main_root, _FFN)["story_updated"] = "2019-06-02"
+
+    parent = wx.Frame(None)
+    frame = LibraryBrowserFrame(parent, _PrefsShowingAbandonedAfter(str(adult_root), "730"))
+    try:
+        frame.reload()
+        assert _status_line(frame, "One") == "Status: Abandoned (no update on its site since 2019-06-02)"
+        one = _select_by_title(frame, "One")
+        assert one.is_abandoned is False
+        assert "Mark A&bandoned" in _menu_labels(frame, one)
+        assert "abandoned_at" not in _entry(main_root, _FFN)
+    finally:
+        frame.Destroy()
+        parent.Destroy()
+
+
 def test_browser_sorting(wx_app, monkeypatch, tmp_path):
     """The Sort-by dropdown and column-header clicks reorder the list;
     the Details box carries the index's added_at date."""

@@ -198,12 +198,12 @@ KEY_LIBRARY_ADULT_FOLDER = "library_adult_folder"
 # behaviour. The library index tracks it as its own root, so the browser
 # lists and hides it independently of the main library.
 KEY_LIBRARY_ADULT_PATH = "library_adult_path"
-# Auto-mark WIP stories (status != Complete) as abandoned when
-# their file mtime is older than this many days. Non-positive
-# disables the auto-mark entirely. Marked stories are skipped by
-# --update-library until the user revives them explicitly. Off
-# (0) by default so an upgrade doesn't silently declare a pile
-# of WIPs dead on the user's first scan.
+# Show unfinished stories as abandoned in the library once they have
+# not updated on their site for this many days (story_status.py).
+# Non-positive turns it off, the default. Until 2026-12-17 this marked
+# them on every scan, which also stopped their update checks; now they
+# are only shown so and still checked, and marking is by hand (or the
+# command line's --abandoned-after-days).
 KEY_LIBRARY_ABANDONED_AFTER_DAYS = "library_abandoned_after_days"
 KEY_LIBRARY_AMBIGUOUS_PROMPT = "library_ambiguous_prompt"
 KEY_LIBRARY_REORGANIZE_CONFIRM_EACH = "library_reorganize_confirm_each"

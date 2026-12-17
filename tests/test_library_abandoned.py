@@ -402,7 +402,7 @@ def test_refresh_queue_honours_skip_abandoned_false(tmp_path: Path):
     assert len(queue) == 1
 
 
-# ── integration: scan auto-marks when abandoned_after_days > 0 ─
+# ── integration: scan marks when abandoned_after_days > 0 ─
 
 
 def test_scan_auto_marks_when_threshold_given(tmp_path: Path):
@@ -447,10 +447,12 @@ def test_scan_does_not_mark_when_threshold_zero(tmp_path: Path):
     assert result.newly_abandoned == 0
 
 
-def test_scan_reads_pref_when_no_override(tmp_path: Path, monkeypatch):
-    """With ``abandoned_after_days=None`` (default), the sweep
-    threshold comes from user prefs. Scanner must call Prefs()
-    lazily so headless tests can inject a fake."""
+def test_the_preference_alone_marks_nothing(tmp_path: Path, monkeypatch):
+    """The setting in Preferences used to mark old WIPs on every scan,
+    and a marked story is never checked for new chapters again. Since
+    2026-12-17 it only decides which stories show as abandoned (Matt
+    chose to keep them checked), so a scan with the setting on and no
+    ``abandoned_after_days`` marks nothing."""
     from ficary.library import scanner as _scanner
 
     class _FakePrefs:
@@ -460,8 +462,6 @@ def test_scan_reads_pref_when_no_override(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(
         "ficary.prefs.Prefs", _FakePrefs, raising=False,
     )
-    # The resolver imports Prefs lazily; monkeypatch the attribute
-    # on the prefs module so the scanner's own import sees the fake.
 
     lib = tmp_path / "lib"
     lib.mkdir()
@@ -473,4 +473,84 @@ def test_scan_reads_pref_when_no_override(tmp_path: Path, monkeypatch):
     _age_file(path, days=800)
 
     result = _scanner.scan(lib, index_path=_idx_path(tmp_path))
-    assert result.newly_abandoned == 1
+    assert result.newly_abandoned == 0
+    reloaded = LibraryIndex.load(_idx_path(tmp_path))
+    [(_url, entry)] = list(reloaded.stories_in(lib))
+    assert not entry.get("abandoned_at")
+
+
+# ── the sweep's clock: the story's own last update, not the file ─
+
+
+def _days_ago(days: int) -> str:
+    """The date ``days`` days before today, as the index writes it."""
+    from datetime import date, timedelta
+    return (date.today() - timedelta(days=days)).isoformat()
+
+
+def test_mark_abandoned_goes_by_when_the_story_last_updated(tmp_path: Path):
+    """A story last updated years ago, in a file written today. The
+    file is new because something rewrote it (a fresh copy, copying the
+    library to another drive), not because the story moved. The sweep
+    went by the file's time and never marked such stories: in Matt's
+    library, WIPs last updated in 2011 were still being checked."""
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    ficary_epub(
+        lib, title="Quiet since 2015",
+        url="https://www.fanfiction.net/s/70/1/",
+        status="In-Progress",
+    )
+    scan(lib, index_path=_idx_path(tmp_path))
+    idx = LibraryIndex.load(_idx_path(tmp_path))
+    [(_url, entry)] = list(idx.stories_in(lib))
+    entry["story_updated"] = "2015-03-01"
+
+    report = mark_abandoned(idx, lib, days=365)
+
+    assert report.newly_marked_count == 1
+    assert entry.get("abandoned_at")
+
+
+def test_mark_abandoned_keeps_a_story_that_updated_lately_in_an_old_file(tmp_path: Path):
+    """The other way round: the story updated on its site last week, and
+    its file's modified time is old (a copy that kept an old time). It is
+    not abandoned."""
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    path = ficary_epub(
+        lib, title="Updated last week",
+        url="https://www.fanfiction.net/s/71/1/",
+        status="In-Progress",
+    )
+    _age_file(path, days=800)
+    scan(lib, index_path=_idx_path(tmp_path))
+    idx = LibraryIndex.load(_idx_path(tmp_path))
+    [(_url, entry)] = list(idx.stories_in(lib))
+    entry["story_updated"] = _days_ago(7)
+
+    report = mark_abandoned(idx, lib, days=365)
+
+    assert report.newly_marked_count == 0
+    assert report.kept_fresh == 1
+    assert not entry.get("abandoned_at")
+
+
+def test_mark_abandoned_goes_by_the_file_when_the_story_gives_no_date(tmp_path: Path):
+    """No date in the file: the file's modified time is all there is."""
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    path = ficary_epub(
+        lib, title="No date",
+        url="https://www.fanfiction.net/s/72/1/",
+        status="In-Progress",
+    )
+    _age_file(path, days=800)
+    scan(lib, index_path=_idx_path(tmp_path))
+    idx = LibraryIndex.load(_idx_path(tmp_path))
+    [(_url, entry)] = list(idx.stories_in(lib))
+    entry["story_updated"] = None
+
+    report = mark_abandoned(idx, lib, days=365)
+
+    assert report.newly_marked_count == 1

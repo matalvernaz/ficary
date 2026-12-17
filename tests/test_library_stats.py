@@ -102,7 +102,20 @@ class TestDistributions:
         _seed(idx, tmp_path, "https://x/3", status="In-Progress")
         stats = compute_stats(tmp_path, idx)
         assert stats.by_status["Complete"] == 2
-        assert stats.by_status["In-Progress"] == 1
+        assert stats.by_status["In progress"] == 1
+
+    def test_by_status_counts_the_three_statuses_the_library_shows(self, tmp_path):
+        """Every spelling of finished is Complete, and a story with no
+        status, or one nobody recognises, is In progress: the same three
+        the Library tab's Details box gives."""
+        idx = _fresh_index(tmp_path)
+        _seed(idx, tmp_path, "https://x/1", status="Completed")
+        _seed(idx, tmp_path, "https://x/2", status="complete")
+        _seed(idx, tmp_path, "https://x/3", status=None)
+        _seed(idx, tmp_path, "https://x/4", status="ongoing")
+        _seed(idx, tmp_path, "https://x/5", status="Abandoned")
+        stats = compute_stats(tmp_path, idx)
+        assert dict(stats.by_status) == {"Complete": 2, "In progress": 2, "Abandoned": 1}
 
     def test_top_fandoms_limited_and_ordered(self, tmp_path):
         idx = _fresh_index(tmp_path)

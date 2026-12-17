@@ -53,6 +53,27 @@ class TestMetadataParsing:
         # Every chapter dropdown entry must produce a title entry
         assert len(meta["chapter_titles"]) == meta["num_chapters"]
 
+    def test_a_story_ffn_gives_no_status_is_in_progress(self, ffn_story_html):
+        """FanFiction.net writes "Status: Complete" on a finished story
+        and nothing on one still being written. Every unfinished story's
+        file had no status, and the library showed none (2026-12-17).
+        The saved page is one still being written."""
+        assert "Status:" not in ffn_story_html
+        soup = BeautifulSoup(ffn_story_html, "lxml")
+
+        meta = FFNScraper._parse_metadata(soup)
+
+        assert meta["extra"]["status"] == "In-Progress"
+
+    def test_a_finished_story_is_complete(self, ffn_story_html):
+        finished = ffn_story_html.replace(" - id: 11987060", " - Status: Complete - id: 11987060")
+        assert finished != ffn_story_html
+        soup = BeautifulSoup(finished, "lxml")
+
+        meta = FFNScraper._parse_metadata(soup)
+
+        assert meta["extra"]["status"] == "Complete"
+
 
 class TestDeletedStoryDetection:
     """FFN's deleted-story page used to carry ``<title>Story Not

@@ -159,16 +159,23 @@ def _to_int(value, default: int = 0) -> int:
             return default
 
 
-def compute_stats(root: Path, index: LibraryIndex) -> LibraryStats:
+def compute_stats(root: Path, index: LibraryIndex, *, quiet_after_days: int = 0) -> LibraryStats:
     """Build a :class:`LibraryStats` for one library root.
 
     Never raises — entries with missing or malformed fields contribute
     to ``unknown``/``other`` buckets rather than aborting the report.
+
+    Statuses are counted as the Library tab shows them: Complete,
+    Abandoned or In progress (``story_status``). ``quiet_after_days`` is
+    the Preferences setting for when a quiet story counts as abandoned.
     """
+    from .story_status import story_status
+
     root = Path(root).expanduser().resolve()
     stats = LibraryStats(root=root)
 
     now = datetime.now(tz=timezone.utc)
+    today = now.date()
     stale_cutoff = STALE_PROBE_DAYS * 24 * 3600
 
     fandom_counts: Counter[str] = Counter()
@@ -185,7 +192,8 @@ def compute_stats(root: Path, index: LibraryIndex) -> LibraryStats:
 
         stats.by_site[entry.get("adapter") or "unknown"] += 1
         stats.by_format[entry.get("format") or "unknown"] += 1
-        stats.by_status[entry.get("status") or "unknown"] += 1
+        status = story_status(entry, quiet_after_days=quiet_after_days, today=today)
+        stats.by_status[status.word] += 1
         stats.by_rating[entry.get("rating") or "unknown"] += 1
 
         for fandom in entry.get("fandoms") or []:

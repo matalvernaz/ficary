@@ -46,6 +46,7 @@ import sys
 import threading
 import webbrowser
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import urlsplit
@@ -247,6 +248,9 @@ class _Row:
     empty string when the file has none. None for a story indexed before
     summaries were kept, whose file the Summary box reads when the
     cursor rests on it (``LibraryPanel._read_summary_soon``)."""
+    status: str = ""
+    """What the Details box says the story's status is: Complete,
+    Abandoned with why, or In progress (``story_status.story_status``)."""
 
 
 def _count_on_record(entry: dict, field: str) -> Optional[int]:
@@ -596,7 +600,7 @@ class LibraryPanel(wx.Panel):
             self.details_ctrl,
             "Full details of the story highlighted in the list above — "
             "title, author, fandom, word and chapter counts, format, "
-            "library, adult and abandoned status, the dates it was added "
+            "library, adult, status (complete, abandoned or in progress), the dates it was added "
             "and last updated, file path, and source link.",
         )
         details_column.Add(self.details_ctrl, 1, wx.EXPAND)
@@ -649,6 +653,7 @@ class LibraryPanel(wx.Panel):
         instead of sorting them again, for a reload while a library update
         is still running (see ``refresh_soon``)."""
         from .index import LibraryIndex
+        from .story_status import quiet_after_days_from, story_status
         from .template import story_is_adult
 
         previous_rows = self._rows
@@ -662,6 +667,11 @@ class LibraryPanel(wx.Panel):
             return
 
         adult_root = self._configured_adult_root()
+        # Read once for the whole list: how long an unfinished story can go
+        # without an update before it shows as abandoned, and today's date
+        # to count from.
+        quiet_after_days = quiet_after_days_from(self._prefs)
+        today = date.today()
         for root_str in idx.library_roots():
             root = Path(root_str)
             try:
@@ -698,6 +708,7 @@ class LibraryPanel(wx.Panel):
                     ),
                     chapter_count=_count_on_record(entry, "chapter_count"),
                     summary=_summary_on_record(entry),
+                    status=str(story_status(entry, quiet_after_days=quiet_after_days, today=today)),
                 ))
         if keep_order:
             self._keep_order_of(previous_rows)
@@ -1203,7 +1214,7 @@ class LibraryPanel(wx.Panel):
             f"Format: {row.fmt or '(unknown)'}",
             f"Library: {row.library_label}",
             f"Adult: {adult_state}",
-            f"Abandoned: {'yes' if row.is_abandoned else 'no'}",
+            f"Status: {row.status or '(unknown)'}",
             f"Added: {_added_display(row.added_at) or '(unknown)'}",
             f"Story updated: {_added_display(row.story_updated) or '(unknown)'}",
             f"File: {row.abs_path or '(missing path)'}",
