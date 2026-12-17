@@ -9,8 +9,10 @@
   version, how long it took, how many tokens it used and how the
   request was signed in. That was one line or more for each chapter
   checked, and two more before the first. Those lines go to the log
-  file only now. The same holds for the Test button in AI settings and
-  for the command line.
+  file only now, and so does the line about the sign-in that the Test
+  button in AI settings wrote there.
+* On the command line, which keeps no log file, the same lines are
+  printed only with `--verbose`.
 * A request that fails is still shown, and each story's closing line
   ("AI note check: 3 chapters checked, notes removed from 1.") is
   unchanged.

@@ -376,6 +376,11 @@ class _WxLogHandler(logging.Handler):
         # check this flag, so the on-disk transcript is still complete.
         if getattr(record, "ui_already_emitted", False):
             return
+        # A detail for whoever reads the log afterwards (which program
+        # answered an AI request, and on which sign-in) is not news for
+        # the person watching. The log file has it.
+        if is_detail_for_the_log(record):
+            return
         try:
             msg = self.format(record)
         except Exception:
@@ -420,6 +425,7 @@ class _EarlyWarnings(logging.Handler):
 
 
 from . import legacy as _legacy
+from .logging_utils import is_detail_for_the_log
 from .download_queue import (
     DownloadCancelled,
     owns,

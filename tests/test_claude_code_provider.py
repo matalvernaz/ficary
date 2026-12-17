@@ -7,6 +7,7 @@ On Windows the stand-in is a real ``claude.exe`` (the launcher pip puts in front
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -1221,51 +1222,121 @@ class TestTheNoteCheckThroughClaudeCode:
 
 # ── What the person is shown ─────────────────────────────────────
 #
-# The main window's status log, and the terminal on the command line, show every log record at Info or above that is not marked ``ui_already_emitted``. A marked record goes to the log file only.
+# Which program answered, how fast, with how many tokens and on which sign-in is a detail for whoever reads the log afterwards. The main window has a log file for it. A command-line run has none, so there the detail is shown when --verbose asks for it.
 
-
-def shown_to_the_person(records) -> list[str]:
-    return [record.getMessage() for record in records if record.levelno >= logging.INFO and not getattr(record, "ui_already_emitted", False)]
+ANSWERS_NO_NOTES = '{"1": false, "2": false, "3": false, "4": false}'
 
 
 def from_claude_code(records) -> list:
     return [record for record in records if record.name == "ficary.claude_code"]
 
 
+@pytest.fixture
+def status_log(monkeypatch):
+    """What the main window's status log shows of some log records. The window's own handler decides, at the level the window gives it; only its hand-over to the main thread is made at once."""
+    wx = pytest.importorskip("wx")
+    from ficary.gui import _WxLogHandler
+
+    monkeypatch.setattr(wx, "CallAfter", lambda target, message: target(message))
+
+    def shown(records) -> list[str]:
+        lines: list[str] = []
+        handler = _WxLogHandler(lines.append)
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        handler.setLevel(logging.INFO)
+        for record in records:
+            if record.levelno >= handler.level:
+                handler.handle(record)
+        return lines
+
+    return shown
+
+
+@contextlib.contextmanager
+def a_command_line_run(verbose: bool):
+    """Run the body with the terminal logging a command-line run sets up.
+
+    Done inside the test body: pytest puts its own handlers on the root logger as a test's call begins, and Ficary leaves logging alone when it finds any.
+    """
+    root = logging.getLogger()
+    saved_handlers = root.handlers[:]
+    saved_level = root.level
+    for handler in saved_handlers:
+        root.removeHandler(handler)
+    try:
+        cli._configure_console_logging(verbose=verbose)
+        assert len(root.handlers) == 1
+        yield
+    finally:
+        for handler in root.handlers[:]:
+            root.removeHandler(handler)
+        for handler in saved_handlers:
+            root.addHandler(handler)
+        root.setLevel(saved_level)
+
+
 class TestWhatTheStatusLogShows:
-    def test_a_book_checked_without_trouble_shows_nothing_but_what_the_note_check_says(self, stand_in, tmp_path, cache_root, caplog):
+    def test_a_book_checked_without_trouble_shows_nothing_of_claude_codes(self, stand_in, tmp_path, cache_root, caplog, status_log):
         """Every request used to put a line in the status log naming the program's file, its version, the tokens it used and how it was signed in: one or more for each chapter, and two more before the first."""
         caplog.set_level(logging.INFO)
-        stand_in.replies('{"1": false, "2": false, "3": false, "4": false}')
+        stand_in.replies(ANSWERS_NO_NOTES)
         export(make_story(3), tmp_path / "out", stand_in.config())
         assert len(stand_in.story_requests()) == 3
-        assert shown_to_the_person(caplog.records) == []
+        assert len(from_claude_code(caplog.records)) == 5
+        assert status_log(from_claude_code(caplog.records)) == []
 
     def test_the_log_file_still_has_a_line_for_every_request(self, stand_in, tmp_path, cache_root, caplog):
-        """It is the only record that each request went out on the plan, and the only account of a run on somebody else's computer."""
+        """It is the only record that each request went out on the plan, and the only account of a run on somebody else's computer. The log file takes every record at the level it is set to, and the usual level is Info."""
         caplog.set_level(logging.INFO)
-        stand_in.replies('{"1": false, "2": false, "3": false, "4": false}')
+        stand_in.replies(ANSWERS_NO_NOTES)
         export(make_story(3), tmp_path / "out", stand_in.config())
         said = [record.getMessage() for record in from_claude_code(caplog.records)]
         # The question asked before any story is sent, then one for each chapter.
         assert len([line for line in said if "answered" in line and "plan sign-in confirmed" in line]) == 4
         assert len([line for line in said if "found at" in line]) == 1
 
-    def test_a_request_that_fails_is_still_shown(self, stand_in, tmp_path, cache_root, caplog):
+    def test_a_request_that_fails_is_still_shown(self, stand_in, tmp_path, cache_root, caplog, status_log):
         """The note check's own line about a chapter it could not check is kept out of the status log, so this is the only word of a failure before the book's closing line."""
         caplog.set_level(logging.INFO)
         stand_in.behaves("prints-nonsense")
         export(make_story(2), tmp_path / "out", stand_in.config())
-        shown = shown_to_the_person(from_claude_code(caplog.records))
+        shown = status_log(from_claude_code(caplog.records))
         assert len([line for line in shown if "failed" in line]) == 2, shown
 
-    def test_the_test_button_shows_nothing_of_claude_codes_either(self, stand_in, caplog):
+    def test_the_test_button_shows_nothing_of_claude_codes_either(self, stand_in, caplog, status_log):
         """Its answer is in the settings window. The status log is behind that window."""
         caplog.set_level(logging.INFO)
         result = attribution.probe_llm_endpoint(provider="claude-code", endpoint=str(stand_in.program), model="haiku")
         assert result.ok
         assert any("sign-in" in record.getMessage() for record in from_claude_code(caplog.records))
-        assert shown_to_the_person(from_claude_code(caplog.records)) == []
+        assert status_log(from_claude_code(caplog.records)) == []
+
+
+class TestWhatTheTerminalShows:
+    def test_a_book_checked_without_trouble_prints_nothing_of_claude_codes(self, stand_in, tmp_path, cache_root, capsys):
+        stand_in.replies(ANSWERS_NO_NOTES)
+        with a_command_line_run(verbose=False):
+            export(make_story(3), tmp_path / "out", stand_in.config())
+        assert len(stand_in.story_requests()) == 3
+        printed = capsys.readouterr()
+        assert "Claude Code" not in printed.out + printed.err
+
+    def test_verbose_prints_which_sign_in_answered_each_request(self, stand_in, tmp_path, cache_root, capsys):
+        """A command-line run writes no log file, so the terminal is the only place this can be read."""
+        stand_in.replies(ANSWERS_NO_NOTES)
+        with a_command_line_run(verbose=True):
+            export(make_story(3), tmp_path / "out", stand_in.config())
+        printed = capsys.readouterr().err
+        # The question asked before any story is sent, then one for each chapter.
+        assert printed.count('plan sign-in confirmed: apiKeySource "none", served_by_anthropic true') == 4
+        assert printed.count("found at") == 1
+
+    def test_a_request_that_fails_is_printed_without_verbose(self, stand_in, tmp_path, cache_root, capsys):
+        stand_in.behaves("prints-nonsense")
+        with a_command_line_run(verbose=False):
+            export(make_story(2), tmp_path / "out", stand_in.config())
+        printed = capsys.readouterr().err
+        assert printed.count(" failed (") == 2, printed
 
 
 # ── The Test button ──────────────────────────────────────────────

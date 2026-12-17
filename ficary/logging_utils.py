@@ -370,6 +370,26 @@ class LoggingStream(io.TextIOBase):
             self._local.emitting = False
 
 
+# ── Details for the log, not for the person watching ─────────────
+
+# ``extra`` for a log call whose line is a detail for whoever reads the
+# log afterwards and not news for the person watching: which program
+# answered a request, how fast, on which sign-in. The log file takes it
+# like any other record. The main window's status log never shows it.
+# A command-line run has no log file, so its terminal shows it when
+# ``--verbose`` asks for the detail and leaves it out otherwise.
+#
+# Not the same as ``ui_already_emitted``, which marks a line the person
+# has already been shown some other way, and which the terminal
+# therefore never prints again, verbose or not.
+DETAIL_FOR_THE_LOG = {"detail_for_the_log": True}
+
+
+def is_detail_for_the_log(record: logging.LogRecord) -> bool:
+    """Whether ``record`` was logged with :data:`DETAIL_FOR_THE_LOG`."""
+    return bool(getattr(record, "detail_for_the_log", False))
+
+
 # What the status pane is told, once each time the trouble starts. Both
 # say what went wrong and what to do about it.
 LOG_FILE_NOT_MOVED_ASIDE = (

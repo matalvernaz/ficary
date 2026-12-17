@@ -50,6 +50,7 @@ from .attribution import (
     LLMTimeout,
     LLMUnavailable,
 )
+from .logging_utils import DETAIL_FOR_THE_LOG
 
 logger = logging.getLogger(__name__)
 
@@ -196,14 +197,13 @@ _routes_checked: set[tuple] = set()
 # Said once in the log, not for every chapter.
 _unconfirmed_sign_in_logged = False
 
-# Marks a line as one for the log file only. The main window's status
-# log and the terminal show every record at Info or above that is not
-# marked this way (see ``exporters._emit``). Which program answered, how
-# fast, with how many tokens and on which sign-in is for whoever reads
-# the log afterwards: unmarked, it was a long line in the status log for
-# every request, so one or more for each chapter of a book. A request
-# that fails is logged as a warning and is not marked, so it is shown.
-_FOR_THE_LOG_FILE_ONLY = {"ui_already_emitted": True}
+# Which program answered, how fast, with how many tokens and on which
+# sign-in is logged at Info as a detail for the log (see
+# ``logging_utils.DETAIL_FOR_THE_LOG``): the log file has it, the
+# terminal has it with ``--verbose``, and the main window's status log
+# does not. Unmarked, it was a long line in the status log for every
+# request, so one or more for each chapter of a book. A request that
+# fails is logged as a warning and is not marked, so it is shown.
 
 
 class ClaudeCodeUnavailable(LLMUnavailable):
@@ -952,7 +952,7 @@ def program_version(program: str) -> str:
     _versions_seen[known_as] = version
     logger.info(
         "Claude Code %s found at %s", version, program,
-        extra=_FOR_THE_LOG_FILE_ONLY,
+        extra=DETAIL_FOR_THE_LOG,
     )
     return version
 
@@ -1182,7 +1182,7 @@ def _request(
         answer.input_tokens, answer.output_tokens,
         "confirmed" if answer.sign_in_confirmed else "not confirmed",
         _as_printed(answer.key_source), _as_printed(answer.from_anthropic),
-        extra=_FOR_THE_LOG_FILE_ONLY,
+        extra=DETAIL_FOR_THE_LOG,
     )
     if len(answer.models) > 1:
         logger.warning(
@@ -1314,7 +1314,7 @@ def _sign_in_line(program: str) -> str:
         signed_in,
         method if isinstance(method, str) else None,
         plan if isinstance(plan, str) else None,
-        extra=_FOR_THE_LOG_FILE_ONLY,
+        extra=DETAIL_FOR_THE_LOG,
     )
     if not signed_in:
         return "Nobody is signed in to it."

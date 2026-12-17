@@ -6777,12 +6777,26 @@ def _was_not_already_printed(record: logging.LogRecord) -> bool:
     return not getattr(record, "ui_already_emitted", False)
 
 
+def _is_not_a_detail_for_the_log(record: logging.LogRecord) -> bool:
+    """Log filter for the console when ``--verbose`` was not given: drop
+    a record that is a detail for whoever reads the log afterwards (see
+    ``logging_utils.DETAIL_FOR_THE_LOG``), such as the line the Claude
+    Code provider logs for every request. With ``--verbose`` those are
+    printed: a command-line run writes no log file, so the terminal is
+    the only place they can be read.
+    """
+    from .logging_utils import is_detail_for_the_log
+
+    return not is_detail_for_the_log(record)
+
+
 def _configure_console_logging(verbose: bool) -> None:
     """Send log messages to the terminal for a command-line run.
 
     Does what ``logging.basicConfig`` did here, including leaving
     logging alone when something else has already set it up, plus the
-    filter that keeps status lines from being printed twice.
+    filter that keeps status lines from being printed twice and, unless
+    ``verbose``, the one that leaves the log's details out.
     """
     root = logging.getLogger()
     if root.handlers:
@@ -6790,6 +6804,8 @@ def _configure_console_logging(verbose: bool) -> None:
     handler = logging.StreamHandler()
     handler.setFormatter(logging.Formatter("%(message)s"))
     handler.addFilter(_was_not_already_printed)
+    if not verbose:
+        handler.addFilter(_is_not_a_detail_for_the_log)
     root.addHandler(handler)
     root.setLevel(logging.DEBUG if verbose else logging.INFO)
 
