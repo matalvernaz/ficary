@@ -72,42 +72,42 @@ def has_chapters_waiting(entry: Mapping) -> bool:
     return on_site > in_file
 
 
-def story_status(entry: Mapping, *, quiet_after_days: int, today: date) -> StoryStatus:
+def story_status(entry: Mapping) -> StoryStatus:
     """The status to show for the story with this library-index entry.
 
-    Complete comes first: a finished story is shown finished even if it was marked abandoned by hand. A story with new chapters found and not yet downloaded is in progress, as its author is writing again. Then Abandoned, for any of three reasons: Ficary marked it, so update checks skip it; the story's own status says so; or it hasn't updated on its site in more than ``quiet_after_days`` days (Preferences, "Show unfinished stories as abandoned after"; 0 turns that last one off). A story abandoned only for being quiet is still checked for new chapters, and shows as in progress again once a new chapter is saved, since that moves its updated date. Everything else is in progress, including a status nobody recognises and no status at all.
+    Complete comes first: a finished story is shown finished even if it was marked abandoned by hand. A story with new chapters found and not yet downloaded is in progress, as its author is writing again. Then Abandoned: it is on the abandoned list (marked by hand, or by the sweep once it went quiet for longer than the Library setting), so update checks skip it; or its own status says so. Everything else is in progress, including a status nobody recognises and no status at all.
     """
     status = entry.get("status")
     if says_complete(status):
         return StoryStatus(COMPLETE)
 
     # The update check found chapters the file doesn't have yet: the
-    # author is writing again, whatever the file's date or a mark says.
-    # An update downloads them even for a marked story (refresh.py).
+    # author is writing again, whatever a mark says. An update downloads
+    # them even for a marked story (refresh.py).
     if has_chapters_waiting(entry):
         return StoryStatus(IN_PROGRESS)
 
-    marked_at = entry.get("abandoned_at")
-    if marked_at:
-        marked_on = _day_of(marked_at)
-        if marked_on is None:
-            return StoryStatus(ABANDONED, "marked, so update checks skip it")
-        return StoryStatus(ABANDONED, f"marked {marked_on.isoformat()}, so update checks skip it")
+    if entry.get("abandoned_at"):
+        # When it last updated says more than when it was marked, which
+        # for most of the list is the day the sweep first ran. Said as a
+        # plain date, not as the reason: a story marked by hand may have
+        # updated last month.
+        last_updated = _day_of(entry.get("story_updated"))
+        if last_updated is not None:
+            return StoryStatus(ABANDONED, f"last updated on its site {last_updated.isoformat()}; update checks skip it")
+        marked_on = _day_of(entry.get("abandoned_at"))
+        if marked_on is not None:
+            return StoryStatus(ABANDONED, f"marked {marked_on.isoformat()}; update checks skip it")
+        return StoryStatus(ABANDONED, "marked; update checks skip it")
 
     if says_abandoned(status):
         return StoryStatus(ABANDONED, "the story's own status says so")
 
-    last_updated = _day_of(entry.get("story_updated"))
-    if quiet_after_days > 0 and last_updated is not None:
-        quiet_days = (today - last_updated).days
-        if quiet_days > quiet_after_days:
-            return StoryStatus(ABANDONED, f"no update on its site since {last_updated.isoformat()}")
-
     return StoryStatus(IN_PROGRESS)
 
 
-def quiet_after_days_from(prefs) -> int:
-    """The "Show unfinished stories as abandoned after" setting in days, or 0 when it is off or unreadable."""
+def abandon_after_days(prefs) -> int:
+    """The "Mark unfinished stories as abandoned after" setting in days (730 unless changed), or 0 when it is off or unreadable."""
     from ..prefs import KEY_LIBRARY_ABANDONED_AFTER_DAYS
 
     try:

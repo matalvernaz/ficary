@@ -3116,7 +3116,7 @@ def _handle_scan_library(args: argparse.Namespace) -> None:
     if result.newly_abandoned:
         print(
             f"Marked {result.newly_abandoned} WIP(s) as abandoned "
-            f"(no update on their site in over {args.abandoned_after_days} days). "
+            f"(no update on their site in over {result.abandoned_after_days} days). "
             "--list-abandoned to review, --revive-abandoned URL to undo."
         )
     if result.duplicates:
@@ -3332,11 +3332,8 @@ def _handle_library_stats(args: argparse.Namespace) -> None:
         sys.exit(1)
     root_resolved = root.resolve()
 
-    from .library.story_status import quiet_after_days_from
-    from .prefs import Prefs
-
     idx = LibraryIndex.load()
-    stats = compute_stats(root_resolved, idx, quiet_after_days=quiet_after_days_from(Prefs()))
+    stats = compute_stats(root_resolved, idx)
     if stats.total_stories == 0 and stats.untrackable_files == 0:
         print(
             f"No stories indexed for {root_resolved}. "
@@ -4663,9 +4660,10 @@ def _build_parser() -> argparse.ArgumentParser:
         help=(
             "With --scan-library: mark WIPs (status != Complete) "
             "that last updated on their site more than DAYS days ago "
-            "as abandoned (by the file's modified time when the file "
-            "gives no date), so later update checks skip them. "
-            "Unset or 0: mark nothing."
+            "as abandoned, so later update checks skip them; a story "
+            "whose file gives no such date is left alone. "
+            "Overrides the Library setting (730 days unless changed) "
+            "for this run; 0 marks nothing."
         ),
     )
     parser.add_argument(

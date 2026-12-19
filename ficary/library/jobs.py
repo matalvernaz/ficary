@@ -42,6 +42,10 @@ NO_UPDATE_RUNNING_MESSAGE = "No library update is running."
 UPDATE_STOPPING_MESSAGE = "Stopping the library update after its current step."
 UPDATE_ALREADY_STOPPING_MESSAGE = "The library update is already stopping, after its current step."
 
+# What the check of abandoned stories calls itself in its closing line,
+# where a library update says "Library update".
+ABANDONED_CHECK_LABEL = "Abandoned stories check"
+
 # Said when a library job is asked for while Rescan Library Folders runs.
 RESCAN_RUNNING_MESSAGE = (
     "Rescan Library Folders is still running. Try again when it has finished."
@@ -162,7 +166,11 @@ class LibraryJobs:
 
     def _post_update_line(self, line: str) -> None:
         """A library update's progress line. Its closing lines are kept for the screen reader, which hears them once the whole update has ended. Safe from any thread."""
-        if line and line.lstrip().startswith(("Library update complete", "Library update cancelled")):
+        closing_lines = (
+            "Library update complete", "Library update cancelled",
+            f"{ABANDONED_CHECK_LABEL} complete", f"{ABANDONED_CHECK_LABEL} cancelled",
+        )
+        if line and line.lstrip().startswith(closing_lines):
             self._update_summaries.append(line.strip())
         self._say(line)
 
@@ -191,6 +199,24 @@ class LibraryJobs:
                 refresh()
             except Exception:
                 logger.debug("story list refresh failed", exc_info=True)
+
+    def _mark_quiet_stories(self, roots: list[Path]) -> None:
+        """Put the unfinished stories that have gone quiet for longer than the Library setting on the abandoned list, before an update asks the sites about anything, and say so. Worker thread."""
+        from .abandoned import mark_quiet_stories, marked_quiet_line
+        from ..library.story_status import abandon_after_days
+
+        days = abandon_after_days(self._prefs)
+        if days <= 0:
+            return
+        try:
+            marked = mark_quiet_stories(roots, days)
+        except Exception:  # noqa: BLE001 - the update goes on; the next one tries again
+            logger.warning("Could not mark the quiet stories abandoned", exc_info=True)
+            return
+        if marked:
+            self._say(marked_quiet_line(marked, days))
+            # Their Status lines say Abandoned now.
+            wx.CallAfter(self._refresh_story_list)
 
     def _story_saved(self) -> None:
         """A story the running update rewrote has been saved and indexed: the story list shows its new chapters, words and date now, not once the whole update has ended. An update that ran for 45 minutes left every story it had finished as it was all that time (Matt, 2026-12-04). The list keeps its order until the update ends, so nothing moves under the cursor (``LibraryPanel.refresh_soon``). Main thread."""
@@ -309,6 +335,10 @@ class LibraryJobs:
             try:
                 from .refresh import DEFAULT_GUI_RECHECK_INTERVAL_S
                 recheck_interval = 0 if force else DEFAULT_GUI_RECHECK_INTERVAL_S
+                # Download New Chapters asks no site about anything, so
+                # there is nothing for the sweep to save it.
+                if not only_waiting:
+                    self._mark_quiet_stories(roots)
                 several = len(roots) > 1
                 for one_root in roots:
                     if cancel_event.is_set():
@@ -331,6 +361,69 @@ class LibraryJobs:
         threading.Thread(target=worker, name="library-update", daemon=True).start()
         return True
 
+    def check_abandoned(self, within_years: int | None) -> bool:
+        """Library > Check Abandoned Stories for Updates: ask the sites about the stories on the abandoned list that last updated within ``within_years`` years (None: all of them), download the new chapters of any that have them, and take those off the list. Runs as a library update, so Stop Library Update stops it. Returns whether it started."""
+        from .abandoned import abandoned_to_check
+
+        if self._refused_because_busy():
+            return False
+        root = self._library_root()
+        if root is None:
+            return False
+        roots = self._roots(root)
+        try:
+            index = LibraryIndex.load()
+            chosen = {one_root: abandoned_to_check(index, one_root, within_years=within_years) for one_root in roots}
+        except Exception as exc:  # noqa: BLE001 - said, and nothing started
+            self._reply(f"Could not read the library index: {exc}")
+            return False
+        total = sum(len(urls) for urls in chosen.values())
+        stories = "abandoned story" if total == 1 else "abandoned stories"
+        if within_years is None:
+            which = stories
+        else:
+            which = f"{stories} that last updated within {within_years} years"
+        if total == 0:
+            self._reply(f"There are no {which}, so nothing was checked.")
+            return False
+
+        self._stop_the_check_for_new_chapters()
+        self._say(f"Checking {total} {which} for new chapters...")
+        tell = getattr(self._main, "_tell_about_status_bar_once", None)
+        if callable(tell):
+            tell()
+
+        cancel_event = threading.Event()
+        self._update_cancel_event = cancel_event
+        self._update_summaries = []
+        self._running = UPDATE
+
+        def worker():
+            try:
+                several = len(roots) > 1
+                for one_root in roots:
+                    if cancel_event.is_set():
+                        break
+                    if not chosen[one_root]:
+                        continue
+                    if several:
+                        self._post_update_line(f"\n— {one_root} —")
+                    self._update_one_root(
+                        one_root,
+                        force=False,
+                        refetch_all=False,
+                        recheck_interval=0,
+                        cancel_event=cancel_event,
+                        abandoned_urls=chosen[one_root],
+                    )
+            except Exception as exc:
+                self._post_update_line(f"Check of abandoned stories failed: {exc}")
+            finally:
+                wx.CallAfter(self._update_finished, cancel_event)
+
+        threading.Thread(target=worker, name="library-abandoned-check", daemon=True).start()
+        return True
+
     def cancel_running_update(self) -> bool:
         """Stop the library update in progress (Library > Stop Library Update, and Stop downloads); returns whether one was running, one already stopping included. Other downloads carry on. The caller says what came of it."""
         cancel_event = self._update_cancel_event
@@ -339,8 +432,11 @@ class LibraryJobs:
         cancel_event.set()
         return True
 
-    def _update_one_root(self, root, *, force, refetch_all, recheck_interval, cancel_event, only_waiting=False) -> None:
-        """Check one library folder for updates and download what has them. Runs on the worker thread, once for the main folder and once for the adult one."""
+    def _update_one_root(self, root, *, force, refetch_all, recheck_interval, cancel_event, only_waiting=False, abandoned_urls=None) -> None:
+        """Check one library folder for updates and download what has them. Runs on the worker thread, once for the main folder and once for the adult one.
+
+        ``abandoned_urls`` is Check Abandoned Stories for Updates: only those stories on the abandoned list are asked about, and any found with new chapters come off the list once the run ends (``revive_abandoned`` not by hand, so the sweep may mark them again after another long silence)."""
+        checking_abandoned = abandoned_urls is not None
         from .. import cli
         from .scanner import record_downloaded_file
 
@@ -369,16 +465,49 @@ class LibraryJobs:
         # one line each: about 800 lines in Matt's library, before
         # anything useful (Matt, 2026-11-24: one summary line).
         routine_skips: list[str] = []
+        if checking_abandoned:
+            # The queue is the whole library's. The check of abandoned
+            # stories says nothing about the rest, and says why for each
+            # story it chose that can't be asked about.
+            skip_lines_of_chosen = self._skip_lines_for(root, abandoned_urls)
+            progress = skip_lines_of_chosen
+        else:
+            progress = queue_progress
         probe_queue, skipped = build_refresh_queue(
             root,
-            skip_complete=not force,
+            # A story whose own status says abandoned (or finished) was
+            # put on the list by hand all the same, and the check asks
+            # about every story it chose.
+            skip_complete=not force and not checking_abandoned,
             recheck_interval_s=recheck_interval,
-            progress=queue_progress,
-            cannot_check=cannot_check,
+            skip_abandoned=not checking_abandoned,
+            progress=progress,
+            cannot_check=None if checking_abandoned else cannot_check,
             routine_skip=routine_skips.append,
             retry_cannot_update=force,
         )
+        # The stories found with new chapters by the check of abandoned
+        # stories, to take off the list at the end, and the ones whose
+        # site answered at all.
+        found_again: set[str] = set()
+        answered: set[str] = set()
         try:
+            if checking_abandoned:
+                probe_queue = [entry for entry in probe_queue if entry["url"] in abandoned_urls]
+                skipped = []
+                # A story chosen that isn't in the queue can't be asked
+                # about; its line above says why.
+                cannot_ask = len(abandoned_urls) - len(probe_queue)
+                if cannot_ask:
+                    stays = "it stays" if cannot_ask == 1 else "they stay"
+                    self._post_update_line(
+                        f"{len(probe_queue)} to check; {cannot_ask} can't be checked "
+                        f"(said above), so {stays} abandoned."
+                    )
+                else:
+                    self._post_update_line(f"{len(probe_queue)} to check.")
+                if not probe_queue:
+                    return
             if only_waiting:
                 probe_queue = [
                     entry for entry in probe_queue
@@ -400,7 +529,7 @@ class LibraryJobs:
             # little. Stories already known to have new chapters are not
             # asked again (the update runner downloads them straight
             # away), so they are not counted as ones to check.
-            if not only_waiting:
+            if not only_waiting and not checking_abandoned:
                 known = sum(1 for entry in probe_queue if "remote" in entry)
                 parts = [f"{len(probe_queue) - known} to check"]
                 if known:
@@ -436,9 +565,34 @@ class LibraryJobs:
                     self._post_update_line(f"Warning: probe-stamp flush failed: {exc}")
                 pending_stamps.clear()
 
+            # The runner's own entries: its probe may put the book's
+            # chapter count in "local" afresh, from matching the book's
+            # chapters with the site's, and new chapters are what it then
+            # finds beyond that count.
+            queue_entries = {entry["url"]: entry for entry in probe_queue}
+            if checking_abandoned:
+                # A story an earlier check already found new chapters for
+                # is downloaded without asking its site again, so its
+                # probe never reports back: it counts as found now.
+                for entry in probe_queue:
+                    if self._has_new_chapters(entry, entry.get("remote")):
+                        found_again.add(entry["url"])
+                        answered.add(entry["url"])
+
             def on_probe_complete(url: str, remote_count: int | None = None) -> None:
                 with stamp_lock:
                     pending_stamps[url] = remote_count
+                    if checking_abandoned:
+                        answered.add(url)
+                        if self._has_new_chapters(queue_entries.get(url), remote_count):
+                            found_again.add(url)
+                        else:
+                            # A download that found nothing new after all
+                            # reports back with no count, to clear the one
+                            # that said there were new chapters (a Royal
+                            # Road author took them down, for one): the
+                            # story stays on the list.
+                            found_again.discard(url)
                     if len(pending_stamps) >= stamp_flush_every:
                         flush_stamps_locked()
 
@@ -465,7 +619,7 @@ class LibraryJobs:
             cli._run_update_queue(
                 probe_queue, args, args.probe_workers,
                 skipped_count=len(skipped),
-                label="Library update",
+                label=ABANDONED_CHECK_LABEL if checking_abandoned else "Library update",
                 progress=self._post_update_line,
                 on_probe_complete=on_probe_complete,
                 on_download_complete=on_download_complete,
@@ -486,10 +640,79 @@ class LibraryJobs:
             for path in updated_files:
                 record_downloaded_file(path, library_root=root)
         finally:
+            if checking_abandoned and probe_queue:
+                unanswered = len(probe_queue) - len(answered)
+                self._take_off_the_abandoned_list(
+                    root, found_again, stopped=cancel_event.is_set(), asked=len(probe_queue), unanswered=unanswered,
+                )
             if cannot_check:
                 self._post_update_line("Can't be checked for updates:")
                 for name, why_not in cannot_check:
                     self._post_update_line(f'  "{name}": {why_not}.')
+
+    @staticmethod
+    def _has_new_chapters(entry: dict | None, remote_count) -> bool:
+        """Whether a probe's answer means new chapters for the story in the update runner's ``entry``: the runner's own test, against the count its probe left in ``entry["local"]``."""
+        if entry is None or not isinstance(remote_count, int):
+            return False
+        return remote_count > (entry.get("local") or 0)
+
+    def _skip_lines_for(self, root: Path, urls: set[str]):
+        """A progress callback for the refresh queue that says only the skip lines of the stories in ``urls``, which name them by their path in ``root``."""
+        try:
+            index = LibraryIndex.load()
+            relpaths = [str(entry.get("relpath") or "") for url, entry in index.stories_in(root) if url in urls]
+        except Exception:  # noqa: BLE001 - the count line still says how many can't be checked
+            logger.debug("index unreadable while naming the abandoned stories", exc_info=True)
+            relpaths = []
+        starts = tuple(f"  [skip] {relpath}:" for relpath in relpaths if relpath)
+
+        def progress(line: str) -> None:
+            if starts and line.startswith(starts):
+                self._post_update_line(line)
+
+        return progress
+
+    def _take_off_the_abandoned_list(self, root: Path, urls: set[str], *, stopped: bool = False, asked: int = 0, unanswered: int = 0) -> None:
+        """The check of abandoned stories found new chapters for ``urls``: take them off the abandoned list, so update checks ask about them again, and say which. Their chapters were downloaded by the run, unless it was stopped first; then they wait for Download New Chapters. Of the ``asked`` stories, ``unanswered`` got no answer from their site (a timeout, a block): they stay on the list, and aren't counted as having nothing new. Worker thread."""
+        from .abandoned import revive_abandoned
+
+        # After Stop, the closing line says how many weren't checked.
+        if unanswered and not stopped:
+            if unanswered == 1:
+                self._post_update_line("1 couldn't be checked this time (its line above says why), so it stays abandoned.")
+            else:
+                self._post_update_line(
+                    f"{unanswered} couldn't be checked this time (their lines above say why), so they stay abandoned."
+                )
+        if not urls:
+            answered = asked - unanswered
+            if stopped or answered <= 0:
+                return
+            if unanswered and answered == 1:
+                self._post_update_line("The 1 that answered had no new chapters, so it stays abandoned.")
+            elif unanswered:
+                self._post_update_line(f"None of the {answered} that answered had new chapters, so they stay abandoned.")
+            elif asked == 1:
+                self._post_update_line("It had no new chapters, so it stays abandoned.")
+            else:
+                self._post_update_line("None of them had new chapters, so they all stay abandoned.")
+            return
+        try:
+            index = LibraryIndex.load()
+            titles = {url: str(entry.get("title") or url) for url, entry in index.stories_in(root)}
+            report = revive_abandoned(index, urls=sorted(urls), roots=[root], by_hand=False)
+            if report.revived:
+                index.save()
+        except Exception as exc:  # noqa: BLE001 - said; the stories stay on the list
+            logger.warning("Could not take the stories with new chapters off the abandoned list", exc_info=True)
+            self._post_update_line(f"Could not take the stories with new chapters off the abandoned list: {exc}")
+            return
+        names = ", ".join(f"“{titles.get(url, url)}”" for url, _relpath in report.revived)
+        if len(report.revived) == 1:
+            self._post_update_line(f"Back in progress, with new chapters: {names}.")
+        else:
+            self._post_update_line(f"Back in progress, with new chapters ({len(report.revived)}): {names}.")
 
     def _update_finished(self, cancel_event: threading.Event) -> None:
         cancelled = cancel_event.is_set()

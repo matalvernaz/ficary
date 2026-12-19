@@ -20,6 +20,7 @@ through ``wx.CallAfter``.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 
 import wx
@@ -365,6 +366,9 @@ class AbandonedStoriesDialog(wx.Dialog):
     indexed library (cross-library audit).
     """
 
+    CHECK_FOR_UPDATES = wx.NewIdRef()
+    """What ShowModal answers when Check for Updates closed the dialog: the main window then asks how far back to check (``ask_which_abandoned_to_check``)."""
+
     def __init__(self, parent: wx.Window, root: Path | None):
         super().__init__(
             parent, title="Abandoned stories",
@@ -398,13 +402,16 @@ class AbandonedStoriesDialog(wx.Dialog):
         self.list_ctrl.SetName("Abandoned stories")
         set_help(
             self.list_ctrl,
-            "Stories currently marked as abandoned work-in-progress and "
-            "skipped by update checks. Select one or more, then Revive to "
-            "start checking them again.",
+            "Stories on the abandoned list, which update checks skip: the "
+            "unfinished ones that haven't updated on their site for longer "
+            "than the Library setting, and any you marked yourself. Last "
+            "updated is when the story last changed on its site, Last checked "
+            "when Ficary last asked. Select one or more, then Revive to start "
+            "checking them again; a story you revive stays off the list.",
         )
         for i, (label, width) in enumerate([
             ("Title", 260), ("Author", 150),
-            ("Marked", 110), ("Path", 400),
+            ("Last updated", 110), ("Last checked", 110), ("Path", 400),
         ]):
             self.list_ctrl.InsertColumn(i, label, width=width)
         sizer.Add(self.list_ctrl, 1, wx.EXPAND | wx.ALL, 8)
@@ -427,6 +434,17 @@ class AbandonedStoriesDialog(wx.Dialog):
         )
         self.revive_all_btn.Bind(wx.EVT_BUTTON, self._on_revive_all)
         btn_row.Add(self.revive_all_btn, 0, wx.RIGHT, 6)
+
+        self.check_btn = wx.Button(panel, label="Check for &Updates...")
+        set_help(
+            self.check_btn,
+            "Ask the sites about the stories on this list, choosing first how "
+            "long ago they last updated. Any with new chapters come off the "
+            "list and get them. Closes this window; the check's progress is "
+            "in the status pane.",
+        )
+        self.check_btn.Bind(wx.EVT_BUTTON, lambda event: self.EndModal(self.CHECK_FOR_UPDATES))
+        btn_row.Add(self.check_btn, 0, wx.RIGHT, 6)
 
         btn_row.AddStretchSpacer(1)
         close_btn = wx.Button(panel, id=wx.ID_CLOSE, label="&Close")
@@ -452,17 +470,18 @@ class AbandonedStoriesDialog(wx.Dialog):
         self._rows = list_abandoned(idx, roots=roots_arg)
         self.list_ctrl.DeleteAllItems()
         for i, row in enumerate(self._rows):
-            marked = row.abandoned_at[:10] if row.abandoned_at else ""
             self.list_ctrl.InsertItem(i, row.title or "(no title)")
             self.list_ctrl.SetItem(i, 1, row.author or "(no author)")
-            self.list_ctrl.SetItem(i, 2, marked)
-            self.list_ctrl.SetItem(i, 3, row.relpath or "")
+            self.list_ctrl.SetItem(i, 2, row.story_updated[:10] or "(unknown)")
+            self.list_ctrl.SetItem(i, 3, row.last_checked[:10] or "never")
+            self.list_ctrl.SetItem(i, 4, row.relpath or "")
         self._update_button_state()
 
     def _update_button_state(self) -> None:
         has_rows = bool(self._rows)
         self.revive_btn.Enable(has_rows)
         self.revive_all_btn.Enable(has_rows)
+        self.check_btn.Enable(has_rows)
 
     def _selected_urls(self) -> list[str]:
         urls: list[str] = []
@@ -494,7 +513,8 @@ class AbandonedStoriesDialog(wx.Dialog):
         if wx.MessageBox(
             f"Revive all {len(self._rows)} abandoned stor"
             f"{'y' if len(self._rows) == 1 else 'ies'} in the current "
-            "scope? They will be re-included in the next update check.",
+            "scope? They will be re-included in the next update check, and "
+            "stay off the list from then on.",
             "Confirm revive all",
             wx.YES_NO | wx.ICON_QUESTION, self,
         ) != wx.YES:
@@ -518,4 +538,60 @@ class AbandonedStoriesDialog(wx.Dialog):
         self._refresh_rows()
         self._reply(" ".join(report.summary().split()))
 
+
+@dataclass(frozen=True)
+class AbandonedCheckChoice:
+    """Which abandoned stories to check: those that last updated within ``within_years`` years, or all of them when it is None."""
+
+    within_years: int | None
+
+
+def ask_which_abandoned_to_check(parent: wx.Window, roots: list[Path]) -> AbandonedCheckChoice | None:
+    """Ask how long ago the abandoned stories to check last updated, each choice with how many stories it is. None when the question was cancelled. With no abandoned stories at all nothing is asked, and the check says so."""
+    from .abandoned import CHECK_ABANDONED_WITHIN_YEARS, abandoned_to_check
+
+    try:
+        index = LibraryIndex.load()
+    except Exception:  # noqa: BLE001 - the check reads the index again and says what went wrong
+        logger.debug("library index could not be read for the abandoned check's question", exc_info=True)
+        return AbandonedCheckChoice(None)
+
+    def how_many(within_years: int | None) -> int:
+        return sum(len(abandoned_to_check(index, root, within_years=within_years)) for root in roots)
+
+    every_story = how_many(None)
+    if every_story == 0:
+        return AbandonedCheckChoice(None)
+
+    def stories(number: int) -> str:
+        return "1 story" if number == 1 else f"{number} stories"
+
+    windows: list[int | None] = [*CHECK_ABANDONED_WITHIN_YEARS, None]
+    counts = [how_many(years) for years in CHECK_ABANDONED_WITHIN_YEARS] + [every_story]
+    labels = [f"Within {years} years ({stories(count)})" for years, count in zip(CHECK_ABANDONED_WITHIN_YEARS, counts)]
+    labels.append(f"Any time ({stories(every_story)})")
+    dialog = wx.SingleChoiceDialog(
+        parent,
+        "Check the abandoned stories that last updated on their site:",
+        "Check Abandoned Stories for Updates",
+        labels,
+    )
+    # Tall enough for every choice: by default the list showed three and
+    # a half, and Any time had to be scrolled to. wxGTK works out a
+    # list's height from rows smaller than GTK draws them, so the height
+    # is set here, with room to spare for the rows' padding.
+    for child in dialog.GetChildren():
+        if isinstance(child, wx.ListBox):
+            row_height = child.GetCharHeight() + 10
+            child.SetMinSize(wx.Size(-1, row_height * len(labels) + 6))
+    dialog.Fit()
+    try:
+        # The nearest choice that has any stories in it.
+        first_with_stories = next(position for position, count in enumerate(counts) if count)
+        dialog.SetSelection(first_with_stories)
+        if dialog.ShowModal() != wx.ID_OK:
+            return None
+        return AbandonedCheckChoice(windows[dialog.GetSelection()])
+    finally:
+        dialog.Destroy()
 

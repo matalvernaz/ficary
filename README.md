@@ -449,18 +449,19 @@ Library covers both folders in one pass.
 - **Update one file:** File → Update File (Ctrl+Shift+F), or
   `ficary -u "Path/To/Story.epub"`.
 - **Every story has a status.** The Details box under the story list
-  says Complete, Abandoned or In progress. An unfinished story that
-  hasn't updated on its site for a long time (two years, say) shows as
-  abandoned (after two years; change it in Library → Library
-  Settings). It is still
-  checked for new chapters now and then, and shows as in progress again
-  if the author comes back.
-- **Give up on dead WIPs.** Mark Abandoned on a story's Story Actions
-  stops update checks for it altogether. Library → Manage Abandoned
-  Stories (Ctrl+Shift+A) lists those for reviewing and reviving; the
-  same works from the command line (`--list-abandoned`,
-  `--revive-abandoned`, and `--scan-library DIR --abandoned-after-days
-  DAYS` to mark every unfinished story quiet for that long).
+  says Complete, Abandoned or In progress.
+- **Dead WIPs stop costing time.** An unfinished story that hasn't
+  updated on its site for two years goes on the abandoned list on its
+  own (change how long, or turn it off, in Library → Library Settings),
+  and update checks skip it. Library → Check Abandoned Stories for
+  Updates asks about them when you want, as far back as you choose
+  (stories that last updated within 3, 5 or 10 years, or all of them),
+  and takes the ones with new chapters off the list. Mark Abandoned on
+  a story's Story Actions puts one there by hand. Library → Manage
+  Abandoned Stories (Ctrl+Shift+A) lists them for reviewing and
+  reviving; a story revived by hand stays off the list. The same works
+  from the command line (`--list-abandoned`, `--revive-abandoned`, and
+  `--scan-library DIR --abandoned-after-days DAYS`).
 - **Large libraries** have extra speed levers — see
   [Using the command line](#using-the-command-line).
 

@@ -23,6 +23,7 @@ def _story(
     status: str = "In-Progress",
     chapters: int = 2,
     story_id: int = 12345,
+    updated: str | None = None,
 ) -> Story:
     """Build a Story with predictable metadata. Category is what ficary
     uses as its fandom field in the metadata header."""
@@ -40,6 +41,10 @@ def _story(
         "genre": "Drama",
         "characters": "Harry, Hermione",
     }
+    # When the story last updated on its site (YYYY-MM-DD), for the
+    # library's abandoned sweep; a file without one gives no date.
+    if updated:
+        s.metadata["updated"] = updated
     for i in range(1, chapters + 1):
         s.chapters.append(
             Chapter(

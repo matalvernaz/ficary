@@ -198,12 +198,11 @@ KEY_LIBRARY_ADULT_FOLDER = "library_adult_folder"
 # behaviour. The library index tracks it as its own root, so the browser
 # lists and hides it independently of the main library.
 KEY_LIBRARY_ADULT_PATH = "library_adult_path"
-# Show unfinished stories as abandoned in the library once they have
-# not updated on their site for this many days (story_status.py).
-# Non-positive turns it off; two years by default. Until 2026-12-17 this marked
-# them on every scan, which also stopped their update checks; now they
-# are only shown so and still checked, and marking is by hand (or the
-# command line's --abandoned-after-days).
+# Mark unfinished stories abandoned once they have not updated on their
+# site for this many days, so update checks skip them (abandoned.py's
+# sweep, run by every check for new chapters, library update and scan).
+# Non-positive turns it off. Two years by default since 2026-12-17; it
+# was off by default while the sweep went by the file's modified time.
 KEY_LIBRARY_ABANDONED_AFTER_DAYS = "library_abandoned_after_days"
 KEY_LIBRARY_AMBIGUOUS_PROMPT = "library_ambiguous_prompt"
 KEY_LIBRARY_REORGANIZE_CONFIRM_EACH = "library_reorganize_confirm_each"
@@ -307,9 +306,8 @@ DEFAULTS = {
     KEY_INTERFACE_LANGUAGE: "",
     KEY_LIBRARY_PATH_TEMPLATE: "{fandom}/{title} - {author}.{ext}",
     KEY_LIBRARY_MISC_FOLDER: "Misc",
-    # Two years, the starting point the setting's help suggests. It was
-    # 0 (off) while the setting marked stories and so stopped their
-    # update checks; showing them as abandoned stops nothing.
+    # Two years. It was 0 (off) while the sweep went by the file's
+    # modified time, which got it wrong both ways.
     KEY_LIBRARY_ABANDONED_AFTER_DAYS: "730",
     KEY_LIBRARY_AMBIGUOUS_PROMPT: True,
     KEY_LIBRARY_REORGANIZE_CONFIRM_EACH: True,

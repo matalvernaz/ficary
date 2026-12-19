@@ -2628,9 +2628,15 @@ class MainFrame(wx.Frame):
         the same line in the status pane all day."""
         from .library import launch_check
 
+        roots = launch_check.library_roots(self.prefs)
+        # Stories that have gone quiet for longer than the Library setting
+        # go on the abandoned list first, so this round doesn't ask about
+        # them.
+        if roots and self._may_sweep():
+            self.library_jobs._mark_quiet_stories(roots)
         try:
             result = launch_check.check_for_new_chapters(
-                launch_check.library_roots(self.prefs),
+                roots,
                 cancel_event=cancel_event,
                 active_s=launch_check.active_recheck_s(self.prefs),
                 may_record=self._story_check_may_record,
@@ -2702,6 +2708,19 @@ class MainFrame(wx.Frame):
             return bool(getattr(getattr(self, "library_panel", None), "_rescan_running", False))
         except Exception:  # noqa: BLE001 - a window part-way gone: no round
             return True
+
+    def _may_sweep(self) -> bool:
+        """Whether the abandoned sweep may write the library index now: not
+        while any library job runs, nor the story list's Rescan. A rescan,
+        an import or a reorganize writes the whole index when it ends; an
+        update has swept as it started, and saves what it has checked as
+        it goes, which a sweep saving in between would make fail."""
+        try:
+            if getattr(getattr(self, "library_panel", None), "_rescan_running", False):
+                return False
+            return self.library_jobs.running is None
+        except Exception:  # noqa: BLE001 - a window part-way gone: no sweep
+            return False
 
     def _story_check_may_record(self) -> bool:
         """Whether a round of the check for new chapters may write its
@@ -5807,6 +5826,13 @@ class MainFrame(wx.Frame):
         )
         # On the Reader tab, Ctrl+Shift+A picks the story's soundscape, as it did in the reader's own window.
         self._keys_lent_to_the_reader_tab.append((manage_abandoned_item, manage_abandoned_label, "Ctrl+Shift+A"))
+        check_abandoned_item = library_menu.Append(
+            wx.ID_ANY, _("&Check Abandoned Stories for Updates..."),
+            _("Ask the sites about the stories on the abandoned list, choosing "
+            "first how long ago they last updated. Any with new chapters come "
+            "off the list and get them."),
+        )
+        self.Bind(wx.EVT_MENU, self._on_check_abandoned_menu, check_abandoned_item)
         library_menu.AppendSeparator()
         settings_item = library_menu.Append(
             # The same words as LIBRARY_SETTINGS_MENU_LABEL, which messages name it by.
@@ -5941,23 +5967,40 @@ class MainFrame(wx.Frame):
         # them back on OK, and apply_preferences() then pushes the
         # stale values into the live form.
         self._save_prefs()
-        # What the story list is drawn from: the library folders, and how
-        # long an unfinished story goes quiet before it shows as abandoned.
-        library_settings_keys = (_p.KEY_LIBRARY_PATH, _p.KEY_LIBRARY_ADULT_PATH, _p.KEY_LIBRARY_ABANDONED_AFTER_DAYS)
-        library_settings = [self.prefs.get(key, "") or "" for key in library_settings_keys]
+        library_folder_keys = (_p.KEY_LIBRARY_PATH, _p.KEY_LIBRARY_ADULT_PATH)
+        library_folders = [self.prefs.get(key, "") or "" for key in library_folder_keys]
+        abandon_after = self.prefs.get(_p.KEY_LIBRARY_ABANDONED_AFTER_DAYS, "") or ""
         dlg = PreferencesDialog(self, self.prefs, main_frame=self, page=page)
         try:
             dlg.ShowModal()
             new_language = dlg.new_language
         finally:
             dlg.Destroy()
-        # The story list shows the library folders' stories, and which of
-        # them count as abandoned: a change to either shows now. The
-        # Library window reloaded the list when it closed.
-        if [self.prefs.get(key, "") or "" for key in library_settings_keys] != library_settings:
+        # The story list shows the library folders' stories: a folder
+        # changed there shows its own now. The Library window reloaded
+        # the list when it closed.
+        if [self.prefs.get(key, "") or "" for key in library_folder_keys] != library_folders:
             self._refresh_library_panel()
+        # A shorter wait before a quiet story is marked abandoned marks the
+        # stories it catches now, not at the next check or update.
+        if (self.prefs.get(_p.KEY_LIBRARY_ABANDONED_AFTER_DAYS, "") or "") != abandon_after:
+            self._mark_quiet_stories_soon()
         if new_language:
             self._offer_restart_for_language(new_language)
+
+    def _mark_quiet_stories_soon(self) -> None:
+        """Run the abandoned sweep on a thread of its own, unless a library job is running (it then runs before the next check or update). The sweep says what it marked and reloads the story list."""
+        from .library import launch_check
+
+        if not self._may_sweep():
+            return
+        roots = launch_check.library_roots(self.prefs)
+        if not roots:
+            return
+        threading.Thread(
+            target=self.library_jobs._mark_quiet_stories, args=(roots,),
+            name="library-abandoned-sweep", daemon=True,
+        ).start()
 
     def _offer_restart_for_language(self, code: str) -> None:
         """Ask whether to restart Ficary now its language is ``code``, which only shows from a start. Restart now closes the window the usual way, so a running download is asked about first, and Ficary starts again once it has closed (main())."""
@@ -6174,9 +6217,33 @@ class MainFrame(wx.Frame):
             root = None
         dlg = AbandonedStoriesDialog(self, root)
         try:
-            dlg.ShowModal()
+            answer = dlg.ShowModal()
         finally:
             dlg.Destroy()
+        # Its Check for Updates button closes it and asks how far back to go.
+        if answer == AbandonedStoriesDialog.CHECK_FOR_UPDATES:
+            self._on_check_abandoned_menu(None)
+
+    def _on_check_abandoned_menu(self, event):
+        """Library > Check Abandoned Stories for Updates: ask how long ago the stories to check last updated, with how many that is, then run the check (``LibraryJobs.check_abandoned``)."""
+        from .library.gui import ask_which_abandoned_to_check
+        from .library.jobs import busy_message
+
+        # Said before the question, not after it has been answered.
+        running = self.library_jobs.running
+        if running is not None:
+            self._reply(busy_message(running))
+            return
+        # The folders the check will go through, so the question counts
+        # only stories it will check: with the library folder missing it
+        # says so now, as every library job does, not after the question.
+        root = self.library_jobs._library_root()
+        if root is None:
+            return
+        choice = ask_which_abandoned_to_check(self, self.library_jobs._roots(root))
+        if choice is None:
+            return
+        self.library_jobs.check_abandoned(choice.within_years)
 
     def _on_reader_menu(self, event):
         """Open a story file in the in-app reader: an EPUB book, a web page or a text file, from Ficary or any other program. All files can be chosen too, and one the reader can't read says what it is."""

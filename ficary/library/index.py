@@ -128,6 +128,9 @@ KEPT_ACROSS_RESCANS = (
     # marked adult. Clearing them is an explicit action
     # (revive_abandoned, the browser's adult toggle).
     "abandoned_at",
+    # A story revived by hand, which the abandoned sweep leaves alone
+    # from then on (abandoned.py).
+    "revived_at",
     "adult",
     # An update that failed in a way that repeats. Nothing in the file
     # says it, and a rescan doesn't change the file; the note records

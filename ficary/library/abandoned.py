@@ -14,32 +14,40 @@ Reviving (unmarking) one or all stories is a single CLI flag away
 — there's no delete step, just a flag flip, so a silently-restored
 author's update path stays painless.
 
-Two signals determine abandonment in the sweep, which only runs when
-asked for (``--scan-library --abandoned-after-days``):
+The sweep runs at every round of the check for new chapters, at the
+start of every library update and at the end of every scan, with the
+Library setting "Mark unfinished stories as abandoned after" (730 days
+unless changed; 0 turns it off), and from the command line with
+``--scan-library --abandoned-after-days``. Two signals determine
+abandonment:
 
 1. **Status is NOT Complete** — finished fics are the
    ``--skip-stale-complete`` feature's territory. Abandonment is
    specifically about WIPs the author has walked away from.
 2. **The story last updated on its site more than ``days`` days
    ago**, by the date in its file (the index's ``story_updated``).
-   Only a story whose file gives no date goes by the file's own
-   modified time. The sweep used to go by that time for every story,
-   and anything that rewrites a file resets it (a fresh copy, copying
-   the library to another drive), so stories quiet for a decade were
-   never marked (Matt's library, 2026-12-17).
+   A story whose file gives no date is never marked. The sweep used
+   to go by the file's own modified time, and anything that rewrites
+   a file resets it (a fresh copy, copying the library to another
+   drive), so stories quiet for a decade were never marked (Matt's
+   library, 2026-12-17).
 
-Which stories the library SHOWS as abandoned is ``story_status``'s
-business: there a story quiet for too long counts without being
-marked, and goes on being checked for new chapters.
+A story with new chapters found and not yet downloaded is never
+marked: its author is writing again.
 
 Existing ``abandoned_at`` entries are not re-stamped; the mark is
-sticky until ``revive_abandoned`` clears it.
+sticky until ``revive_abandoned`` clears it. A story revived by hand
+gets ``revived_at`` and the sweep leaves it alone from then on, or the
+next sweep would put an old story straight back on the list (Matt chose
+this, 2026-12-17). Library > Check Abandoned Stories for Updates asks
+the sites about marked stories and revives, without ``revived_at``, the
+ones with new chapters.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Iterable
 
@@ -77,10 +85,18 @@ class MarkReport:
     """Complete entries skipped — abandonment is a WIP concern."""
 
     kept_fresh: int = 0
-    """WIPs whose file mtime is under the threshold — still alive."""
+    """WIPs that updated on their site within the threshold, or have new
+    chapters waiting — still alive."""
 
     kept_missing: int = 0
-    """Index entries whose file is gone — mtime unavailable."""
+    """Index entries whose file is gone."""
+
+    kept_revived: int = 0
+    """Stories revived by hand, which the sweep leaves alone."""
+
+    kept_undated: int = 0
+    """WIPs whose file gives no date for their last update on the site,
+    so how long they have been quiet isn't known."""
 
     @property
     def newly_marked_count(self) -> int:
@@ -112,7 +128,16 @@ class MarkReport:
         if self.kept_missing:
             lines.append(
                 f"  • {self.kept_missing} entr(y/ies) with no file "
-                "on disk — mtime unavailable, skipped."
+                "on disk, skipped."
+            )
+        if self.kept_revived:
+            lines.append(
+                f"  • {self.kept_revived} revived by hand, so left alone."
+            )
+        if self.kept_undated:
+            lines.append(
+                f"  • {self.kept_undated} with no date for their last "
+                "update on the site, so left alone."
             )
         return "\n".join(lines)
 
@@ -137,8 +162,8 @@ def mark_abandoned(
     now_epoch: float | None = None,
 ) -> MarkReport:
     """Stamp ``abandoned_at`` on any WIP stor(y/ies) in ``root``
-    that last updated on its site more than ``days`` days ago (by the
-    file's modified time when the file gives no date).
+    that last updated on its site more than ``days`` days ago. A story
+    whose file gives no date is left alone.
 
     The caller is responsible for calling :meth:`LibraryIndex.save`
     afterwards — same contract as :func:`store_hashes` — so a
@@ -157,9 +182,16 @@ def mark_abandoned(
     stamp = _now_iso()
     report = MarkReport()
 
+    # Late import: refresh imports the index module, as this one does.
+    from .refresh import _is_terminal_status
+    from .story_status import has_chapters_waiting
+
     for url, entry in index.stories_in(root):
         if entry.get("abandoned_at"):
             report.already_marked += 1
+            continue
+        if entry.get("revived_at"):
+            report.kept_revived += 1
             continue
 
         rel = entry.get("relpath") or ""
@@ -176,28 +208,41 @@ def mark_abandoned(
             report.kept_missing += 1
             continue
 
+        # The checks that need only the index come first. The sweep runs
+        # at every round of the check for new chapters, hourly, and
+        # reading every story's file for its status each time would read
+        # the whole library.
+        if _is_terminal_status(entry.get("status")):
+            report.kept_complete += 1
+            continue
+        if has_chapters_waiting(entry):
+            report.kept_fresh += 1
+            continue
+
+        # Only the story's own date says how long it has been quiet. A
+        # file's date doesn't: a fresh copy or a copy to another drive
+        # resets it, and that is the clock that kept stories quiet for
+        # years off the list. A story whose file gives no date stays
+        # off it, and update checks keep asking about it.
+        last_change_epoch = _story_updated_epoch(entry)
+        if last_change_epoch is None:
+            report.kept_undated += 1
+            continue
+        if last_change_epoch >= cutoff_epoch:
+            report.kept_fresh += 1
+            continue
+
+        # Only a story about to be marked has its file read, in case the
+        # file says finished where the index doesn't (an index written
+        # before the scanner kept the status, or a file edited by hand).
+        # Match the terminal-status set used by refresh._is_terminal_status
+        # (Complete, Completed, Abandoned).
         try:
             status = extract_status(path) or entry.get("status") or ""
         except Exception:
             status = entry.get("status") or ""
-        # Match the terminal-status set used by refresh._is_terminal_status
-        # (Complete, Completed, Abandoned). The previous bare-equality
-        # check missed FFN/older-HTML-export files whose scanner produced
-        # literal "Completed" and treated them as still-WIP.
-        from .refresh import _is_terminal_status
         if _is_terminal_status(status):
             report.kept_complete += 1
-            continue
-
-        last_change_epoch = _story_updated_epoch(entry)
-        if last_change_epoch is None:
-            try:
-                last_change_epoch = path.stat().st_mtime
-            except OSError:
-                report.kept_missing += 1
-                continue
-        if last_change_epoch >= cutoff_epoch:
-            report.kept_fresh += 1
             continue
 
         entry["abandoned_at"] = stamp
@@ -214,16 +259,15 @@ def mark_abandoned_urls(
 ) -> MarkReport:
     """Manually stamp ``abandoned_at`` on specific stories by URL.
 
-    Unlike :func:`mark_abandoned`, this bypasses the status/mtime
-    heuristics entirely — it's the "I know this WIP is dead, retire it
+    Unlike :func:`mark_abandoned`, this bypasses the status and date
+    checks entirely — it's the "I know this WIP is dead, retire it
     now" action behind the GUI's per-story Mark Abandoned button, so a
-    user doesn't have to wait for the day threshold or drop the file's
-    mtime. Already-abandoned entries are counted and left as-is; the
+    user doesn't have to wait for the day threshold. Already-abandoned entries are counted and left as-is; the
     mark stays sticky until :func:`revive_abandoned` clears it.
 
     ``roots`` scopes the search (defaults to every indexed library).
     Only ``newly_marked`` and ``already_marked`` are populated — the
-    kept_* WIP/complete/mtime counters don't apply to a manual mark.
+    kept_* counters don't apply to a manual mark.
     The caller is responsible for :meth:`LibraryIndex.save`.
     """
     url_set = {u for u in urls if u}
@@ -244,6 +288,9 @@ def mark_abandoned_urls(
                 report.already_marked += 1
                 continue
             entry["abandoned_at"] = stamp
+            # Marked by hand: the sweep may treat it as any other story
+            # again if it is revived later.
+            entry.pop("revived_at", None)
             report.newly_marked.append((url, entry.get("relpath") or ""))
     return report
 
@@ -281,8 +328,16 @@ def revive_abandoned(
     *,
     roots: Iterable[Path] | None = None,
     revive_all: bool = False,
+    by_hand: bool = True,
 ) -> ReviveReport:
     """Clear ``abandoned_at`` on the matching stor(y/ies).
+
+    ``by_hand`` (the default: the story menu, Manage Abandoned Stories,
+    ``--revive-abandoned``) also stamps ``revived_at``, so the sweep
+    never marks the story again. The check of abandoned stories passes
+    False for the ones it found new chapters for: once those are saved,
+    the story is quiet again only after another long silence, and then
+    it may go back on the list.
 
     Pass specific ``urls`` to revive a known set — the common case
     when the user learned one story updated again.
@@ -302,6 +357,7 @@ def revive_abandoned(
     afterwards (same contract as :func:`mark_abandoned`).
     """
     report = ReviveReport()
+    stamp = _now_iso()
     if roots is None:
         root_list = [Path(r) for r in index.library_roots()]
     else:
@@ -317,6 +373,8 @@ def revive_abandoned(
         for root in root_list:
             for url, entry in index.stories_in(root):
                 if entry.pop("abandoned_at", None):
+                    if by_hand:
+                        entry["revived_at"] = stamp
                     report.revived.append((
                         url, entry.get("relpath") or "",
                     ))
@@ -327,6 +385,8 @@ def revive_abandoned(
     for root in root_list:
         for url, entry in index.stories_in(root):
             if url in url_set and entry.pop("abandoned_at", None):
+                if by_hand:
+                    entry["revived_at"] = stamp
                 report.revived.append((
                     url, entry.get("relpath") or "",
                 ))
@@ -347,6 +407,10 @@ class AbandonedListing:
     title: str
     author: str
     abandoned_at: str
+    story_updated: str = ""
+    """When the story last updated on its site (YYYY-MM-DD), or empty."""
+    last_checked: str = ""
+    """When Ficary last asked the site about it (ISO), or empty."""
 
 
 def list_abandoned(
@@ -380,6 +444,8 @@ def list_abandoned(
                 title=entry.get("title") or "",
                 author=entry.get("author") or "",
                 abandoned_at=str(stamp),
+                story_updated=str(entry.get("story_updated") or ""),
+                last_checked=str(entry.get("last_probed") or ""),
             ))
         root_rows.sort(
             key=lambda r: (r.abandoned_at, r.relpath),
@@ -391,3 +457,115 @@ def list_abandoned(
         # secondary sort on relpath alone handles ties cleanly.
         rows.extend(root_rows)
     return rows
+
+
+def mark_quiet_stories(
+    roots: Iterable[Path],
+    days: int,
+    *,
+    index_path: Path | None = None,
+    now_epoch: float | None = None,
+) -> list[tuple[Path, str, str]]:
+    """Run the sweep over every library folder in ``roots`` and save the
+    index if it marked anything. Returns ``(root, url, title)`` for each
+    story it marked; nothing when ``days`` is 0 or less (the setting is
+    off). For the check for new chapters, the library update and the
+    scan, each of which runs it before asking any site."""
+    if days <= 0:
+        return []
+    from .index import IndexConflictError
+
+    roots = [Path(root).expanduser().resolve() for root in roots]
+    # Another writer (a library update stamping what it checked, a
+    # downloaded story being indexed) may save the index between this
+    # load and this save; the save then refuses rather than overwrite
+    # theirs. Once more on their copy, as record_downloaded_file does.
+    for attempt in range(2):
+        index = LibraryIndex.load(index_path)
+        marked: list[tuple[Path, str, str]] = []
+        for root in roots:
+            report = mark_abandoned(index, root, days, now_epoch=now_epoch)
+            titles = {url: str(entry.get("title") or "") for url, entry in index.stories_in(root)}
+            for url, relpath in report.newly_marked:
+                marked.append((root, url, titles.get(url) or Path(relpath).stem))
+        if not marked:
+            return []
+        try:
+            index.save()
+            return marked
+        except IndexConflictError:
+            if attempt == 1:
+                raise
+    return []
+
+
+CHECK_ABANDONED_WITHIN_YEARS = (3, 5, 10)
+"""The choices Check Abandoned Stories for Updates offers, besides every
+abandoned story: those that last updated on their site within this many
+years. A story quiet for three years comes back more often than one
+quiet for fifteen, and on FanFiction.net each costs six seconds."""
+
+DAYS_PER_YEAR = 365
+
+
+def abandoned_to_check(
+    index: LibraryIndex,
+    root: Path,
+    *,
+    within_years: int | None,
+    today: date | None = None,
+) -> set[str]:
+    """The addresses of the stories marked abandoned in ``root`` that last
+    updated on their site within ``within_years`` years, or every marked
+    story when it is None. A story whose file gives no date counts only
+    for every story, since how long it has been quiet isn't known."""
+    today = today or date.today()
+    root = Path(root).expanduser().resolve()
+    chosen: set[str] = set()
+    for url, entry in index.stories_in(root):
+        if not entry.get("abandoned_at"):
+            continue
+        if within_years is None:
+            chosen.add(url)
+            continue
+        updated_epoch = _story_updated_epoch(entry)
+        if updated_epoch is None:
+            continue
+        last_updated = datetime.fromtimestamp(updated_epoch, tz=timezone.utc).date()
+        if last_updated >= _years_before(today, within_years):
+            chosen.add(url)
+    return chosen
+
+
+def _years_before(day: date, years: int) -> date:
+    """The same day of the year ``years`` years before ``day``: calendar
+    years, so five years back from 2026-12-17 is 2021-12-17 whatever leap
+    days fell between. 29 February goes back to 28 February."""
+    try:
+        return day.replace(year=day.year - years)
+    except ValueError:
+        return day.replace(year=day.year - years, day=28)
+
+
+def _days_in_words(days: int) -> str:
+    """``days`` as a person says it: "2 years" for 730, else "45 days"."""
+    if days >= DAYS_PER_YEAR and days % DAYS_PER_YEAR == 0:
+        years = days // DAYS_PER_YEAR
+        return "1 year" if years == 1 else f"{years} years"
+    return "1 day" if days == 1 else f"{days} days"
+
+
+def marked_quiet_line(marked: list[tuple[Path, str, str]], days: int) -> str:
+    """The status pane's line for what :func:`mark_quiet_stories` marked."""
+    quiet_for = _days_in_words(days)
+    if len(marked) == 1:
+        title = marked[0][2]
+        return (
+            f"Marked “{title}” abandoned: no update on its site in over {quiet_for}. "
+            "Update checks skip it now; Library > Check Abandoned Stories for Updates checks it."
+        )
+    return (
+        f"Marked {len(marked)} stories abandoned: no update on their site in over {quiet_for}. "
+        "Update checks skip them now; Library > Check Abandoned Stories for Updates checks them."
+    )
+

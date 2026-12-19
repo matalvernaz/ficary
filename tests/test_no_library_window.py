@@ -81,6 +81,7 @@ def test_the_library_menu_has_the_windows_commands_each_with_its_own_letter(main
         "Reor&ganize Library...",
         "Re&view Ambiguous Files...",
         "Manage &Abandoned Stories...\tCtrl+Shift+A",
+        "&Check Abandoned Stories for Updates...",
         "Library &Settings...",
     ]
     letters = [label[label.index("&") + 1].lower() for label in labels]
@@ -446,13 +447,9 @@ def test_a_library_folder_changed_in_preferences_refreshes_the_story_list(main, 
     assert refreshed == [True]
 
 
-def test_changing_when_stories_show_as_abandoned_refreshes_the_story_list(main, monkeypatch):
-    """Which stories show as abandoned goes by this setting, worked out
-    when the list loads. Without a reload a new number did nothing
-    until something else reloaded the list."""
-    refreshed = []
-    monkeypatch.setattr(main, "_refresh_library_panel", lambda: refreshed.append(True))
-    main.prefs.set(prefs_module.KEY_LIBRARY_ABANDONED_AFTER_DAYS, "730")
+def _change_in_preferences(main, monkeypatch, key, before, after):
+    """Open Preferences, with ``key`` going from ``before`` to ``after`` in it."""
+    main.prefs.set(key, before)
 
     class Preferences:
         def __init__(self, parent, prefs, main_frame=None, *, page=None):
@@ -460,7 +457,7 @@ def test_changing_when_stories_show_as_abandoned_refreshes_the_story_list(main, 
             self.new_language = None
 
         def ShowModal(self):
-            self.prefs.set(prefs_module.KEY_LIBRARY_ABANDONED_AFTER_DAYS, "365")
+            self.prefs.set(key, after)
             return wx.ID_OK
 
         def Destroy(self):
@@ -468,7 +465,43 @@ def test_changing_when_stories_show_as_abandoned_refreshes_the_story_list(main, 
 
     monkeypatch.setattr("ficary.preferences.PreferencesDialog", Preferences)
     main._on_preferences_menu(None, page="library")
-    assert refreshed == [True]
+
+
+def test_a_shorter_wait_before_stories_are_marked_abandoned_marks_them_now(main, monkeypatch):
+    """Not at the next check or update, which may be an hour away."""
+    swept = []
+    monkeypatch.setattr(main, "_mark_quiet_stories_soon", lambda: swept.append(True))
+
+    _change_in_preferences(main, monkeypatch, prefs_module.KEY_LIBRARY_ABANDONED_AFTER_DAYS, "730", "365")
+
+    assert swept == [True]
+
+
+def test_preferences_left_as_they_were_mark_nothing(main, monkeypatch):
+    swept = []
+    monkeypatch.setattr(main, "_mark_quiet_stories_soon", lambda: swept.append(True))
+
+    _change_in_preferences(main, monkeypatch, prefs_module.KEY_LIBRARY_ABANDONED_AFTER_DAYS, "730", "730")
+
+    assert swept == []
+
+
+def test_the_sweep_after_preferences_runs_on_a_thread_of_its_own(main, monkeypatch, tmp_path):
+    """It reads every quiet story's book before marking it: not on the window's thread."""
+    main.prefs.set(prefs_module.KEY_LIBRARY_PATH, str(tmp_path))
+    ran_on = []
+    done = threading.Event()
+
+    def sweep(roots):
+        ran_on.append((threading.current_thread().name, roots))
+        done.set()
+
+    monkeypatch.setattr(main.library_jobs, "_mark_quiet_stories", sweep)
+
+    main._mark_quiet_stories_soon()
+
+    assert done.wait(5)
+    assert ran_on == [("library-abandoned-sweep", [tmp_path])]
 
 
 # The question before closing says what the job is busy with

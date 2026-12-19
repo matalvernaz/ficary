@@ -1,16 +1,50 @@
 # Changelog
 
-## 2.26.0 — 2026-12-17
+## 2.26.0 — 2026-12-18
+
+**Stories that stop updating go on the abandoned list, and a new check asks about them**
+
+* Stories that stopped updating years ago were often never marked
+  abandoned, and kept being checked for new chapters. The marking went
+  by when the story's file last changed, and anything that rewrites the
+  file (a fresh copy, copying the library to another drive) set that
+  clock back to zero. It now goes by when the story last updated on its
+  site. A story whose file gives no such date isn't marked, and updates
+  keep checking it.
+* The marking now runs on its own: before each check for new chapters
+  (at launch and while Ficary is open), before each library update, and
+  when the library is rescanned. An unfinished story with no update on
+  its site for longer than the Library setting goes on the abandoned
+  list, update checks skip it from then on, and the status pane says
+  which stories were marked. The setting is "Mark unfinished stories as
+  abandoned after (days; 0 = off)", and it is two years unless you
+  change it (it used to be off unless set).
+* New: Library > Check Abandoned Stories for Updates, also a button in
+  Manage Abandoned Stories. It asks how far back to go: stories that
+  last updated within 3, 5 or 10 years, or all of them, with how many
+  stories each choice is. Stories with new chapters have them
+  downloaded and come off the abandoned list, and the status pane names
+  them. Stop Library Update stops it.
+* Manage Abandoned Stories shows when each story last updated on its
+  site and when it was last checked.
+* A story brought back by hand (Revive or Revive All in Manage
+  Abandoned Stories, or --revive-abandoned) stays off the list: the
+  automatic marking leaves it alone from then on. Mark Abandoned puts it
+  back. A story the new check brought back can go on the list again
+  after another long silence.
+* Stories already on the abandoned list stay there. Making the setting
+  longer later doesn't take stories off the list; Manage Abandoned
+  Stories does.
 
 **Every story in the library has a status: Complete, Abandoned or In progress**
 
 * The Library tab's Details box now has a Status line in place of
   "Abandoned: yes/no". A finished story says Complete, whatever words
   its site used ("Completed", "complete"). A story says Abandoned when
-  it was marked abandoned, when its own status says so (Royal Road's
-  "Dropped" included), or when it hasn't updated on its site for longer
-  than the setting below, and the line says which. Everything else says
-  In progress, including stories with no status at all.
+  it is on the abandoned list, with when it last updated on its site,
+  or when its own status says so (Royal Road's "Dropped" included).
+  Everything else says In progress, including stories with no status
+  at all, and a story with new chapters waiting to download.
 * Unfinished FanFiction.net stories had no status: the site only says
   "Status: Complete" once a story is finished, so their files had no
   Status line. New downloads and updates now write "In-Progress", and
@@ -18,22 +52,14 @@
   as well, so a story's title page says the same however it was
   fetched. Files already saved aren't rewritten; the library shows them
   as in progress anyway.
-* Stories that stopped updating years ago were never marked abandoned.
-  The automatic marking went by when the story's file last changed, and
-  anything that rewrites the file (a fresh copy, copying the library to
-  another drive) set that clock back to zero.
-* The Library preference is now "Show unfinished stories as abandoned
-  after (days)", and it goes by when the story last updated on its site.
-  It is two years unless you change it (it used to be off unless set),
-  and a change shows in the list at once. It no longer marks anything:
-  a story shown as abandoned this way is still checked for new chapters
-  now and then, as before, and shows as in progress as soon as a check
-  finds new chapters, before they are even downloaded.
-* Mark Abandoned on a story's Story Actions still stops its update
-  checks, as does the command line's --abandoned-after-days, which now
-  goes by the story's own last-updated date too. Stories already marked
-  stay marked; Library > Manage Abandoned Stories brings them back.
-* --library-stats counts stories by the same three statuses.
+* The command line's --abandoned-after-days goes by the story's own
+  last-updated date too, and overrides the Library setting for that
+  scan. --library-stats counts stories by the same three statuses.
+
+**The Docker image runs on Python 3.15**
+
+* The web version's Docker image is built on Python 3.15, in place of
+  3.12.
 
 ## 2.25.2 — 2026-12-16
 

@@ -46,7 +46,6 @@ import sys
 import threading
 import webbrowser
 from dataclasses import dataclass
-from datetime import date
 from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import urlsplit
@@ -653,7 +652,7 @@ class LibraryPanel(wx.Panel):
         instead of sorting them again, for a reload while a library update
         is still running (see ``refresh_soon``)."""
         from .index import LibraryIndex
-        from .story_status import quiet_after_days_from, story_status
+        from .story_status import story_status
         from .template import story_is_adult
 
         previous_rows = self._rows
@@ -667,11 +666,6 @@ class LibraryPanel(wx.Panel):
             return
 
         adult_root = self._configured_adult_root()
-        # Read once for the whole list: how long an unfinished story can go
-        # without an update before it shows as abandoned, and today's date
-        # to count from.
-        quiet_after_days = quiet_after_days_from(self._prefs)
-        today = date.today()
         for root_str in idx.library_roots():
             root = Path(root_str)
             try:
@@ -708,7 +702,7 @@ class LibraryPanel(wx.Panel):
                     ),
                     chapter_count=_count_on_record(entry, "chapter_count"),
                     summary=_summary_on_record(entry),
-                    status=str(story_status(entry, quiet_after_days=quiet_after_days, today=today)),
+                    status=str(story_status(entry)),
                 ))
         if keep_order:
             self._keep_order_of(previous_rows)
