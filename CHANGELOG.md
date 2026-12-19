@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.27.0 — 2026-12-19
 
 **Updates check The Mousepad's stories again**
 
@@ -50,8 +50,6 @@
 * An adult story here is one the story list hides: marked adult, from
   an adult site, or in the adult library folder and not marked
   otherwise. Show adult counts as it was when the update started.
-
-## 2.27.0 — 2026-12-19
 
 **Filters for the story list, and settings to remember them**
 
