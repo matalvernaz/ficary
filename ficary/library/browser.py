@@ -750,8 +750,11 @@ class LibraryPanel(wx.Panel):
         # The filters, a row of their own under the search. Each label is
         # made just before its dropdown, which Windows names it after.
         # Every letter of "Status" is an access key already in the main
-        # window (the status pane has Alt+T), hence Alt+Y.
-        filters = wx.BoxSizer(wx.HORIZONTAL)
+        # window (the status pane has Alt+T), hence Alt+Y. A row that
+        # wraps: with larger system text the three don't fit across the
+        # window, and a dropdown squeezed narrower than its choices cuts
+        # them off, so the last of them goes on to a line of its own.
+        filters = wx.WrapSizer(wx.HORIZONTAL)
         self.status_filter_ctrl = self._add_filter(
             filters, "Stor&y status:", "Story status filter", _STATUS_FILTERS,
             "Show only stories that are complete, in progress or abandoned. "
@@ -769,7 +772,8 @@ class LibraryPanel(wx.Panel):
             "count isn't known yet is left out until this is back on Any "
             "length; Library > Rescan Library Folders reads the counts.",
         )
-        sizer.Add(filters, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+        sizer.Add(filters, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
+        sizer.AddSpacer(4)
 
         # Story list.
         self.list_ctrl = wx.ListCtrl(
@@ -912,11 +916,14 @@ class LibraryPanel(wx.Panel):
         self._enable_actions(False)
 
     def _add_filter(
-        self, row: wx.BoxSizer, label: str, name: str, choices: tuple, help_text: str,
+        self, row: wx.Sizer, label: str, name: str, choices: tuple, help_text: str,
     ) -> wx.Choice:
         """Add one filter dropdown and its label to ``row``, on its first
-        choice, and return the dropdown."""
-        row.Add(
+        choice, and return the dropdown. The two go in as one, so a row
+        that wraps never leaves a label at the end of one line and its
+        dropdown at the start of the next."""
+        pair = wx.BoxSizer(wx.HORIZONTAL)
+        pair.Add(
             wx.StaticText(self, label=label),
             0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6,
         )
@@ -925,7 +932,12 @@ class LibraryPanel(wx.Panel):
         choice.SetName(name)
         set_help(choice, help_text)
         choice.Bind(wx.EVT_CHOICE, self._on_filter_choice)
-        row.Add(choice, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 12)
+        pair.Add(choice, 0, wx.ALIGN_CENTER_VERTICAL)
+        # The gap to the next pair on the line, and a little under each
+        # line for when the row wraps; with the row's own margin that
+        # makes the 8 pixels the other rows have under them.
+        pair.AddSpacer(12)
+        row.Add(pair, 0, wx.ALIGN_CENTER_VERTICAL | wx.BOTTOM, 4)
         return choice
 
     # ── Remembering the sort and filters ───────────────────────
