@@ -52,6 +52,30 @@ RESCAN_RUNNING_MESSAGE = (
 )
 
 
+# ``extra`` for a line the log file is to have and the status pane is
+# not: the pane's handler leaves out what is marked as shown already.
+_FOR_THE_LOG_FILE = {"ui_already_emitted": True}
+
+
+def adult_problems_note(problems: int, cannot_check: int, *, log_file: bool, run: str = "update") -> str:
+    """The one line the status pane gets in place of the adult stories' problems while Show adult is unticked (Matt, 2026-12-18: "the errors for them shouldn't show either. They should be logged but not shown in the status window"): how many had a problem in this update (``run`` is what to call it: the check of abandoned stories is a "check"), and how many can't be checked at all, with where their lines went. No names, like the story list's own count of the adult stories it hides. ``log_file`` is whether the log file has them; without it there is nowhere they were written."""
+    parts = []
+    if problems == 1:
+        parts.append(f"1 adult story had a problem in this {run}")
+    elif problems:
+        parts.append(f"{problems} adult stories had problems in this {run}")
+    if cannot_check == 1:
+        parts.append("1 adult story can't be checked for updates")
+    elif cannot_check:
+        parts.append(f"{cannot_check} adult stories can't be checked for updates")
+    one = problems + cannot_check == 1
+    it_is, them = ("It is", "it") if one else ("They are", "them")
+    told = f"{' and '.join(parts)}. {it_is} not listed here because Show adult is not ticked"
+    if log_file:
+        return f"{told}; the log file has {them}."
+    return f"{told}. To see {them}, tick Show adult on the Library tab and run the {run} again."
+
+
 def busy_message(running: str) -> str:
     """Said when a library command is asked for while ``running`` is still going."""
     return f"{_RUNNING_NAMES.get(running, 'Another library job')} is still running. Try again when it has finished."
@@ -143,6 +167,69 @@ class LibraryJobs:
         elif not adult_root.is_dir() and note_missing_adult:
             self._say(f"(Adult library folder {adult_root} is not a directory yet — skipping.)")
         return roots
+
+    # ── The adult stories, while they are hidden ────────────
+
+    def _adult_is_hidden(self) -> bool:
+        """Whether the story list is hiding the adult stories: Show adult is unticked. False for a window with no story list. Safe from any thread (``LibraryPanel.hides_adult``)."""
+        story_list = getattr(self._main, "library_panel", None)
+        hides_adult = getattr(story_list, "hides_adult", None)
+        if not callable(hides_adult):
+            return False
+        try:
+            return bool(hides_adult())
+        except Exception:  # noqa: BLE001 - a list that can't say hides nothing
+            logger.debug("the story list could not say whether it hides adult stories", exc_info=True)
+            return False
+
+    def _is_adult_root(self, root: Path) -> bool:
+        """Whether ``root`` is the separate adult library folder of the settings."""
+        if self._prefs is None:
+            return False
+        adult_raw = (self._prefs.get(_prefs.KEY_LIBRARY_ADULT_PATH, "") or "").strip()
+        if not adult_raw:
+            return False
+        try:
+            return Path(adult_raw).expanduser().resolve() == Path(root).expanduser().resolve()
+        except OSError:
+            return False
+
+    def _adult_stories_in(self, root: Path) -> set[str]:
+        """The addresses of the stories in ``root`` the library counts as adult, by the story list's own rule (``story_is_adult``): the story's own mark, else the adult folder or an adult site. Empty when the index can't be read: nothing is hidden then."""
+        from .template import story_is_adult
+
+        root_is_adult = self._is_adult_root(root)
+        try:
+            index = LibraryIndex.load()
+            return {url for url, entry in index.stories_in(root) if story_is_adult(entry, root_is_adult)}
+        except Exception:  # noqa: BLE001 - the update itself says what is wrong with the index
+            logger.debug("could not read which stories in %s are adult", root, exc_info=True)
+            return set()
+
+    def hidden_adult_stories(self, roots) -> set[str]:
+        """The addresses of the adult stories in ``roots`` while the story list hides them, and none while Show adult is ticked: the stories whose problems stay out of the status pane. For the check for new chapters, which asks about every folder's stories in one go. Safe from any thread."""
+        if not self._adult_is_hidden():
+            return set()
+        hidden: set[str] = set()
+        for root in roots:
+            hidden |= self._adult_stories_in(root)
+        return hidden
+
+    def _log_file_takes(self, level: int) -> bool:
+        """Whether a line logged at ``level`` is written to the log file, so a line kept out of the status pane is written somewhere: Save log to file is on, and the log level chosen lets it through (Error leaves warnings out)."""
+        return bool(getattr(self._main, "_log_to_file_enabled", False)) and logger.isEnabledFor(level)
+
+    def _say_the_update_failed(self, what: str, exc: Exception, *, root: Path | None, hide_adult: bool, run: str = "update") -> None:
+        """An update stopped on an error nothing caught. Say so, and put the traceback in the log file: the pane's line was all there was, and it went with the window (Matt's log, 2026-12-18). While the adult stories are hidden and the adult library folder is the one it stopped in, the reason names what is hidden, so it goes to the log file only. Worker thread."""
+        logger.error("%s: %s", what, exc, exc_info=exc, extra=_FOR_THE_LOG_FILE)
+        if hide_adult and root is not None and self._is_adult_root(root):
+            told = f"{what} in the adult library folder. The reason is not shown here because Show adult is not ticked"
+            if self._log_file_takes(logging.ERROR):
+                self._post_update_line(f"{told}; the log file has it.")
+            else:
+                self._post_update_line(f"{told}. To see it, tick Show adult on the Library tab and run the {run} again.")
+        else:
+            self._post_update_line(f"{what}: {exc}")
 
     # ── Saying things ───────────────────────────────────────
 
@@ -330,8 +417,13 @@ class LibraryJobs:
         self._update_cancel_event = cancel_event
         self._update_summaries = []
         self._running = UPDATE
+        # Show adult as the update starts: while it is unticked, the
+        # adult stories' problems go to the log file and not the pane.
+        hide_adult = self._adult_is_hidden()
 
         def worker():
+            # The folder being updated, for the line if it fails.
+            current_root: Path | None = None
             try:
                 from .refresh import DEFAULT_GUI_RECHECK_INTERVAL_S
                 recheck_interval = 0 if force else DEFAULT_GUI_RECHECK_INTERVAL_S
@@ -343,6 +435,7 @@ class LibraryJobs:
                 for one_root in roots:
                     if cancel_event.is_set():
                         break
+                    current_root = one_root
                     if several:
                         self._post_update_line(f"\n— {one_root} —")
                     self._update_one_root(
@@ -352,9 +445,10 @@ class LibraryJobs:
                         recheck_interval=recheck_interval,
                         cancel_event=cancel_event,
                         only_waiting=only_waiting,
+                        hide_adult=hide_adult,
                     )
             except Exception as exc:
-                self._post_update_line(f"Update failed: {exc}")
+                self._say_the_update_failed("Update failed", exc, root=current_root, hide_adult=hide_adult)
             finally:
                 wx.CallAfter(self._update_finished, cancel_event)
 
@@ -397,8 +491,11 @@ class LibraryJobs:
         self._update_cancel_event = cancel_event
         self._update_summaries = []
         self._running = UPDATE
+        # As for a library update (see ``check_updates``).
+        hide_adult = self._adult_is_hidden()
 
         def worker():
+            current_root: Path | None = None
             try:
                 several = len(roots) > 1
                 for one_root in roots:
@@ -406,6 +503,7 @@ class LibraryJobs:
                         break
                     if not chosen[one_root]:
                         continue
+                    current_root = one_root
                     if several:
                         self._post_update_line(f"\n— {one_root} —")
                     self._update_one_root(
@@ -415,9 +513,12 @@ class LibraryJobs:
                         recheck_interval=0,
                         cancel_event=cancel_event,
                         abandoned_urls=chosen[one_root],
+                        hide_adult=hide_adult,
                     )
             except Exception as exc:
-                self._post_update_line(f"Check of abandoned stories failed: {exc}")
+                self._say_the_update_failed(
+                    "Check of abandoned stories failed", exc, root=current_root, hide_adult=hide_adult, run="check",
+                )
             finally:
                 wx.CallAfter(self._update_finished, cancel_event)
 
@@ -432,11 +533,20 @@ class LibraryJobs:
         cancel_event.set()
         return True
 
-    def _update_one_root(self, root, *, force, refetch_all, recheck_interval, cancel_event, only_waiting=False, abandoned_urls=None) -> None:
+    def _update_one_root(self, root, *, force, refetch_all, recheck_interval, cancel_event, only_waiting=False, abandoned_urls=None, hide_adult=False) -> None:
         """Check one library folder for updates and download what has them. Runs on the worker thread, once for the main folder and once for the adult one.
 
-        ``abandoned_urls`` is Check Abandoned Stories for Updates: only those stories on the abandoned list are asked about, and any found with new chapters come off the list once the run ends (``revive_abandoned`` not by hand, so the sweep may mark them again after another long silence)."""
+        ``abandoned_urls`` is Check Abandoned Stories for Updates: only those stories on the abandoned list are asked about, and any found with new chapters come off the list once the run ends (``revive_abandoned`` not by hand, so the sweep may mark them again after another long silence).
+
+        ``hide_adult`` is Show adult unticked as the update started: what goes wrong for an adult story is then written to the log file and not to the status pane, which gets one line at the end saying how many there were (``adult_problems_note``). A story checked or updated without trouble is reported as ever."""
         checking_abandoned = abandoned_urls is not None
+        # The adult stories of this folder while they are hidden, by
+        # address, and the name of each one something was held back for.
+        hidden_urls: set[str] = self._adult_stories_in(root) if hide_adult else set()
+        held_back: list[str] = []
+        # And the address of each one the queue left out for something
+        # wrong, whose line went to the log file (``skip_line``).
+        skipped_hidden: list[str] = []
         from .. import cli
         from .scanner import record_downloaded_file
 
@@ -457,10 +567,33 @@ class LibraryJobs:
                 return
             self._post_update_line(line)
 
+        def skip_line(url: str, line: str) -> None:
+            """The queue's line for a story it leaves out because something is wrong: its book is missing or can't be read, or (in the check of abandoned stories, which has no list of them at the end) updates can't check it. An adult story's line goes to the log file while adult stories are hidden."""
+            if checking_abandoned:
+                # The queue is the whole library's, and the check says
+                # why only for the stories it chose.
+                if url not in abandoned_urls:
+                    return
+                say = self._post_update_line
+            elif only_waiting:
+                # Download New Chapters says nothing about the stories
+                # it doesn't fetch (see ``queue_progress``).
+                return
+            else:
+                say = queue_progress
+            if url in hidden_urls:
+                logger.warning("%s", line.strip(), extra=_FOR_THE_LOG_FILE)
+                skipped_hidden.append(url)
+            else:
+                say(line)
+
         # Books an update can't check at all, listed at the end, where
         # they can be found: their notes otherwise sit among hundreds of
         # other skip lines, or nowhere for Download New Chapters.
         cannot_check: list[tuple[str, str]] = []
+        # Their addresses, in the same order: asked for only while adult
+        # stories are hidden, to tell which of them are adult.
+        cannot_check_urls: list[str] = []
         # Stories skipped as a matter of course are counted, not listed
         # one line each: about 800 lines in Matt's library, before
         # anything useful (Matt, 2026-11-24: one summary line).
@@ -468,11 +601,14 @@ class LibraryJobs:
         if checking_abandoned:
             # The queue is the whole library's. The check of abandoned
             # stories says nothing about the rest, and says why for each
-            # story it chose that can't be asked about.
-            skip_lines_of_chosen = self._skip_lines_for(root, abandoned_urls)
-            progress = skip_lines_of_chosen
+            # story it chose that can't be asked about (``skip_line``).
+            def progress(line: str) -> None:
+                pass
         else:
             progress = queue_progress
+        # Passed only while something is hidden, so every other call is
+        # as it was.
+        which_story = {"cannot_check_urls": cannot_check_urls} if hidden_urls and not checking_abandoned else {}
         probe_queue, skipped = build_refresh_queue(
             root,
             # A story whose own status says abandoned (or finished) was
@@ -485,6 +621,8 @@ class LibraryJobs:
             cannot_check=None if checking_abandoned else cannot_check,
             routine_skip=routine_skips.append,
             retry_cannot_update=force,
+            problem_skip=skip_line,
+            **which_story,
         )
         # The stories found with new chapters by the check of abandoned
         # stories, to take off the list at the end, and the ones whose
@@ -500,9 +638,11 @@ class LibraryJobs:
                 cannot_ask = len(abandoned_urls) - len(probe_queue)
                 if cannot_ask:
                     stays = "it stays" if cannot_ask == 1 else "they stay"
+                    # Nothing points at a line that was held back.
+                    said_above = "" if skipped_hidden else " (said above)"
                     self._post_update_line(
-                        f"{len(probe_queue)} to check; {cannot_ask} can't be checked "
-                        f"(said above), so {stays} abandoned."
+                        f"{len(probe_queue)} to check; {cannot_ask} can't be checked"
+                        f"{said_above}, so {stays} abandoned."
                     )
                 else:
                     self._post_update_line(f"{len(probe_queue)} to check.")
@@ -616,6 +756,14 @@ class LibraryJobs:
                     except Exception:  # noqa: BLE001 - it is tried again next time, no worse than before
                         logger.warning("Could not note that %s can't be updated", url, exc_info=True)
 
+            # Passed only while something is hidden, so every other
+            # call is as it was.
+            hiding = {}
+            if hidden_urls:
+                hiding = {
+                    "hide_problems_of": lambda entry: entry["url"] in hidden_urls,
+                    "hidden_problems": held_back,
+                }
             cli._run_update_queue(
                 probe_queue, args, args.probe_workers,
                 skipped_count=len(skipped),
@@ -628,6 +776,7 @@ class LibraryJobs:
                 # A line when each story starts and one when it ends; its
                 # chapters go to the status bar.
                 chapters_in_status_bar=True,
+                **hiding,
             )
 
             with stamp_lock:
@@ -644,11 +793,31 @@ class LibraryJobs:
                 unanswered = len(probe_queue) - len(answered)
                 self._take_off_the_abandoned_list(
                     root, found_again, stopped=cancel_event.is_set(), asked=len(probe_queue), unanswered=unanswered,
+                    # Nothing points at a line that was held back.
+                    lines_above=not held_back,
                 )
-            if cannot_check:
+            # The adult ones among them, while adult stories are hidden,
+            # are counted in the line below and listed in the log file.
+            adult_cannot_check = 0
+            listed: list[tuple[str, str]] = []
+            for position, (name, why_not) in enumerate(cannot_check):
+                url = cannot_check_urls[position] if position < len(cannot_check_urls) else None
+                if url is not None and url in hidden_urls:
+                    adult_cannot_check += 1
+                    logger.warning('Can\'t be checked for updates: "%s": %s.', name, why_not, extra=_FOR_THE_LOG_FILE)
+                else:
+                    listed.append((name, why_not))
+            if listed:
                 self._post_update_line("Can't be checked for updates:")
-                for name, why_not in cannot_check:
+                for name, why_not in listed:
                     self._post_update_line(f'  "{name}": {why_not}.')
+            problems = len(held_back) + len(skipped_hidden)
+            if problems or adult_cannot_check:
+                self._post_update_line(adult_problems_note(
+                    problems, adult_cannot_check,
+                    log_file=self._log_file_takes(logging.WARNING),
+                    run="check" if checking_abandoned else "update",
+                ))
 
     @staticmethod
     def _has_new_chapters(entry: dict | None, remote_count) -> bool:
@@ -657,33 +826,22 @@ class LibraryJobs:
             return False
         return remote_count > (entry.get("local") or 0)
 
-    def _skip_lines_for(self, root: Path, urls: set[str]):
-        """A progress callback for the refresh queue that says only the skip lines of the stories in ``urls``, which name them by their path in ``root``."""
-        try:
-            index = LibraryIndex.load()
-            relpaths = [str(entry.get("relpath") or "") for url, entry in index.stories_in(root) if url in urls]
-        except Exception:  # noqa: BLE001 - the count line still says how many can't be checked
-            logger.debug("index unreadable while naming the abandoned stories", exc_info=True)
-            relpaths = []
-        starts = tuple(f"  [skip] {relpath}:" for relpath in relpaths if relpath)
-
-        def progress(line: str) -> None:
-            if starts and line.startswith(starts):
-                self._post_update_line(line)
-
-        return progress
-
-    def _take_off_the_abandoned_list(self, root: Path, urls: set[str], *, stopped: bool = False, asked: int = 0, unanswered: int = 0) -> None:
+    def _take_off_the_abandoned_list(self, root: Path, urls: set[str], *, stopped: bool = False, asked: int = 0, unanswered: int = 0, lines_above: bool = True) -> None:
         """The check of abandoned stories found new chapters for ``urls``: take them off the abandoned list, so update checks ask about them again, and say which. Their chapters were downloaded by the run, unless it was stopped first; then they wait for Download New Chapters. Of the ``asked`` stories, ``unanswered`` got no answer from their site (a timeout, a block): they stay on the list, and aren't counted as having nothing new. Worker thread."""
         from .abandoned import revive_abandoned
 
         # After Stop, the closing line says how many weren't checked.
         if unanswered and not stopped:
+            # ``lines_above`` is off when some of those lines were held
+            # back (adult stories, while they are hidden): the line at
+            # the end says where they went.
             if unanswered == 1:
-                self._post_update_line("1 couldn't be checked this time (its line above says why), so it stays abandoned.")
+                why = " (its line above says why)" if lines_above else ""
+                self._post_update_line(f"1 couldn't be checked this time{why}, so it stays abandoned.")
             else:
+                why = " (their lines above say why)" if lines_above else ""
                 self._post_update_line(
-                    f"{unanswered} couldn't be checked this time (their lines above say why), so they stay abandoned."
+                    f"{unanswered} couldn't be checked this time{why}, so they stay abandoned."
                 )
         if not urls:
             answered = asked - unanswered

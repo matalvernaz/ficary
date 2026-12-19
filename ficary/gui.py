@@ -381,6 +381,11 @@ class _WxLogHandler(logging.Handler):
         # the person watching. The log file has it.
         if is_detail_for_the_log(record):
             return
+        # A problem with a story the window is not to show problems for
+        # (an adult story while Show adult is unticked). The log file
+        # has it.
+        if is_problem_for_the_log_only(record):
+            return
         try:
             msg = self.format(record)
         except Exception:
@@ -425,7 +430,7 @@ class _EarlyWarnings(logging.Handler):
 
 
 from . import legacy as _legacy
-from .logging_utils import is_detail_for_the_log
+from .logging_utils import is_detail_for_the_log, is_problem_for_the_log_only
 from .download_queue import (
     DownloadCancelled,
     owns,
@@ -2634,12 +2639,17 @@ class MainFrame(wx.Frame):
         # them.
         if roots and self._may_sweep():
             self.library_jobs._mark_quiet_stories(roots)
+        # While Show adult is unticked, what a site's code logs as a
+        # warning for an adult story goes to the log file and not to the
+        # status pane, as in a library update (Matt, 2026-12-18).
+        hidden = self.library_jobs.hidden_adult_stories(roots)
         try:
             result = launch_check.check_for_new_chapters(
                 roots,
                 cancel_event=cancel_event,
                 active_s=launch_check.active_recheck_s(self.prefs),
                 may_record=self._story_check_may_record,
+                hide_problems_of=(lambda entry: entry["url"] in hidden) if hidden else None,
             )
         except Exception:  # noqa: BLE001 - a failed check must not trouble the user
             logger.warning("Checking the library for new chapters failed", exc_info=True)

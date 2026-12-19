@@ -656,6 +656,9 @@ class LibraryPanel(wx.Panel):
         self._visible: list[_Row] = []    # current filtered view (parallel to list rows)
         self._adult_hidden = 0            # count hidden by the adult filter, for the status line
         self._adult_that_would_match = 0  # of those, how many the search and filters let through
+        # What the Show adult tick box says, for ``hides_adult``: kept
+        # wherever the tick is set or read.
+        self._adult_shown = False
         self._sort_attr = "title"         # current sort field (row attribute)
         self._sort_desc = False
         # Pending debounce timers (wx.CallLater) for background refreshes
@@ -944,6 +947,8 @@ class LibraryPanel(wx.Panel):
         self.updated_filter_ctrl.SetSelection(_position_of(_UPDATED_FILTERS, view.updated))
         self.length_filter_ctrl.SetSelection(_position_of(_LENGTH_FILTERS, view.length))
         self.adult_chk.SetValue(show_adult)
+        # For ``hides_adult``, which can't read the tick box itself.
+        self._adult_shown = show_adult
 
     def _restore_saved_view(self) -> None:
         """Start the list with the sort and filters it was left with, and
@@ -1224,6 +1229,7 @@ class LibraryPanel(wx.Panel):
         query = (self.search_ctrl.GetValue() or "").strip().lower()
         show_adult = self.adult_chk.GetValue()
         story_filter = self._story_filter()
+        self._adult_shown = show_adult
 
         def matches_all_but_adult(row: _Row) -> bool:
             if not story_filter.passes(row):
@@ -2522,6 +2528,10 @@ class LibraryPanel(wx.Panel):
     def shows_adult(self) -> bool:
         """Whether Show adult is ticked. Find in stories lists adult stories only while it is (Matt chose this, 2026-12-10)."""
         return self.adult_chk.GetValue()
+
+    def hides_adult(self) -> bool:
+        """Whether the list is hiding adult stories just now: Show adult is unticked, whether left so, remembered from the last session or reset. Safe from any thread, which reading the tick box is not: a library update and the check for new chapters ask from their own threads, to keep those stories' problems out of the status pane while they are hidden (Matt, 2026-12-18)."""
+        return not self._adult_shown
 
     def set_show_adult(self, show: bool) -> None:
         """Tick or untick Show adult, and show or hide the adult stories: Find in stories' "Show adult stories" is the same tick."""

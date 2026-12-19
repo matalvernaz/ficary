@@ -277,6 +277,7 @@ def check_for_new_chapters(
     run_update_queue: Optional[Callable] = None,
     now: Optional[Callable[[], datetime]] = None,
     may_record: Optional[Callable[[], bool]] = None,
+    hide_problems_of: Optional[Callable[[dict], bool]] = None,
 ) -> Optional[CheckResult]:
     """Ask each site for the chapter count of every unfinished story in
     ``roots`` that is due (``_due``; ``active_s`` is the interval for the
@@ -292,6 +293,11 @@ def check_for_new_chapters(
     main window refuses while an import, a reorganize or a rescan runs,
     each of which writes the whole index when it ends and fails if
     anything else wrote it in the meantime.
+
+    ``hide_problems_of``, if given, takes a queue entry and says whether
+    the warnings logged while its story is asked about are to stay out
+    of the status pane (``cli._run_update_queue``): the main window
+    passes it for the adult stories while Show adult is unticked.
 
     Returns None when there is nothing to report on: no stories in the
     index for these folders, or ``cancel_event`` was set before the end
@@ -367,6 +373,8 @@ def check_for_new_chapters(
                 if len(answers) >= _STAMP_FLUSH_EVERY:
                     flush_locked()
 
+        # Passed only when given, so every other call is as it was.
+        hiding = {} if hide_problems_of is None else {"hide_problems_of": hide_problems_of}
         try:
             run(
                 to_ask, args, args.probe_workers,
@@ -376,6 +384,7 @@ def check_for_new_chapters(
                 on_probe_complete=on_probe_complete,
                 cancel_event=cancel_event,
                 probe_guard=lambda site_name: site_slot(site_name, cancel_event=cancel_event),
+                **hiding,
             )
         finally:
             with answers_lock:

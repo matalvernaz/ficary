@@ -427,7 +427,9 @@ Adult-site downloads can go to a completely separate folder — a
 different drive, an unsynced or encrypted location, wherever. Set
 "Adult library folder" in Library → Library Settings. The story list
 keeps adult titles hidden until you tick "Show adult", and Scan
-Library covers both folders in one pass.
+Library covers both folders in one pass. Until it is ticked, an
+update also leaves out of the status pane what went wrong for adult
+stories: it says how many there were, and the log file has the lines.
 
 ### Keeping stories up to date
 

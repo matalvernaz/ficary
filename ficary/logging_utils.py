@@ -390,6 +390,47 @@ def is_detail_for_the_log(record: logging.LogRecord) -> bool:
     return bool(getattr(record, "detail_for_the_log", False))
 
 
+# ── Problems kept out of the status pane ─────────────────────────
+
+# Set while a library update works on a story whose problems the main
+# window is not to show: an adult story while Show adult is unticked
+# (Matt, 2026-12-18: "the errors for them shouldn't show either. They
+# should be logged but not shown in the status window"). The update's
+# own lines are held back where they are written; this is for what the
+# site's code logs meanwhile, which reaches the pane on its own through
+# the root logger ("Forbidden (HTTP 403), retrying...", with the site's
+# name or the story's address in some of them).
+_problems_for_the_log_only: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "ficary_problems_for_the_log_only", default=False,
+)
+
+
+@contextlib.contextmanager
+def problems_for_the_log_only(on: bool = True) -> Generator[None, None, None]:
+    """Run a block whose warnings and errors go to the log file and not
+    to the main window's status pane. With ``on`` false it changes
+    nothing, so a caller needn't write the block twice.
+
+    It holds for the thread that opened it and for the chapter fetches
+    :meth:`ficary.scraper.BaseScraper._fetch_parallel` starts from that
+    thread, which copy its context."""
+    if not on:
+        yield
+        return
+    token = _problems_for_the_log_only.set(True)
+    try:
+        yield
+    finally:
+        _problems_for_the_log_only.reset(token)
+
+
+def is_problem_for_the_log_only(record: logging.LogRecord) -> bool:
+    """Whether the status pane is to leave ``record`` out: a warning or
+    worse, logged inside :func:`problems_for_the_log_only`. Asked by the
+    pane's handler as the record is logged, on the thread logging it."""
+    return record.levelno >= logging.WARNING and _problems_for_the_log_only.get()
+
+
 # What the status pane is told, once each time the trouble starts. Both
 # say what went wrong and what to do about it.
 LOG_FILE_NOT_MOVED_ASIDE = (

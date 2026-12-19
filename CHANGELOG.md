@@ -1,5 +1,56 @@
 # Changelog
 
+## Unreleased
+
+**Updates check The Mousepad's stories again**
+
+* The Mousepad's site began refusing Ficary (403 Forbidden) some time
+  after 15 December. Cloudflare, which stands in front of the site,
+  started answering Python's own web client with its browser check.
+  Ficary now asks The Mousepad the way it asks the other sites, and the
+  site answers. Checking for new chapters, downloading, browsing and
+  searching The Mousepad all ask this way.
+* When the site does refuse, the story's line says so in plain words,
+  for one: "The Mousepad's site (Tapatalk) answered with Cloudflare's
+  browser check, which Ficary can't pass. It may answer again later."
+  The tries in between go to the log file and not the status pane.
+
+**One story's error no longer stops a whole update**
+
+* An error of a kind Ficary didn't expect from a site ended the whole
+  library update with "Update failed": no summary, the rest of the
+  folder never checked, and nothing in the log file. That is what the
+  refusals from The Mousepad did. Any error from checking a story is
+  now that story's alone: its line says what went wrong, the log file
+  says where, and the update goes on to the next story.
+* An update that does stop on an error leaves the whole error in the
+  log file, as well as its line in the status pane.
+
+**While Show adult is unticked, the status pane leaves out what went wrong for adult stories**
+
+* An update named the adult stories it had trouble with whether Show
+  adult was ticked or not. While it is unticked, what goes wrong for an
+  adult story is now written to the log file and not shown: it could
+  not be checked or updated, it is gone from its site, its book is
+  missing or can't be read, or it can't be checked for updates at all.
+* The status pane gets one line in their place, saying how many there
+  were, for one: "8 adult stories can't be checked for updates. They
+  are not listed here because Show adult is not ticked; the log file
+  has them." With Save log to file off there is no file to send you to,
+  and the line says to tick Show adult and run the update again.
+* The counts in an update's closing line still include those stories.
+* An adult story that is checked or updated without trouble is reported
+  as before. Only what goes wrong is left out.
+* What is said about a whole site, such as a Cloudflare challenge and
+  the stories skipped for it, is left out too when every story of that
+  site in the update is an adult one.
+* The same goes for Check Abandoned Stories for Updates, and for the
+  warnings a site's code logs while Ficary checks for new chapters on
+  its own.
+* An adult story here is one the story list hides: marked adult, from
+  an adult site, or in the adult library folder and not marked
+  otherwise. Show adult counts as it was when the update started.
+
 ## 2.27.0 — 2026-12-19
 
 **Filters for the story list, and settings to remember them**

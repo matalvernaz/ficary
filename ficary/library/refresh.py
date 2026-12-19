@@ -155,8 +155,10 @@ def build_refresh_queue(
     progress: Callable[[str], None] = print,
     now: Callable[[], float] = time.time,
     cannot_check: list | None = None,
+    cannot_check_urls: list | None = None,
     routine_skip: Callable[[str], None] | None = None,
     retry_cannot_update: bool = False,
+    problem_skip: Callable[[str, str], None] | None = None,
 ) -> tuple[list[dict], list[str]]:
     """Build (probe_queue, skipped) from the library index for ``root``.
 
@@ -168,6 +170,10 @@ def build_refresh_queue(
     they can be found rather than among every other skip line; such a
     caller gets no line for them here. The second kind are kept, and
     tried again, when ``retry_cannot_update`` is on (Force recheck).
+    ``cannot_check_urls``, if given as well, gets each such story's
+    address, in the same order, for a caller that treats some stories
+    differently (the Library's update lists the adult ones only while
+    Show adult is ticked).
 
     ``routine_skip``, if given, takes the line for each story skipped as
     a matter of course (finished, abandoned, or checked recently) in
@@ -175,6 +181,14 @@ def build_refresh_queue(
     printing one line each: about 800 in Matt's library, before anything
     useful (Matt, 2026-11-24). A skip that means something is wrong with
     the book (missing, unreadable) still goes to ``progress``.
+
+    ``problem_skip``, if given, takes ``(url, line)`` for each of those
+    skips that mean something is wrong (the book is missing, can't be
+    read or has no chapter count; or, with no ``cannot_check``, an
+    update can't check the story) in place of ``progress``, for a
+    caller that needs to know which story a line is about: the Library
+    window keeps an adult story's line out of its status pane while
+    Show adult is unticked.
 
     Each queue entry has ``path``, ``rel`` (display name), ``title``
     (from the index, which an update names the story by), ``url``,
@@ -230,13 +244,21 @@ def build_refresh_queue(
     probe_queue: list[dict] = []
     skipped: list[str] = []
     routine = routine_skip or progress
+
+    def wrong(url: str, line: str) -> None:
+        """Say that a story is skipped because something is wrong."""
+        if problem_skip is not None:
+            problem_skip(url, line)
+        else:
+            progress(line)
+
     for url, entry in stories:
         rel = entry.get("relpath") or ""
         path = root / rel
         display_rel = rel or str(path)
 
         if not path.exists():
-            progress(f"  [skip] {display_rel}: file missing on disk")
+            wrong(url, f"  [skip] {display_rel}: file missing on disk")
             skipped.append(display_rel)
             continue
 
@@ -253,11 +275,13 @@ def build_refresh_queue(
                 )
         if why_not:
             if cannot_check is None:
-                progress(f"  [skip] {display_rel}: {why_not}")
+                wrong(url, f"  [skip] {display_rel}: {why_not}")
             skipped.append(display_rel)
             if cannot_check is not None:
                 name = " ".join(str(entry.get("title") or "").split()) or Path(display_rel).stem
                 cannot_check.append((name, why_not))
+                if cannot_check_urls is not None:
+                    cannot_check_urls.append(url)
             continue
 
         if skip_abandoned:
@@ -316,7 +340,7 @@ def build_refresh_queue(
             try:
                 local = count_chapters(path)
             except Exception as exc:
-                progress(f"  [skip] {display_rel}: couldn't read ({exc})")
+                wrong(url, f"  [skip] {display_rel}: couldn't read ({exc})")
                 skipped.append(display_rel)
                 continue
 
@@ -337,9 +361,10 @@ def build_refresh_queue(
                 # queues it). Only skip when there is genuinely nothing owed.
                 pending = entry.get("remote_chapter_count")
                 if not (isinstance(pending, int) and pending > 0):
-                    progress(
+                    wrong(
+                        url,
                         f"  [skip] {display_rel}: chapter count unknown "
-                        "(not an ficary export and index has 0)"
+                        "(not an ficary export and index has 0)",
                     )
                     skipped.append(display_rel)
                     continue

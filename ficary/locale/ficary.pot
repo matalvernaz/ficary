@@ -109,84 +109,84 @@ msgid "Sleep timer stat&us"
 msgstr ""
 
 #. the main window's title. {version} is Ficary's version number.
-#: ficary/gui.py:673
+#: ficary/gui.py:678
 #, python-brace-format
 msgid "Ficary {version} - Fanfiction Downloader & Reader"
 msgstr ""
 
-#: ficary/gui.py:819
+#: ficary/gui.py:824
 msgid "Add Story"
 msgstr ""
 
-#: ficary/gui.py:831
+#: ficary/gui.py:836
 msgid "&Format:"
 msgstr ""
 
-#: ficary/gui.py:834
+#: ficary/gui.py:839
 msgid "Format"
 msgstr ""
 
-#: ficary/gui.py:837
+#: ficary/gui.py:842
 msgid ""
 "Output format: EPUB or HTML e-book, plain text, or a chaptered M4B "
 "audiobook. Choosing audio reveals the voice options."
 msgstr ""
 
-#: ficary/gui.py:842
+#: ficary/gui.py:847
 msgid "Filename te&mplate:"
 msgstr ""
 
-#: ficary/gui.py:844
+#: ficary/gui.py:849
 msgid "Filename template"
 msgstr ""
 
-#: ficary/gui.py:847
+#: ficary/gui.py:852
 #, python-brace-format
 msgid ""
 "How the saved file is named, using fields like {title} and {author}. The "
 "format's extension is added automatically."
 msgstr ""
 
-#: ficary/gui.py:863
+#: ficary/gui.py:868
 msgid ""
 "Mark s&cene breaks clearly (* * * in text, a silence pause in audiobooks)"
 msgstr ""
 
-#: ficary/gui.py:868
+#: ficary/gui.py:873
 msgid ""
 "Mark scene breaks clearly — asterisks in text output, silence pause in "
 "audiobook output"
 msgstr ""
 
-#: ficary/gui.py:873
+#: ficary/gui.py:878
 msgid ""
 "Make scene breaks obvious: a * * * line in text and e-book output, and a "
 "short silence in audiobooks."
 msgstr ""
 
-#: ficary/gui.py:878
+#: ficary/gui.py:883
 msgid "Strip &author's notes (A/N paragraphs)"
 msgstr ""
 
-#: ficary/gui.py:880
+#: ficary/gui.py:885
 msgid "Strip author's notes"
 msgstr ""
 
-#: ficary/gui.py:883
+#: ficary/gui.py:888
 msgid ""
 "Remove author's-note paragraphs (A/N, beta thanks, review shout-outs) from "
 "the story text before saving."
 msgstr ""
 
-#: ficary/gui.py:893
+#: ficary/gui.py:898
 msgid "Use AI to catch missed A/N (s&lower)"
 msgstr ""
 
-#: ficary/gui.py:895
+#: ficary/gui.py:900
 msgid "Use AI to catch missed author's notes"
 msgstr ""
 
-#: ficary/gui.py:897
+#: ficary/gui.py:902
 msgid ""
 "Run the configured AI model over each chapter after the regex pass. Catches "
 "notes the regex misses but adds one round-trip per chapter — local Ollama is"
@@ -194,248 +194,248 @@ msgid ""
 "re-exports don't re-spend. Click 'AI settings…' to pick the provider/model."
 msgstr ""
 
-#: ficary/gui.py:917
+#: ficary/gui.py:922
 msgid "AI settin&gs…"
 msgstr ""
 
-#: ficary/gui.py:919
+#: ficary/gui.py:924
 msgid "Open AI settings"
 msgstr ""
 
-#: ficary/gui.py:921
+#: ficary/gui.py:926
 msgid ""
 "Configure the AI model used by the A/N option to the left (and by audiobook "
 "speaker detection when Format is audio and Attribution is AI)."
 msgstr ""
 
-#: ficary/gui.py:946
+#: ficary/gui.py:951
 msgid "Speech &rate:"
 msgstr ""
 
-#: ficary/gui.py:954
+#: ficary/gui.py:959
 msgid "Speech rate percent"
 msgstr ""
 
-#: ficary/gui.py:956
+#: ficary/gui.py:961
 msgid ""
 "Integer percent delta applied to every TTS call. Example: -20 for 20% "
 "slower, +30 for 30% faster."
 msgstr ""
 
-#: ficary/gui.py:961
+#: ficary/gui.py:966
 msgid "% "
 msgstr ""
 
-#: ficary/gui.py:966
+#: ficary/gui.py:971
 msgid "Attributio&n:"
 msgstr ""
 
-#: ficary/gui.py:978
+#: ficary/gui.py:983
 msgid "Attribution backend"
 msgstr ""
 
-#: ficary/gui.py:981
+#: ficary/gui.py:986
 msgid ""
 "How ficary decides who's speaking each line, to give characters their own "
 "voices: Built-in (fast, no download), fastcoref or BookNLP (neural models), "
 "or AI (most accurate, needs a local or remote model)."
 msgstr ""
 
-#: ficary/gui.py:991
+#: ficary/gui.py:996
 msgid "Si&ze:"
 msgstr ""
 
-#: ficary/gui.py:994
+#: ficary/gui.py:999
 msgid "Attribution model size"
 msgstr ""
 
-#: ficary/gui.py:997
+#: ficary/gui.py:1002
 msgid ""
 "Model size for backends that offer variants (BookNLP): the small model is "
 "faster and lighter, the big model is more accurate but a larger download."
 msgstr ""
 
-#: ficary/gui.py:1005
+#: ficary/gui.py:1010
 msgid "Attribution status"
 msgstr ""
 
-#: ficary/gui.py:1009 ficary/gui.py:1899 ficary/gui.py:1904 ficary/gui.py:1910
-#: ficary/gui.py:1919
+#: ficary/gui.py:1014 ficary/gui.py:1904 ficary/gui.py:1909 ficary/gui.py:1915
+#: ficary/gui.py:1924
 msgid "&Install..."
 msgstr ""
 
-#: ficary/gui.py:1011
+#: ficary/gui.py:1016
 msgid "Install attribution model"
 msgstr ""
 
-#: ficary/gui.py:1014
+#: ficary/gui.py:1019
 msgid ""
 "Download and install the model files the selected attribution backend needs."
 " Enabled when the backend isn't installed yet."
 msgstr ""
 
-#: ficary/gui.py:1025
+#: ficary/gui.py:1030
 msgid "AI s&ettings..."
 msgstr ""
 
-#: ficary/gui.py:1027
+#: ficary/gui.py:1032
 msgid "AI settings"
 msgstr ""
 
-#: ficary/gui.py:1030
+#: ficary/gui.py:1035
 msgid ""
 "Set the AI provider, model, API key and endpoint used by AI speaker "
 "detection."
 msgstr ""
 
-#: ficary/gui.py:1041
+#: ficary/gui.py:1046
 msgid "&TTS providers..."
 msgstr ""
 
-#: ficary/gui.py:1043
+#: ficary/gui.py:1048
 msgid "Manage TTS providers"
 msgstr ""
 
-#: ficary/gui.py:1046
+#: ficary/gui.py:1051
 msgid ""
 "Choose which text-to-speech providers supply narrator and character voices "
 "(Microsoft Edge online voices, offline Piper voices), and install Piper."
 msgstr ""
 
-#: ficary/gui.py:1058
+#: ficary/gui.py:1063
 msgid "Send to Audioboo&kshelf"
 msgstr ""
 
-#: ficary/gui.py:1059
+#: ficary/gui.py:1064
 msgid "Upload finished audiobook to Audiobookshelf"
 msgstr ""
 
-#: ficary/gui.py:1062
+#: ficary/gui.py:1067
 msgid ""
 "After the audiobook is built, upload it to the Audiobookshelf server "
 "configured in Preferences → Audiobookshelf."
 msgstr ""
 
-#: ficary/gui.py:1087
+#: ficary/gui.py:1092
 msgid "&Save to:"
 msgstr ""
 
-#: ficary/gui.py:1095
+#: ficary/gui.py:1100
 msgid "Save to folder"
 msgstr ""
 
-#: ficary/gui.py:1098
+#: ficary/gui.py:1103
 msgid ""
 "Folder the finished file is saved to. If you've set a library folder, "
 "downloads are sorted into it automatically instead."
 msgstr ""
 
-#: ficary/gui.py:1103 ficary/preferences.py:947 ficary/preferences.py:1151
+#: ficary/gui.py:1108 ficary/preferences.py:947 ficary/preferences.py:1151
 msgid "&Browse..."
 msgstr ""
 
-#: ficary/gui.py:1104
+#: ficary/gui.py:1109
 msgid "Pick the save-to folder with a folder chooser."
 msgstr ""
 
-#: ficary/gui.py:1144
+#: ficary/gui.py:1149
 msgid "Ficary's tabs"
 msgstr ""
 
-#: ficary/gui.py:1146 ficary/preferences.py:292
+#: ficary/gui.py:1151 ficary/preferences.py:292
 msgid "Library"
 msgstr ""
 
-#: ficary/gui.py:1148
+#: ficary/gui.py:1153
 msgid "Search"
 msgstr ""
 
-#: ficary/gui.py:1153 ficary/preferences.py:297
+#: ficary/gui.py:1158 ficary/preferences.py:297
 msgid "Watchlist"
 msgstr ""
 
-#: ficary/gui.py:1168
+#: ficary/gui.py:1173
 msgid "S&tatus:"
 msgstr ""
 
-#: ficary/gui.py:1179
+#: ficary/gui.py:1184
 msgid "Status log"
 msgstr ""
 
-#: ficary/gui.py:1182
+#: ficary/gui.py:1187
 msgid ""
 "Live progress and messages for the current job — download progress, chapter "
 "counts, and any errors. Read-only."
 msgstr ""
 
-#: ficary/gui.py:1233
+#: ficary/gui.py:1238
 msgid "Story &URL or ID:"
 msgstr ""
 
-#: ficary/gui.py:1237
+#: ficary/gui.py:1242
 msgid "Story URL or ID"
 msgstr ""
 
-#: ficary/gui.py:1240
+#: ficary/gui.py:1245
 msgid ""
 "Paste a story link from any supported site, or a bare FanFiction.net story "
 "id. Press Enter to download. ficary works out which site the link belongs "
 "to."
 msgstr ""
 
-#: ficary/gui.py:1249
+#: ficary/gui.py:1254
 msgid "&Download"
 msgstr ""
 
-#: ficary/gui.py:1253
+#: ficary/gui.py:1258
 msgid ""
 "Download the story in the URL box using the format and options above "
 "(Ctrl+D)."
 msgstr ""
 
-#: ficary/gui.py:1259
+#: ficary/gui.py:1264
 msgid "U&pdate Existing File..."
 msgstr ""
 
-#: ficary/gui.py:1262
+#: ficary/gui.py:1267
 msgid ""
 "Pick a story file you've already downloaded and fetch any new chapters into "
 "it."
 msgstr ""
 
-#: ficary/gui.py:1268 ficary/gui.py:4037
+#: ficary/gui.py:1273 ficary/gui.py:4047
 msgid "&Watch Clipboard"
 msgstr ""
 
-#: ficary/gui.py:1269
+#: ficary/gui.py:1274
 msgid "Watch Clipboard toggle"
 msgstr ""
 
-#: ficary/gui.py:1272
+#: ficary/gui.py:1277
 msgid ""
 "When on, ficary watches the clipboard and offers to download any supported "
 "story link you copy (Ctrl+W)."
 msgstr ""
 
-#: ficary/gui.py:1278
+#: ficary/gui.py:1283
 msgid "Preview &Voices..."
 msgstr ""
 
-#: ficary/gui.py:1279
+#: ficary/gui.py:1284
 msgid "Preview character voices"
 msgstr ""
 
-#: ficary/gui.py:1282
+#: ficary/gui.py:1287
 msgid ""
 "Hear a sample of the narrator and character voices before rendering a full "
 "audiobook."
 msgstr ""
 
-#: ficary/gui.py:1302
+#: ficary/gui.py:1307
 msgid "Stop downloads and audiobooks in progress"
 msgstr ""
 
-#: ficary/gui.py:1305
+#: ficary/gui.py:1310
 msgid ""
 "Stop every download and audiobook in progress. A story stops at the end of "
 "the chapter it is on and an audiobook after the piece it is speaking, so no "
@@ -443,360 +443,360 @@ msgid ""
 "again carries on from there. File > Stop downloads (Ctrl+.) does the same."
 msgstr ""
 
-#: ficary/gui.py:1897 ficary/gui.py:2097
+#: ficary/gui.py:1902 ficary/gui.py:2102
 msgid "(installing...)"
 msgstr ""
 
-#: ficary/gui.py:1902
+#: ficary/gui.py:1907
 msgid "(built-in)"
 msgstr ""
 
-#: ficary/gui.py:1908
+#: ficary/gui.py:1913
 msgid "(install unsupported)"
 msgstr ""
 
-#: ficary/gui.py:1913
+#: ficary/gui.py:1918
 msgid "(installed)"
 msgstr ""
 
-#: ficary/gui.py:1915
+#: ficary/gui.py:1920
 msgid "Re&install..."
 msgstr ""
 
-#: ficary/gui.py:1917
+#: ficary/gui.py:1922
 msgid "(not installed)"
 msgstr ""
 
-#: ficary/gui.py:1930
+#: ficary/gui.py:1935
 msgid "(needs setup)"
 msgstr ""
 
-#: ficary/gui.py:4032
+#: ficary/gui.py:4042
 msgid "Stop &Watching"
 msgstr ""
 
-#: ficary/gui.py:5633
+#: ficary/gui.py:5643
 msgid "Search &FFN"
 msgstr ""
 
-#: ficary/gui.py:5634
+#: ficary/gui.py:5644
 msgid "Search &AO3"
 msgstr ""
 
-#: ficary/gui.py:5635
+#: ficary/gui.py:5645
 msgid "Search &Royal Road"
 msgstr ""
 
-#: ficary/gui.py:5636
+#: ficary/gui.py:5646
 msgid "Search &Wattpad"
 msgstr ""
 
-#: ficary/gui.py:5637
+#: ficary/gui.py:5647
 msgid "&Erotic Story Search (all sites, incl. Literotica)"
 msgstr ""
 
-#: ficary/gui.py:5649
+#: ficary/gui.py:5659
 msgid "&Add Story..."
 msgstr ""
 
-#: ficary/gui.py:5650
+#: ficary/gui.py:5660
 msgid "Open the Add Story window to download a story into the library."
 msgstr ""
 
-#: ficary/gui.py:5659
+#: ficary/gui.py:5669
 msgid "&Update File..."
 msgstr ""
 
-#: ficary/gui.py:5664
+#: ficary/gui.py:5674
 msgid "Update File with &Fresh Copy..."
 msgstr ""
 
-#: ficary/gui.py:5671
+#: ficary/gui.py:5681
 msgid "Add from URL &list..."
 msgstr ""
 
-#: ficary/gui.py:5679
+#: ficary/gui.py:5689
 msgid ""
 "Stop every download and audiobook in progress. Chapters already fetched are "
 "kept."
 msgstr ""
 
-#: ficary/gui.py:5686
+#: ficary/gui.py:5696
 msgid "&Warn before closing during downloads"
 msgstr ""
 
-#: ficary/gui.py:5694
+#: ficary/gui.py:5704
 msgid "E&xit"
 msgstr ""
 
-#: ficary/gui.py:5694
+#: ficary/gui.py:5704
 msgid "Quit this program"
 msgstr ""
 
-#: ficary/gui.py:5696
+#: ficary/gui.py:5706
 msgid "&File"
 msgstr ""
 
-#: ficary/gui.py:5700
+#: ficary/gui.py:5710
 msgid "&Preferences..."
 msgstr ""
 
-#: ficary/gui.py:5705
+#: ficary/gui.py:5715
 msgid "Optional &Features..."
 msgstr ""
 
-#: ficary/gui.py:5708
+#: ficary/gui.py:5718
 msgid "&Edit"
 msgstr ""
 
-#: ficary/gui.py:5719
+#: ficary/gui.py:5729
 msgid "&Search"
 msgstr ""
 
-#: ficary/gui.py:5726
+#: ficary/gui.py:5736
 msgid "Go to Story &List"
 msgstr ""
 
-#: ficary/gui.py:5727
+#: ficary/gui.py:5737
 msgid "Put the cursor on the list of your stories."
 msgstr ""
 
-#: ficary/gui.py:5731
+#: ficary/gui.py:5741
 msgid "&Find in Stories..."
 msgstr ""
 
-#: ficary/gui.py:5734
+#: ficary/gui.py:5744
 msgid ""
 "Find words in the text of every story in your library, and open a story at "
 "the first place it has them."
 msgstr ""
 
-#: ficary/gui.py:5746
+#: ficary/gui.py:5756
 msgid "&Import Existing Folder..."
 msgstr ""
 
-#: ficary/gui.py:5747
+#: ficary/gui.py:5757
 msgid ""
 "Read every story file in your library folder into the library, including "
 "ones Ficary did not download. Stories already listed stay listed."
 msgstr ""
 
-#: ficary/gui.py:5757
+#: ficary/gui.py:5767
 msgid "&Rescan Library Folders"
 msgstr ""
 
-#: ficary/gui.py:5758
+#: ficary/gui.py:5768
 msgid ""
 "Read the library folders again, and take off the list any story whose file "
 "is no longer there."
 msgstr ""
 
-#: ficary/gui.py:5767
+#: ficary/gui.py:5777
 msgid "Download &New Chapters"
 msgstr ""
 
-#: ficary/gui.py:5768
+#: ficary/gui.py:5778
 msgid ""
 "Download the stories already known to have new chapters, without asking the "
 "sites about any other story."
 msgstr ""
 
-#: ficary/gui.py:5773
+#: ficary/gui.py:5783
 msgid "Check All Stories for &Updates"
 msgstr ""
 
-#: ficary/gui.py:5774
+#: ficary/gui.py:5784
 msgid ""
 "Ask the sites about every story in the library for new chapters, and "
 "download any it finds."
 msgstr ""
 
-#: ficary/gui.py:5782
+#: ficary/gui.py:5792
 msgid "Check for Updates with &Options..."
 msgstr ""
 
-#: ficary/gui.py:5783
+#: ficary/gui.py:5793
 msgid ""
 "Check every story for new chapters, choosing first whether to ask about "
 "recently checked and finished stories too, and whether to download every "
 "chapter again."
 msgstr ""
 
-#: ficary/gui.py:5793
+#: ficary/gui.py:5803
 msgid "Sto&p Library Update"
 msgstr ""
 
-#: ficary/gui.py:5794
+#: ficary/gui.py:5804
 msgid "Stop the library update that is running. Other downloads carry on."
 msgstr ""
 
-#: ficary/gui.py:5807
+#: ficary/gui.py:5817
 msgid "Reor&ganize Library..."
 msgstr ""
 
-#: ficary/gui.py:5808
+#: ficary/gui.py:5818
 msgid ""
 "Move existing files to match the path template and sorting rules, after "
 "showing the planned moves."
 msgstr ""
 
-#: ficary/gui.py:5813
+#: ficary/gui.py:5823
 msgid "Re&view Ambiguous Files..."
 msgstr ""
 
-#: ficary/gui.py:5814
+#: ficary/gui.py:5824
 msgid ""
 "Review the files Ficary couldn't identify, and give each its story's details"
 " by hand."
 msgstr ""
 
-#: ficary/gui.py:5818
+#: ficary/gui.py:5828
 msgid "Manage &Abandoned Stories..."
 msgstr ""
 
-#: ficary/gui.py:5821
+#: ficary/gui.py:5831
 msgid ""
 "Review, revive, or bulk-clear stories marked as abandoned work-in-progress."
 msgstr ""
 
-#: ficary/gui.py:5830
+#: ficary/gui.py:5840
 msgid "&Check Abandoned Stories for Updates..."
 msgstr ""
 
-#: ficary/gui.py:5831
+#: ficary/gui.py:5841
 msgid ""
 "Ask the sites about the stories on the abandoned list, choosing first how "
 "long ago they last updated. Any with new chapters come off the list and get "
 "them."
 msgstr ""
 
-#: ficary/gui.py:5839
+#: ficary/gui.py:5849
 msgid "Library &Settings..."
 msgstr ""
 
-#: ficary/gui.py:5840
+#: ficary/gui.py:5850
 msgid ""
 "The library folder, the separate adult library folder, how files are named "
 "and foldered, and when unfinished stories count as abandoned: the Library "
 "tab of Preferences."
 msgstr ""
 
-#: ficary/gui.py:5845
+#: ficary/gui.py:5855
 msgid "&Library"
 msgstr ""
 
-#: ficary/gui.py:5849
+#: ficary/gui.py:5859
 msgid "&Open reader..."
 msgstr ""
 
-#: ficary/gui.py:5869
+#: ficary/gui.py:5879
 msgid "&Close story"
 msgstr ""
 
-#: ficary/gui.py:5877
+#: ficary/gui.py:5887
 msgid "Soundscape &editor..."
 msgstr ""
 
-#: ficary/gui.py:5880
+#: ficary/gui.py:5890
 msgid "&Reader"
 msgstr ""
 
-#: ficary/gui.py:5884
+#: ficary/gui.py:5894
 msgid "&Manage Watchlist"
 msgstr ""
 
-#: ficary/gui.py:5885
+#: ficary/gui.py:5895
 msgid "The Watchlist tab."
 msgstr ""
 
-#: ficary/gui.py:5889
+#: ficary/gui.py:5899
 msgid "&Run All Watches Now"
 msgstr ""
 
-#: ficary/gui.py:5890
+#: ficary/gui.py:5900
 msgid "Poll every enabled watch now, from any tab."
 msgstr ""
 
-#: ficary/gui.py:5893
+#: ficary/gui.py:5903
 msgid "&Watchlist"
 msgstr ""
 
-#: ficary/gui.py:5898
+#: ficary/gui.py:5908
 msgid "&Next Tab"
 msgstr ""
 
-#: ficary/gui.py:5900
+#: ficary/gui.py:5910
 msgid "&Previous Tab"
 msgstr ""
 
-#: ficary/gui.py:5913
+#: ficary/gui.py:5923
 msgid "Log &Level"
 msgstr ""
 
-#: ficary/gui.py:5915 ficary/preferences.py:1133
+#: ficary/gui.py:5925 ficary/preferences.py:1133
 msgid "&Save log to file"
 msgstr ""
 
-#: ficary/gui.py:5919
+#: ficary/gui.py:5929
 msgid "&Open log folder"
 msgstr ""
 
-#: ficary/gui.py:5921
+#: ficary/gui.py:5931
 msgid "&View"
 msgstr ""
 
-#: ficary/gui.py:5924
+#: ficary/gui.py:5934
 msgid "Read the &Manual"
 msgstr ""
 
-#: ficary/gui.py:5927
+#: ficary/gui.py:5937
 msgid "&Check for App Updates..."
 msgstr ""
 
-#: ficary/gui.py:5932
+#: ficary/gui.py:5942
 msgid "&About Ficary"
 msgstr ""
 
-#: ficary/gui.py:5932
+#: ficary/gui.py:5942
 msgid "Show about dialog"
 msgstr ""
 
-#: ficary/gui.py:5934
+#: ficary/gui.py:5944
 msgid "&Help"
 msgstr ""
 
 #. asked after the language is changed in Preferences. {language} is the new
 #. language's own name ("Français").
-#: ficary/gui.py:6011
+#: ficary/gui.py:6021
 #, python-brace-format
 msgid ""
 "Ficary will be in {language} from the next time it starts. Restart it now?"
 msgstr ""
 
-#: ficary/gui.py:6012 ficary/preferences.py:377
+#: ficary/gui.py:6022 ficary/preferences.py:377
 msgid "Language"
 msgstr ""
 
-#: ficary/gui.py:6015
+#: ficary/gui.py:6025
 msgid "&Restart now"
 msgstr ""
 
-#: ficary/gui.py:6015
+#: ficary/gui.py:6025
 msgid "&Later"
 msgstr ""
 
-#: ficary/gui.py:6305
+#: ficary/gui.py:6315
 #, python-brace-format
 msgid "The reader couldn't open this story: {error}"
 msgstr ""
 
 #. the name of the tab that shows the story being read, there while one is
 #. open.
-#: ficary/gui.py:6311
+#: ficary/gui.py:6321
 msgid "Reader"
 msgstr ""
 
-#: ficary/gui.py:6377
+#: ficary/gui.py:6387
 msgid ""
 "No story is open in the reader. Press Enter on a story in the story list, or"
 " choose Open reader (Ctrl+R) on the Reader menu."
@@ -804,7 +804,7 @@ msgstr ""
 
 #. the main window's title while the Reader tab shows. {story} is the title of
 #. the story being read, {version} Ficary's version number.
-#: ficary/gui.py:6396
+#: ficary/gui.py:6406
 #, python-brace-format
 msgid "{story} - Ficary {version}"
 msgstr ""

@@ -30,6 +30,7 @@ from . import chapter_match
 from .merge import merge_stories
 from .erotica import LiteroticaScraper
 from .erotica.literotica import MERGED_SERIES_CHAPTERS_PER_PART
+from .logging_utils import problems_for_the_log_only
 from .models import Story, merge_chapter_lists, parse_chapter_spec
 from .scraper import (
     CloudflareBlockError,
@@ -1268,6 +1269,7 @@ def _download_one(
     brief: BriefReport | None = None,
     on_nothing_new: Callable[[], None] | None = None,
     on_cannot_update: Callable[[str], None] | None = None,
+    problems_to_the_log_only: bool = False,
 ) -> bool:
     """Download and export a single story. Returns True on success, False on error.
 
@@ -1308,6 +1310,12 @@ def _download_one(
     update can't add to (:class:`BookCannotTakeUpdate`). Anything that
     may pass, a site blocking or rate-limiting the request say, is not
     reported to it.
+
+    ``problems_to_the_log_only`` keeps why the story failed out of
+    ``status_callback`` (and off stderr): the log file gets it, as it
+    always does. A library update passes it for a story whose problems
+    the window is not to show (``_run_update_queue``'s
+    ``hide_problems_of``).
     """
     scraper = _build_scraper(url, args)
     status = status_callback if status_callback is not None else print
@@ -1320,7 +1328,9 @@ def _download_one(
         a library update summarised such a story as "download failed
         (see log above)" with nothing above to see.
         """
-        if status_callback is not None:
+        if problems_to_the_log_only:
+            pass
+        elif status_callback is not None:
             status_callback(msg)
         else:
             print(msg, file=sys.stderr)
@@ -2364,6 +2374,8 @@ def _run_update_queue(
     cancel_event: "threading.Event | None" = None,
     probe_guard=None,
     chapters_in_status_bar: bool = False,
+    hide_problems_of=None,
+    hidden_problems: "list[str] | None" = None,
 ) -> int:
     """Run the probe + download cycle on a pre-built queue.
 
@@ -2414,6 +2426,23 @@ def _run_update_queue(
     both naming it (see :class:`BriefReport`). The command line leaves
     it off and keeps a line per chapter, its only sign of life.
 
+    ``hide_problems_of`` (optional) is a callable taking a queue entry
+    and returning whether its story's problems are to stay out of
+    ``progress``. The desktop app passes it for the adult stories while
+    Show adult is unticked (Matt, 2026-12-18: "the errors for them
+    shouldn't show either. They should be logged but not shown in the
+    status window"). Such a story's line when it could not be checked,
+    is gone from its site or could not be updated goes to the log file
+    only, with whatever the site's code logs as a warning meanwhile; it
+    is left out of the lists of names at the end; and a line about a
+    whole site (its Cloudflare challenge, what was skipped for it) goes
+    the same way when every story of that site here is such a story.
+    The counts in the closing line still include them. A story that is
+    checked or updated without trouble is reported as any other.
+    ``hidden_problems`` (a list, optional) is given the name of each
+    story something was held back for, once, so the caller can say how
+    many there were.
+
     A site that serves ``_CF_BREAKER_THRESHOLD`` consecutive Cloudflare
     interactive challenges trips a per-site breaker: its remaining
     probes and queued downloads are skipped for this run (reported as
@@ -2426,18 +2455,20 @@ def _run_update_queue(
 
     updated: list[str] = []
     up_to_date: list[str] = []
-    # ``failed`` is a list of ``(name, reason, relpath)`` tuples so the
-    # end-of-run summary can show *why* each story failed, not just
-    # which ones — previously users had to scroll back through the
+    # ``failed`` is a list of ``(name, reason, relpath, hidden)`` tuples
+    # so the end-of-run summary can show *why* each story failed, not
+    # just which ones — previously users had to scroll back through the
     # log and re-correlate names with exceptions by hand. The summary
-    # names the story; the log gives its file as well.
-    failed: list[tuple[str, str, str]] = []
+    # names the story; the log gives its file as well. ``hidden`` is
+    # whether the story's problems are held back from ``progress`` (see
+    # ``hide_problems_of``): counted, and named in the log file only.
+    failed: list[tuple[str, str, str, bool]] = []
     would_update: list[tuple[str, int, int]] = []
     # Stories the site answered "not found" for, as ``(name, reason,
-    # relpath)``. Not failures: the copy here is fine, and nothing went
+    # relpath, hidden)``. Not failures: the copy here is fine, and nothing went
     # wrong on this side. They are asked about again next time, since a
     # site having trouble can say "not found" for a story that is there.
-    not_found: list[tuple[str, str, str]] = []
+    not_found: list[tuple[str, str, str, bool]] = []
     # Cloudflare-challenge circuit-breaker state per site class, filled
     # in Phase 2 (empty when there's nothing to probe). Phase 3 reads it
     # to suppress downloads against a site that is challenging us.
@@ -2456,6 +2487,36 @@ def _run_update_queue(
     # asked about again (Download New Chapters is nothing else), and so
     # get no line here: they are named when they download.
     to_ask = [entry for entry in probe_queue if "remote" not in entry]
+
+    # The stories whose problems stay out of ``progress`` (see
+    # ``hide_problems_of``), found once, here. By ``id``: one queue can
+    # hold two library folders' stories, whose names and files can match.
+    hidden_ids: set[int] = set()
+    if hide_problems_of is not None:
+        for entry in probe_queue:
+            try:
+                if hide_problems_of(entry):
+                    hidden_ids.add(id(entry))
+            except Exception:  # noqa: BLE001 - then it is shown, like any other story's
+                logger.debug("hide_problems_of raised", exc_info=True)
+    held_back_for: set[int] = set()
+    hold_back_lock = threading.Lock()
+    # For a line the log file is to have and the status pane is not.
+    quiet = {"ui_already_emitted": True}
+
+    def hides(entry) -> bool:
+        return id(entry) in hidden_ids
+
+    def hold_back(entry, line: str = "") -> None:
+        """Keep a problem of ``entry``'s story out of ``progress``: ``line``, if any, goes to the log file instead, and the story is counted, once, for the caller."""
+        if line.strip():
+            logger.warning("%s", line.strip(), extra=quiet)
+        with hold_back_lock:
+            if id(entry) in held_back_for:
+                return
+            held_back_for.add(id(entry))
+        if hidden_problems is not None:
+            hidden_problems.append(_story_name(entry))
 
     # Per-site Cloudflare-challenge circuit breakers, one for every site
     # in the queue, asked about or not, since the downloads look theirs
@@ -2480,6 +2541,25 @@ def _run_update_queue(
             "site": site_cls.site_name,
             "streak": 0, "tripped": False, "skipped": 0,
         })
+
+    # A site every one of whose stories here has its problems held back:
+    # what is said about the site as a whole is held back with them.
+    hidden_sites: set[str] = set()
+    if hidden_ids:
+        stories_of_site: dict[str, list[dict]] = {}
+        for entry in probe_queue:
+            stories_of_site.setdefault(_detect_site(entry["url"]).site_name, []).append(entry)
+        hidden_sites = {
+            site_name for site_name, entries in stories_of_site.items()
+            if all(hides(entry) for entry in entries)
+        }
+
+    def say_of_site(site_name: str, line: str) -> None:
+        """A line about a whole site's trouble: to ``progress``, or to the log file only when every story of that site here has its problems held back."""
+        if site_name in hidden_sites:
+            logger.warning("%s", line.strip(), extra=quiet)
+        else:
+            progress(line)
 
     if to_ask:
         total = len(to_ask)
@@ -2550,7 +2630,11 @@ def _run_update_queue(
                     probe_guard(scraper.site_name) if probe_guard is not None
                     else contextlib.nullcontext()
                 ):
-                    entry["remote"] = _probe_for_update(scraper, entry)
+                    # What the site's code logs as a warning meanwhile
+                    # stays out of the status pane for a story whose
+                    # problems are held back.
+                    with problems_for_the_log_only(hides(entry)):
+                        entry["remote"] = _probe_for_update(scraper, entry)
                 remote_count = entry["remote"]
                 outcome = _check_verdict(
                     entry["local"], entry["remote"], in_parts=_is_merged_series(entry),
@@ -2577,9 +2661,30 @@ def _run_update_queue(
                 logger.debug("Chapter-count probe failed", exc_info=True)
                 entry["error"] = exc
                 outcome = f"could not be checked: {_failure_reason(exc)}"
+            except Exception as exc:  # noqa: BLE001 - one story's failure, and the rest are still checked
+                # Anything else a site's code raises. It used to leave
+                # this function and end the whole run: one refused
+                # request left a library update saying "Update failed",
+                # with no summary and the rest of the folder unchecked
+                # (xmlrpc's ProtocolError from The Mousepad, Matt's log,
+                # 2026-12-18). The traceback goes to the log file, which
+                # says where it was raised; the story's line says what.
+                logger.warning(
+                    "Checking %s for new chapters raised an error of a kind no site's code is expected to raise",
+                    entry["rel"], exc_info=True, extra=quiet,
+                )
+                entry["error"] = exc
+                detail = str(exc).strip()
+                outcome = "could not be checked: " + (
+                    f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__
+                )
             with probe_progress_lock:
                 count_checked(entry)
-                progress(check_line(entry, outcome))
+                line = check_line(entry, outcome)
+                if "error" in entry and hides(entry):
+                    hold_back(entry, line)
+                else:
+                    progress(line)
                 if probe_answered:
                     breaker["streak"] = 0
                 elif isinstance(entry.get("error"), CloudflareChallengeError):
@@ -2589,7 +2694,8 @@ def _run_update_queue(
                         and not breaker["tripped"]
                     ):
                         breaker["tripped"] = True
-                        progress(
+                        say_of_site(
+                            breaker["site"],
                             f"  {breaker['site']}: Cloudflare interactive "
                             f"challenge on {breaker['streak']} consecutive "
                             "probes — skipping this site's remaining probes; "
@@ -2626,9 +2732,10 @@ def _run_update_queue(
                 ):
                     pass
             if breaker["skipped"]:
-                progress(
+                say_of_site(
+                    breaker["site"],
                     f"  {breaker['site']}: skipped {breaker['skipped']} "
-                    "remaining probe(s) without contacting the site."
+                    "remaining probe(s) without contacting the site.",
                 )
 
         # The status bar's sentence ends with the checking, however it
@@ -2705,12 +2812,14 @@ def _run_update_queue(
         if entry.get("cf_skipped"):
             site = _detect_site(entry["url"]).site_name
             cf_skipped_probes[site] = cf_skipped_probes.get(site, 0) + 1
+            if hides(entry):
+                hold_back(entry)
             continue
         if entry.get("upstream_missing"):
-            not_found.append((name, str(entry["error"]), entry["rel"]))
+            not_found.append((name, str(entry["error"]), entry["rel"], hides(entry)))
             continue
         if "error" in entry:
-            failed.append((name, f"could not be checked: {entry['error']}", entry["rel"]))
+            failed.append((name, f"could not be checked: {entry['error']}", entry["rel"], hides(entry)))
             continue
 
         local = entry["local"]
@@ -2732,6 +2841,8 @@ def _run_update_queue(
             cf_skipped_downloads[site_cls.site_name] = (
                 cf_skipped_downloads.get(site_cls.site_name, 0) + 1
             )
+            if hides(entry):
+                hold_back(entry)
             continue
 
         downloadable.append(entry)
@@ -2744,19 +2855,24 @@ def _run_update_queue(
             parts.append(f"{probes} probe(s)")
         if downloads:
             parts.append(f"{downloads} queued download(s)")
-        progress(
+        say_of_site(
+            site,
             f"{site_display_name(site)}: skipped {' and '.join(parts)} — site is behind a "
-            "Cloudflare interactive challenge; run the update again later."
+            "Cloudflare interactive challenge; run the update again later.",
         )
 
     download_total = len(downloadable)
     started_count = [0]
 
-    def say_failure(name: str, reason: str) -> None:
+    def say_failure(entry, name: str, reason: str) -> None:
         if chapters_in_status_bar:
-            progress(f'Could not update "{name}": {reason}')
+            line = f'Could not update "{name}": {reason}'
         else:
-            progress(f"  Download failed: {reason}")
+            line = f"  Download failed: {reason}"
+        if hides(entry):
+            hold_back(entry, line)
+        else:
+            progress(line)
 
     def run_entry(entry):
         """Download one story. Runs on a ``dlq-<site>`` worker thread
@@ -2821,16 +2937,25 @@ def _run_update_queue(
         nothing_new: list[bool] = []
         # Set when it failed in a way that repeats while the book is unchanged.
         cannot_update: list[str] = []
+        # A story whose problems are held back: why it failed goes to
+        # the log file and not to ``progress``. Passed only then, as
+        # ``brief`` is, so every other call is exactly as it was.
+        hidden = hides(entry)
+        if hidden:
+            brief_report["problems_to_the_log_only"] = True
         try:
-            ok = _download_one(
-                entry["url"], per_args, Path(per_args.output),
-                update_path=path, existing_chapters=local,
-                status_callback=progress,
-                cancel_event=cancel_event,
-                on_nothing_new=lambda: nothing_new.append(True),
-                on_cannot_update=cannot_update.append,
-                **brief_report,
-            )
+            # What the site's code logs as a warning meanwhile stays out
+            # of the status pane for such a story.
+            with problems_for_the_log_only(hidden):
+                ok = _download_one(
+                    entry["url"], per_args, Path(per_args.output),
+                    update_path=path, existing_chapters=local,
+                    status_callback=progress,
+                    cancel_event=cancel_event,
+                    on_nothing_new=lambda: nothing_new.append(True),
+                    on_cannot_update=cannot_update.append,
+                    **brief_report,
+                )
             if not ok:
                 # _download_one said why where the user is reading; a
                 # brief report also keeps the reason for the list of
@@ -2866,16 +2991,16 @@ def _run_update_queue(
                 # name the raise site in the visible status line so the
                 # report itself pinpoints it.
                 import traceback
-                logger.warning("Phase 3 download raised", exc_info=True)
+                logger.warning("Phase 3 download raised", exc_info=True, extra=quiet if hidden else None)
                 frames = traceback.extract_tb(exc.__traceback__)
                 site = (
                     f" (at {frames[-1].filename}:{frames[-1].lineno}"
                     f" in {frames[-1].name})" if frames else ""
                 )
-                say_failure(name, f"{exc}{site}")
+                say_failure(entry, name, f"{exc}{site}")
             else:
                 logger.debug("Phase 3 download raised", exc_info=True)
-                say_failure(name, str(exc))
+                say_failure(entry, name, str(exc))
             failure_reason = f"{type(exc).__name__}: {exc}"
         if ok and nothing_new:
             # The count that said this story had new chapters is wrong now
@@ -2896,7 +3021,10 @@ def _run_update_queue(
             if ok:
                 updated.append(name)
             else:
-                failed.append((name, failure_reason or "unknown failure", entry["rel"]))
+                failed.append((name, failure_reason or "unknown failure", entry["rel"], hidden))
+        if not ok and hidden:
+            # Counted for the caller; why it failed is in the log file.
+            hold_back(entry)
         if not ok and cannot_update and on_cannot_update is not None:
             try:
                 on_cannot_update(entry["url"], path, cannot_update[0])
@@ -3052,23 +3180,28 @@ def _run_update_queue(
     for site in sorted(set(cf_skipped_probes) | set(cf_skipped_downloads)):
         probes = cf_skipped_probes.get(site, 0)
         downloads = cf_skipped_downloads.get(site, 0)
-        progress(
+        say_of_site(
+            site,
             f"{site_display_name(site)}: {probes} probe(s) and {downloads} download(s) "
             "skipped (Cloudflare challenge) — they'll retry on the "
-            "next update."
+            "next update.",
         )
-    if failed:
+    # The stories whose problems are held back are in the counts above
+    # and in the log file below, and not in these lists of names.
+    failed_to_list = [item for item in failed if not item[3]]
+    if failed_to_list:
         progress("Failed:")
-        for name, reason, _relpath in failed:
+        for name, reason, _relpath, _hidden in failed_to_list:
             progress(f"  {name}")
             progress(f"    → {reason}")
-    if not_found:
+    not_found_to_list = [item for item in not_found if not item[3]]
+    if not_found_to_list:
         progress(
             "Not found on the site. The copies here are kept, and the "
             "next update asks again in case the site was only having "
             "trouble:"
         )
-        for name, _reason, _relpath in not_found:
+        for name, _reason, _relpath, _hidden in not_found_to_list:
             progress(f"  {name}")
     # The whole run so far has spoken only through ``progress``, which
     # the GUI's library update points at a status pane and nowhere else,
@@ -3079,10 +3212,10 @@ def _run_update_queue(
         "%s: %d updated, %d up to date, %d failed, %d not found on the site, %d skipped.",
         label, len(updated), len(up_to_date), len(failed), len(not_found), skipped_count,
     )
-    for _name, reason, relpath in failed:
-        logger.warning("%s failed: %s", relpath, reason)
-    for _name, reason, relpath in not_found:
-        logger.info("%s is not on the site any more: %s", relpath, reason)
+    for _name, reason, relpath, hidden in failed:
+        logger.warning("%s failed: %s", relpath, reason, extra=quiet if hidden else None)
+    for _name, reason, relpath, hidden in not_found:
+        logger.info("%s is not on the site any more: %s", relpath, reason, extra=quiet if hidden else None)
     progress('='*60)
     return 0 if not failed else 1
 

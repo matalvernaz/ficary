@@ -1,5 +1,6 @@
 """Base scraper with HTTP fetching, caching, and rate-limit handling."""
 
+import contextvars
 import json
 import hashlib
 import logging
@@ -1354,8 +1355,14 @@ class BaseScraper:
             with concurrent.futures.ThreadPoolExecutor(
                 max_workers=len(batch),
             ) as executor:
+                # Each fetch runs in a copy of this thread's context, so
+                # what it logs carries the story's correlation id, and
+                # stays out of the status pane when this story's
+                # problems are for the log file only
+                # (``logging_utils.problems_for_the_log_only``). A pool
+                # thread starts with an empty context otherwise.
                 future_to_local = {
-                    executor.submit(fetch_one, u): local_i
+                    executor.submit(contextvars.copy_context().run, fetch_one, u): local_i
                     for local_i, u in enumerate(batch)
                 }
                 for future in concurrent.futures.as_completed(future_to_local):
