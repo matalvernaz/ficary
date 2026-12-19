@@ -6121,6 +6121,12 @@ class MainFrame(wx.Frame):
         if getattr(self, "_watchlist_poller", None) is not None:
             self._watchlist_poller.reconfigure()
 
+        # Remembering the story list's sort and filters, just turned on,
+        # starts from the list as it is now, not as it was some earlier
+        # time it was on.
+        if getattr(self, "library_panel", None) is not None:
+            self.library_panel.remember_view()
+
     # ── The Library menu ──
     # Its commands were the Library window's buttons until that window
     # went (Matt asked whether Ficary should open so many windows,

@@ -1,5 +1,37 @@
 # Changelog
 
+## 2.27.0 — 2026-12-19
+
+**Filters for the story list, and settings to remember them**
+
+* Three new dropdowns under the search box on the Library tab narrow
+  the story list down. Story status: Complete, In progress or
+  Abandoned. Updated: in the last week, month, 3 months, 6 months or
+  year, by when the story last updated on its site. Length: under
+  10,000 words, 10,000 to 50,000, 50,000 to 100,000, or 100,000 or
+  more. Each starts on Any, so the list is as it always was until one
+  is changed. Their keys are Alt+Y, Alt+P and Alt+G.
+* The line under the list says which filters are on ("Showing 12 of
+  400 stories, only complete, updated in the last month"). When no
+  story matches, the Details box says what is narrowing the list, and
+  how many adult stories ticking Show adult would bring in, if any.
+* A story whose file gives no update date, or whose word count isn't
+  known yet, is left out while that filter is on. Library > Rescan
+  Library Folders reads both from the files.
+* New on the Library tab of Preferences: "Remember the story list's
+  sort and filters between sessions", and, separately, "Remember
+  whether Show adult is ticked between sessions". Both are off unless
+  turned on, so adult stories still start hidden. What's typed in the
+  search box is never remembered.
+* Also there: Reset Story List Sort and Filters. It puts the list back
+  straight away: sorted by title, the search box empty, every filter on
+  Any and adult stories hidden.
+* New at the bottom of Preferences: Restore All Preferences to
+  Defaults. It asks first, then puts every setting on every tab back to
+  how Ficary comes, apart from the library folders, site cookies, and
+  Audiobookshelf and notification details. Nothing is saved until OK,
+  and Cancel keeps the settings as they were.
+
 ## 2.26.0 — 2026-12-18
 
 **Stories that stop updating go on the abandoned list, and a new check asks about them**

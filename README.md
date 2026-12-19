@@ -467,6 +467,13 @@ Library covers both folders in one pass.
 
 ### Finding things
 
+- **Narrow the story list down** with the three dropdowns under its
+  search box: Story status (complete, in progress or abandoned),
+  Updated (in the last week, month, 3 or 6 months, or year) and Length
+  (in words). Each starts on Any. Library → Library Settings can have
+  the list remember its sort and filters between sessions, and Show
+  adult on a setting of its own, and has a button that puts the list
+  back as it first comes.
 - **Search your library's details** — title, author, fandom, or
   link: `ficary --library-find "time travel"`.
 - **Search the text of every story in your library:** Library →

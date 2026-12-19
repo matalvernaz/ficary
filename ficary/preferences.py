@@ -154,6 +154,59 @@ class _DraftPrefs:
         return bool(self._values.get(key, default))
 
 
+_KEPT_ON_RESTORE = frozenset({
+    _p.KEY_LIBRARY_PATH,
+    _p.KEY_LIBRARY_ADULT_PATH,
+    _p.KEY_WEBNOVEL_COOKIE,
+    _p.KEY_AO3_COOKIE,
+    _p.KEY_AO3_USER_AGENT,
+    _p.KEY_SCRIBBLEHUB_COOKIE,
+    _p.KEY_SUBSCRIBESTAR_COOKIE,
+    _p.KEY_STORIESONLINE_COOKIE,
+    _p.KEY_ABS_URL,
+    _p.KEY_ABS_TOKEN,
+    _p.KEY_ABS_LIBRARY_ID,
+    _p.KEY_ABS_FOLDER_ID,
+    _p.KEY_PUSHOVER_TOKEN,
+    _p.KEY_PUSHOVER_USER,
+    _p.KEY_DISCORD_WEBHOOK,
+    _p.KEY_NOTIFY_EMAIL,
+})
+"""What Restore All Preferences to Defaults leaves as it is: where the
+stories are, and the sign-ins and addresses that took finding and
+pasting in. They aren't ways of working someone might want undone, and
+losing one means going back to a site for it. The AO3 browser name stays
+with the AO3 cookie, which only works with the browser it came from."""
+
+
+class _FreshInstallPrefs:
+    """Preferences as a fresh install reads them, apart from the keys in
+    ``kept``, which are read from ``prefs`` as they are.
+
+    Answers the way :class:`ficary.prefs.Prefs` does when nothing is
+    saved for a key: the default the caller asked with, or failing that
+    the one in ``prefs.DEFAULTS``.
+    """
+
+    def __init__(self, prefs, kept: frozenset):
+        self._prefs = prefs
+        self._kept = kept
+
+    def get(self, key, default=None):
+        if key in self._kept:
+            return self._prefs.get(key, default)
+        if default is not None:
+            return default
+        return _p.DEFAULTS.get(key)
+
+    def get_bool(self, key, default=None) -> bool:
+        if key in self._kept:
+            return self._prefs.get_bool(key, default)
+        if default is not None:
+            return bool(default)
+        return bool(_p.DEFAULTS.get(key, False))
+
+
 class _ScrollingPage(scrolledpanel.ScrolledPanel):
     """A notebook page that scrolls when its content is taller than the
     dialog.
@@ -252,7 +305,24 @@ class PreferencesDialog(wx.Dialog):
         btn_row.AddButton(ok_btn)
         btn_row.AddButton(cancel_btn)
         btn_row.Realize()
-        sizer.Add(btn_row, 0, wx.EXPAND | wx.ALL, 8)
+
+        # Under every tab, at the left of the row. Made after OK and
+        # Cancel so Tab reaches it last. No access key: none is free on
+        # every tab, and it is not one to press by accident.
+        restore_btn = wx.Button(panel, label=_("Restore All Preferences to Defaults..."))
+        restore_btn.SetName(_("Restore all preferences to defaults"))
+        restore_btn.SetHelpText(_(
+            "Put every setting on every tab back to how Ficary comes, after "
+            "asking. Your library folders, site cookies, Audiobookshelf and "
+            "notification details stay as they are. Nothing is saved until "
+            "you press OK."
+        ))
+        restore_btn.Bind(wx.EVT_BUTTON, self._on_restore_all_defaults)
+        bottom = wx.BoxSizer(wx.HORIZONTAL)
+        bottom.Add(restore_btn, 0, wx.ALIGN_CENTER_VERTICAL)
+        bottom.AddStretchSpacer()
+        bottom.Add(btn_row, 0, wx.ALIGN_CENTER_VERTICAL)
+        sizer.Add(bottom, 0, wx.EXPAND | wx.ALL, 8)
 
         panel.SetSizer(sizer)
         self.Bind(wx.EVT_BUTTON, self._on_ok, id=wx.ID_OK)
@@ -951,6 +1021,50 @@ class PreferencesDialog(wx.Dialog):
         self.library_abandoned_ctrl.SetName(_("Mark unfinished stories as abandoned after, in days"))
         sizer.Add(row, 0, wx.ALL, 6)
 
+        # The story list on the main window's Library tab. Both settings
+        # are off unless turned on: the list then opens sorted by title,
+        # with every filter on Any and adult stories hidden.
+        self.remember_list_view_ctrl = wx.CheckBox(
+            panel, label=_("Remember the story list's &sort and filters between sessions"),
+        )
+        self.remember_list_view_ctrl.SetName(_("Remember the story list's sort and filters between sessions"))
+        self.remember_list_view_ctrl.SetHelpText(_(
+            "When ticked, the story list opens with the sort and the Story "
+            "status, Updated and Length filters it had when Ficary closed. "
+            "When not, it opens sorted by title, showing every story."
+        ))
+        sizer.Add(self.remember_list_view_ctrl, 0, wx.ALL, 6)
+
+        self.remember_show_adult_ctrl = wx.CheckBox(
+            panel, label=_("Remember whether S&how adult is ticked between sessions"),
+        )
+        self.remember_show_adult_ctrl.SetName(_("Remember whether Show adult is ticked between sessions"))
+        self.remember_show_adult_ctrl.SetHelpText(_(
+            "When ticked, adult stories are shown or hidden at the start as "
+            "they were when Ficary closed. When not, they start hidden "
+            "every time."
+        ))
+        sizer.Add(self.remember_show_adult_ctrl, 0, wx.ALL, 6)
+
+        reset_list_btn = wx.Button(panel, label=_("Reset Story &List Sort and Filters"))
+        reset_list_btn.SetName(_("Reset story list sort and filters"))
+        reset_list_btn.SetHelpText(_(
+            "Put the story list back as it first comes, straight away: sorted "
+            "by title, the search box empty, every filter on Any and adult "
+            "stories hidden. Cancel doesn't undo it. Other settings are left "
+            "alone."
+        ))
+        reset_list_btn.Bind(wx.EVT_BUTTON, self._on_reset_story_list)
+        # Beside the button, so it is in view whenever the button is:
+        # the tab scrolls, and a line under the button could be below
+        # the bottom of the dialog. Says what the button did, for anyone
+        # looking; the screen reader is told as well.
+        self.reset_list_done = wx.StaticText(panel, label="")
+        reset_row = wx.BoxSizer(wx.HORIZONTAL)
+        reset_row.Add(reset_list_btn, 0, wx.ALIGN_CENTER_VERTICAL)
+        reset_row.Add(self.reset_list_done, 1, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 12)
+        sizer.Add(reset_row, 0, wx.EXPAND | wx.ALL, 6)
+
         panel.SetSizer(sizer)
         panel.setup_scrolling()
         return panel
@@ -1052,91 +1166,100 @@ class PreferencesDialog(wx.Dialog):
 
     # ── Load / save ────────────────────────────────────────────
 
-    def _load_values(self):
-        """Populate every control from the current prefs snapshot."""
+    def _load_values(self, source=None):
+        """Populate every control from the current prefs snapshot, or from
+        ``source`` when given (Restore All Preferences to Defaults gives
+        the settings a fresh install has)."""
+        prefs = self.prefs if source is None else source
         # Library
-        self.library_path_ctrl.SetValue(self.prefs.get(_p.KEY_LIBRARY_PATH, "") or "")
-        self.library_adult_path_ctrl.SetValue(self.prefs.get(_p.KEY_LIBRARY_ADULT_PATH, "") or "")
+        self.library_path_ctrl.SetValue(prefs.get(_p.KEY_LIBRARY_PATH, "") or "")
+        self.library_adult_path_ctrl.SetValue(prefs.get(_p.KEY_LIBRARY_ADULT_PATH, "") or "")
         self.library_template_ctrl.SetValue(
-            self.prefs.get(_p.KEY_LIBRARY_PATH_TEMPLATE) or _library_template.DEFAULT_TEMPLATE
+            prefs.get(_p.KEY_LIBRARY_PATH_TEMPLATE) or _library_template.DEFAULT_TEMPLATE
         )
         self.library_misc_ctrl.SetValue(
-            self.prefs.get(_p.KEY_LIBRARY_MISC_FOLDER) or _library_template.DEFAULT_MISC_FOLDER
+            prefs.get(_p.KEY_LIBRARY_MISC_FOLDER) or _library_template.DEFAULT_MISC_FOLDER
         )
         try:
-            days = int(self.prefs.get(_p.KEY_LIBRARY_ABANDONED_AFTER_DAYS) or "0")
+            days = int(prefs.get(_p.KEY_LIBRARY_ABANDONED_AFTER_DAYS) or "0")
         except (TypeError, ValueError):
             days = 0
         self.library_abandoned_ctrl.SetValue(max(0, days))
+        self.remember_list_view_ctrl.SetValue(
+            prefs.get_bool(_p.KEY_LIBRARY_REMEMBER_LIST_VIEW)
+        )
+        self.remember_show_adult_ctrl.SetValue(
+            prefs.get_bool(_p.KEY_LIBRARY_REMEMBER_SHOW_ADULT)
+        )
 
         # General
-        saved_language = self.prefs.get(_p.KEY_INTERFACE_LANGUAGE) or ""
+        saved_language = prefs.get(_p.KEY_INTERFACE_LANGUAGE) or ""
         self.language_ctrl.SetSelection(
             self._language_settings.index(saved_language) if saved_language in self._language_settings else 0
         )
         self.name_template_ctrl.SetValue(
-            self.prefs.get(_p.KEY_NAME_TEMPLATE) or ""
+            prefs.get(_p.KEY_NAME_TEMPLATE) or ""
         )
         self.check_updates_ctrl.SetValue(
-            self.prefs.get_bool(_p.KEY_CHECK_UPDATES)
+            prefs.get_bool(_p.KEY_CHECK_UPDATES)
         )
         self.check_stories_ctrl.SetValue(
-            self.prefs.get_bool(_p.KEY_CHECK_STORIES_AT_LAUNCH)
+            prefs.get_bool(_p.KEY_CHECK_STORIES_AT_LAUNCH)
         )
         self.active_recheck_ctrl.SetSelection(
-            _active_recheck_preset_index(self.prefs.get(_p.KEY_ACTIVE_STORY_RECHECK_S))
+            _active_recheck_preset_index(prefs.get(_p.KEY_ACTIVE_STORY_RECHECK_S))
         )
         self.announce_ctrl.SetValue(
-            self.prefs.get_bool(_p.KEY_ANNOUNCE_FINISHED)
+            prefs.get_bool(_p.KEY_ANNOUNCE_FINISHED)
         )
         self.confirm_close_ctrl.SetValue(
-            self.prefs.get_bool(_p.KEY_CONFIRM_CANCEL_ON_CLOSE)
+            prefs.get_bool(_p.KEY_CONFIRM_CANCEL_ON_CLOSE)
         )
 
         # Downloads
-        fmt = (self.prefs.get(_p.KEY_FORMAT) or "epub").lower()
+        fmt = (prefs.get(_p.KEY_FORMAT) or "epub").lower()
         if fmt in _FORMAT_CHOICES:
             self.format_ctrl.SetSelection(_FORMAT_CHOICES.index(fmt))
         else:
             self.format_ctrl.SetSelection(0)
-        html_style = (self.prefs.get(_p.KEY_HTML_STYLE) or "modern").lower()
+        html_style = (prefs.get(_p.KEY_HTML_STYLE) or "modern").lower()
         if html_style in _HTML_STYLE_VALUES:
             self.html_style_ctrl.SetSelection(_HTML_STYLE_VALUES.index(html_style))
         else:
             self.html_style_ctrl.SetSelection(0)
-        chapter_notes = (self.prefs.get(_p.KEY_CHAPTER_NOTES) or "keep").lower()
+        chapter_notes = (prefs.get(_p.KEY_CHAPTER_NOTES) or "keep").lower()
         if chapter_notes in _CHAPTER_NOTES_VALUES:
             self.chapter_notes_ctrl.SetSelection(
                 _CHAPTER_NOTES_VALUES.index(chapter_notes)
             )
         else:
             self.chapter_notes_ctrl.SetSelection(0)
-        self.hr_stars_ctrl.SetValue(self.prefs.get_bool(_p.KEY_HR_AS_STARS))
-        self.strip_notes_ctrl.SetValue(self.prefs.get_bool(_p.KEY_STRIP_NOTES))
-        self.fichub_ctrl.SetValue(self.prefs.get_bool(_p.KEY_FICHUB))
-        self.cf_solve_ctrl.SetValue(self.prefs.get_bool(_p.KEY_CF_SOLVE))
+        self.hr_stars_ctrl.SetValue(prefs.get_bool(_p.KEY_HR_AS_STARS))
+        self.strip_notes_ctrl.SetValue(prefs.get_bool(_p.KEY_STRIP_NOTES))
+        self.fichub_ctrl.SetValue(prefs.get_bool(_p.KEY_FICHUB))
+        self.cf_solve_ctrl.SetValue(prefs.get_bool(_p.KEY_CF_SOLVE))
         self.merge_series_ctrl.SetValue(
-            self.prefs.get_bool(_p.KEY_MERGE_SERIES))
+            prefs.get_bool(_p.KEY_MERGE_SERIES))
         self.webnovel_cookie_ctrl.SetValue(
-            self.prefs.get(_p.KEY_WEBNOVEL_COOKIE) or "")
-        self.ao3_cookie_ctrl.SetValue(self.prefs.get(_p.KEY_AO3_COOKIE) or "")
+            prefs.get(_p.KEY_WEBNOVEL_COOKIE) or "")
+        self.ao3_cookie_ctrl.SetValue(prefs.get(_p.KEY_AO3_COOKIE) or "")
         self.ao3_user_agent_ctrl.SetValue(
-            self.prefs.get(_p.KEY_AO3_USER_AGENT) or "")
+            prefs.get(_p.KEY_AO3_USER_AGENT) or "")
         self.scribblehub_cookie_ctrl.SetValue(
-            self.prefs.get(_p.KEY_SCRIBBLEHUB_COOKIE) or "")
+            prefs.get(_p.KEY_SCRIBBLEHUB_COOKIE) or "")
         self.subscribestar_cookie_ctrl.SetValue(
-            self.prefs.get(_p.KEY_SUBSCRIBESTAR_COOKIE) or "")
+            prefs.get(_p.KEY_SUBSCRIBESTAR_COOKIE) or "")
         self.storiesonline_cookie_ctrl.SetValue(
-            self.prefs.get(_p.KEY_STORIESONLINE_COOKIE) or "")
+            prefs.get(_p.KEY_STORIESONLINE_COOKIE) or "")
 
         # Audiobook
         try:
-            rate = int(self.prefs.get(_p.KEY_SPEECH_RATE) or "0")
+            rate = int(prefs.get(_p.KEY_SPEECH_RATE) or "0")
         except (TypeError, ValueError):
             rate = 0
         self.speech_rate_ctrl.SetValue(max(-50, min(100, rate)))
 
-        backend = (self.prefs.get(_p.KEY_ATTRIBUTION_BACKEND) or "builtin")
+        backend = (prefs.get(_p.KEY_ATTRIBUTION_BACKEND) or "builtin")
         if backend in self._attribution_choices:
             self.attribution_ctrl.SetSelection(
                 self._attribution_choices.index(backend)
@@ -1144,14 +1267,14 @@ class PreferencesDialog(wx.Dialog):
         else:
             self.attribution_ctrl.SetSelection(0)
         self.attribution_size_ctrl.SetValue(
-            self.prefs.get(_p.KEY_ATTRIBUTION_MODEL_SIZE) or ""
+            prefs.get(_p.KEY_ATTRIBUTION_MODEL_SIZE) or ""
         )
 
         # Audiobookshelf
-        self.abs_url_ctrl.SetValue(self.prefs.get(_p.KEY_ABS_URL) or "")
-        self.abs_token_ctrl.SetValue(self.prefs.get(_p.KEY_ABS_TOKEN) or "")
-        saved_lib = self.prefs.get(_p.KEY_ABS_LIBRARY_ID) or ""
-        saved_folder = self.prefs.get(_p.KEY_ABS_FOLDER_ID) or ""
+        self.abs_url_ctrl.SetValue(prefs.get(_p.KEY_ABS_URL) or "")
+        self.abs_token_ctrl.SetValue(prefs.get(_p.KEY_ABS_TOKEN) or "")
+        saved_lib = prefs.get(_p.KEY_ABS_LIBRARY_ID) or ""
+        saved_folder = prefs.get(_p.KEY_ABS_FOLDER_ID) or ""
         if saved_lib:
             self._abs_library_ids = [saved_lib]
             self.abs_library_ctrl.Set([_("(saved: {library})").format(library=saved_lib)])
@@ -1163,25 +1286,25 @@ class PreferencesDialog(wx.Dialog):
 
         # Notifications
         self.pushover_token_ctrl.SetValue(
-            self.prefs.get(_p.KEY_PUSHOVER_TOKEN) or ""
+            prefs.get(_p.KEY_PUSHOVER_TOKEN) or ""
         )
         self.pushover_user_ctrl.SetValue(
-            self.prefs.get(_p.KEY_PUSHOVER_USER) or ""
+            prefs.get(_p.KEY_PUSHOVER_USER) or ""
         )
         self.discord_webhook_ctrl.SetValue(
-            self.prefs.get(_p.KEY_DISCORD_WEBHOOK) or ""
+            prefs.get(_p.KEY_DISCORD_WEBHOOK) or ""
         )
         self.notify_email_ctrl.SetValue(
-            self.prefs.get(_p.KEY_NOTIFY_EMAIL) or ""
+            prefs.get(_p.KEY_NOTIFY_EMAIL) or ""
         )
 
         # Watchlist
         self.watch_autopoll_ctrl.SetValue(
-            self.prefs.get_bool(_p.KEY_WATCH_AUTOPOLL)
+            prefs.get_bool(_p.KEY_WATCH_AUTOPOLL)
         )
         try:
             current_interval = int(
-                self.prefs.get(_p.KEY_WATCH_POLL_INTERVAL_S)
+                prefs.get(_p.KEY_WATCH_POLL_INTERVAL_S)
                 or _p.DEFAULT_WATCH_POLL_INTERVAL_S
             )
         except (TypeError, ValueError):
@@ -1196,14 +1319,14 @@ class PreferencesDialog(wx.Dialog):
         self.watch_interval_ctrl.SetSelection(preset_idx)
 
         # Logging
-        level = (self.prefs.get(_p.KEY_LOG_LEVEL) or "INFO").upper()
+        level = (prefs.get(_p.KEY_LOG_LEVEL) or "INFO").upper()
         if level in _LOG_LEVELS:
             self.log_level_ctrl.SetSelection(_LOG_LEVELS.index(level))
         else:
             self.log_level_ctrl.SetSelection(_LOG_LEVELS.index("INFO"))
-        self.log_dir_ctrl.SetValue(self.prefs.get(_p.KEY_LOG_DIR) or "")
+        self.log_dir_ctrl.SetValue(prefs.get(_p.KEY_LOG_DIR) or "")
         self.log_to_file_ctrl.SetValue(
-            self.prefs.get_bool(_p.KEY_LOG_TO_FILE)
+            prefs.get_bool(_p.KEY_LOG_TO_FILE)
         )
 
     def _on_browse_log_dir(self, event):
@@ -1225,6 +1348,49 @@ class PreferencesDialog(wx.Dialog):
             dlg.ShowModal()
         finally:
             dlg.Destroy()
+
+    def _on_reset_story_list(self, event):
+        """Put the main window's story list back as it first comes, now,
+        and say so on the tab and through the screen reader."""
+        panel = getattr(self.main_frame, "library_panel", None)
+        if panel is not None:
+            panel.reset_view()
+        else:
+            # No main window (a test, or Preferences opened on its own):
+            # what the next start reads is all there is to reset.
+            from .library.browser import ListView
+            self.prefs.set(_p.KEY_LIBRARY_LIST_VIEW, ListView().to_json())
+            self.prefs.set_bool(_p.KEY_LIBRARY_LIST_SHOW_ADULT, False)
+        done = _("Done. The story list is sorted by title and shows every story, adult ones hidden.")
+        # Wrapped to the room left of the tab beside the button, which
+        # depends on how wide the system draws the button's text.
+        page = self.reset_list_done.GetParent()
+        room = page.GetClientSize().width - self.reset_list_done.GetPosition().x - self.FromDIP(12)
+        self.reset_list_done.SetLabel(done)
+        self.reset_list_done.Wrap(max(room, self.FromDIP(150)))
+        page.Layout()
+        page.FitInside()
+        from .announce import announce
+        announce(done)
+
+    def _on_restore_all_defaults(self, event):
+        """Ask, then fill every box on every tab with what a fresh install
+        has, apart from the folders, sign-ins and addresses in
+        ``_KEPT_ON_RESTORE``. OK saves it like any other change; Cancel
+        leaves every setting as it was."""
+        answer = wx.MessageBox(
+            _("Put every setting in Preferences back to how Ficary comes?\n\n"
+            "Your library folders, site cookies, and Audiobookshelf and "
+            "notification details stay as they are.\n\n"
+            "Nothing is saved until you press OK. Cancel keeps your settings "
+            "as they were."),
+            _("Restore All Preferences to Defaults"),
+            wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
+            self,
+        )
+        if answer != wx.YES:
+            return
+        self._load_values(_FreshInstallPrefs(self.prefs, _KEPT_ON_RESTORE))
 
     def _on_ok(self, event):
         self._save()
@@ -1274,6 +1440,12 @@ class PreferencesDialog(wx.Dialog):
         self.prefs.set(
             _p.KEY_LIBRARY_ABANDONED_AFTER_DAYS,
             str(int(self.library_abandoned_ctrl.GetValue())),
+        )
+        self.prefs.set_bool(
+            _p.KEY_LIBRARY_REMEMBER_LIST_VIEW, self.remember_list_view_ctrl.GetValue(),
+        )
+        self.prefs.set_bool(
+            _p.KEY_LIBRARY_REMEMBER_SHOW_ADULT, self.remember_show_adult_ctrl.GetValue(),
         )
 
         # Downloads

@@ -206,6 +206,19 @@ KEY_LIBRARY_ADULT_PATH = "library_adult_path"
 KEY_LIBRARY_ABANDONED_AFTER_DAYS = "library_abandoned_after_days"
 KEY_LIBRARY_AMBIGUOUS_PROMPT = "library_ambiguous_prompt"
 KEY_LIBRARY_REORGANIZE_CONFIRM_EACH = "library_reorganize_confirm_each"
+# Whether the story list on the Library tab starts with the sort and the
+# Story status, Updated and Length filters it had when Ficary closed.
+# Off unless turned on in Preferences, so a filter left on can't make
+# stories look missing to someone who never asked for it.
+KEY_LIBRARY_REMEMBER_LIST_VIEW = "library_remember_list_view"
+# The story list's sort and filters, as JSON (see library/browser.py's
+# ListView), written while remembering is on.
+KEY_LIBRARY_LIST_VIEW = "library_list_view"
+# Whether the story list starts with Show adult as it was left. A setting
+# of its own, off unless turned on: adult stories start hidden.
+KEY_LIBRARY_REMEMBER_SHOW_ADULT = "library_remember_show_adult"
+# The Show adult tick as it was left, written while that is remembered.
+KEY_LIBRARY_LIST_SHOW_ADULT = "library_list_show_adult"
 # Has the GUI already offered the user the one-time "your scanned
 # library is the obvious default download folder, want to use it?"
 # prompt. Flipped to True on the first answer (yes or no); we never
@@ -311,6 +324,10 @@ DEFAULTS = {
     KEY_LIBRARY_ABANDONED_AFTER_DAYS: "730",
     KEY_LIBRARY_AMBIGUOUS_PROMPT: True,
     KEY_LIBRARY_REORGANIZE_CONFIRM_EACH: True,
+    KEY_LIBRARY_REMEMBER_LIST_VIEW: False,
+    KEY_LIBRARY_LIST_VIEW: "",
+    KEY_LIBRARY_REMEMBER_SHOW_ADULT: False,
+    KEY_LIBRARY_LIST_SHOW_ADULT: False,
     KEY_WATCH_AUTOPOLL: False,
     KEY_WATCH_POLL_INTERVAL_S: DEFAULT_WATCH_POLL_INTERVAL_S,
     KEY_READER_FONT_PT: 14,

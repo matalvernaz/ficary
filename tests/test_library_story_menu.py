@@ -1973,7 +1973,7 @@ def test_the_summary_box_is_cleared_when_no_story_is_listed(library):
     library.panel.flush_pending_filter()
 
     assert library.panel.summary_ctrl.GetValue() == ""
-    assert library.panel.details_ctrl.GetValue() == "No stories match the current filter."
+    assert library.panel.details_ctrl.GetValue() == "No stories match the search."
 
 
 def test_a_story_indexed_before_summaries_were_kept_has_its_file_read(library, monkeypatch):

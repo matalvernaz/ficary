@@ -14,6 +14,15 @@ site-based rule missed) can be corrected. Mark Abandoned / Revive Story does
 the same for the abandoned-WIP flag, so a dead work-in-progress can be retired
 from update checks right from the list.
 
+Under the search box, three dropdowns narrow the list down: Story status
+(complete, in progress or abandoned), Updated (how recently the story
+updated on its site) and Length (in words). Each starts on a first choice
+that lets every story through. They, and the sort, start that way every
+time unless Preferences' Library tab says to remember them; Show adult is
+remembered only by a setting of its own, so adult stories start hidden
+unless someone asks otherwise. The same tab can put the list back as it
+first comes (:meth:`LibraryPanel.reset_view`).
+
 Accessibility: the story list is a ``wx.ListCtrl`` in report mode with four
 columns, and two read-only boxes below it, Summary and Details, update on
 every arrow-key focus change so a keyboard-only user has the story's summary
@@ -39,6 +48,8 @@ window now, and it is kept for the tests.
 
 from __future__ import annotations
 
+import calendar
+import json
 import logging
 import os
 import subprocess
@@ -46,6 +57,7 @@ import sys
 import threading
 import webbrowser
 from dataclasses import dataclass
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import urlsplit
@@ -58,6 +70,7 @@ from ..gui_help import is_own_destroy, set_help
 from ..author_favourites import site_of
 from ..reader.source import READER_SUFFIXES
 from .scanner import IMPORT_EXISTING_FOLDER, LIBRARY_FOLDER_MENU_PATH
+from .story_status import ABANDONED, COMPLETE, IN_PROGRESS
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +104,42 @@ _SORT_CHOICES: tuple[tuple[str, tuple[str, bool]], ...] = (
 
 # Column index → row attribute, for header-click sorting.
 _COLUMN_SORT_ATTRS = ("title", "author", "fandom", "story_updated")
+
+# The three filters under the search box. Each starts on its first
+# choice, which lets every story through, so someone who never touches
+# them sees the list as it always was. Each choice is (what Preferences
+# saves for it, what the dropdown says, what it lets through); the saved
+# word stays put when a label is reworded or a choice is added.
+
+# Story status filter: the status a story must have (None = any).
+_STATUS_FILTERS: tuple[tuple[str, str, Optional[str]], ...] = (
+    ("any", "Any status", None),
+    ("complete", "Complete", COMPLETE),
+    ("in_progress", "In progress", IN_PROGRESS),
+    ("abandoned", "Abandoned", ABANDONED),
+)
+
+# Updated filter: (how many days back, how many months back). Months go
+# by the calendar: "in the last month" on 31 March reaches back to 28
+# February (or the 29th), not 30 days.
+_UPDATED_FILTERS: tuple[tuple[str, str, Optional[tuple[int, int]]], ...] = (
+    ("any", "Any time", None),
+    ("week", "In the last week", (7, 0)),
+    ("month", "In the last month", (0, 1)),
+    ("3_months", "In the last 3 months", (0, 3)),
+    ("6_months", "In the last 6 months", (0, 6)),
+    ("year", "In the last year", (0, 12)),
+)
+
+# Length filter: (fewest words, words it must stay under); None for no
+# limit on that side.
+_LENGTH_FILTERS: tuple[tuple[str, str, Optional[tuple[Optional[int], Optional[int]]]], ...] = (
+    ("any", "Any length", None),
+    ("under_10k", "Under 10,000 words", (None, 10_000)),
+    ("10k_to_50k", "10,000 to 50,000 words", (10_000, 50_000)),
+    ("50k_to_100k", "50,000 to 100,000 words", (50_000, 100_000)),
+    ("100k_or_more", "100,000 words or more", (100_000, None)),
+)
 
 _REEXPORT_FORMATS = ("epub", "html", "txt")
 
@@ -250,6 +299,9 @@ class _Row:
     status: str = ""
     """What the Details box says the story's status is: Complete,
     Abandoned with why, or In progress (``story_status.story_status``)."""
+    status_word: str = ""
+    """The status alone, without the why: ``story_status.COMPLETE``,
+    ``ABANDONED`` or ``IN_PROGRESS``. What the Story status filter goes by."""
 
 
 def _count_on_record(entry: dict, field: str) -> Optional[int]:
@@ -274,6 +326,196 @@ def _summary_on_record(entry: dict) -> Optional[str]:
     summaries were kept (or holds something that is not text)."""
     summary = entry.get("summary")
     return summary if isinstance(summary, str) else None
+
+
+def _and_list(names: list[str]) -> str:
+    """``names`` as a sentence would list them: "A", "A and B", "A, B and C"."""
+    if len(names) <= 1:
+        return "".join(names)
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _months_before(day: date, months: int) -> date:
+    """The same day of the month ``months`` calendar months before
+    ``day``, or the last day of that month when it is shorter (31 March
+    less one month is 28 or 29 February)."""
+    months_since_year_zero = day.year * 12 + (day.month - 1) - months
+    year, month_index = divmod(months_since_year_zero, 12)
+    month = month_index + 1
+    last_day_of_month = calendar.monthrange(year, month)[1]
+    return date(year, month, min(day.day, last_day_of_month))
+
+
+def _day_of(text: str) -> Optional[date]:
+    """The date at the start of ``text`` (YYYY-MM-DD...), or None when
+    it doesn't start with one."""
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        return None
+
+
+@dataclass(frozen=True)
+class StoryFilter:
+    """What the Story status, Updated and Length filters let through,
+    worked out from the choice made in each.
+
+    A story with no date on record can't be said to have updated in the
+    last month, and one with no word count can't be said to be under
+    10,000 words, so each is left out while that filter is on, and shown
+    again when it's back on its first choice."""
+
+    status: Optional[str] = None
+    """The status a story must have (``story_status.COMPLETE`` and so
+    on), or None for any."""
+    updated_since: Optional[date] = None
+    """The earliest day a story can have last updated on its site and
+    still be shown, or None for any day, or none on record."""
+    fewest_words: Optional[int] = None
+    """The fewest words a story can have and be shown, or None."""
+    words_under: Optional[int] = None
+    """A story must have fewer words than this to be shown, or None."""
+
+    @classmethod
+    def from_choices(
+        cls, status_choice: int, updated_choice: int, length_choice: int, today: date,
+    ) -> "StoryFilter":
+        """The filter for the position chosen in each of the three
+        dropdowns. A position outside a dropdown's choices (wx says -1
+        for none chosen) counts as its first choice."""
+        status = _choice(_STATUS_FILTERS, status_choice)
+
+        updated_since = None
+        window = _choice(_UPDATED_FILTERS, updated_choice)
+        if window is not None:
+            days_back, months_back = window
+            updated_since = _months_before(today - timedelta(days=days_back), months_back)
+
+        fewest_words = words_under = None
+        word_range = _choice(_LENGTH_FILTERS, length_choice)
+        if word_range is not None:
+            fewest_words, words_under = word_range
+
+        return cls(status, updated_since, fewest_words, words_under)
+
+    def passes(self, row: "_Row") -> bool:
+        """Whether ``row`` is one of the stories this filter shows."""
+        if self.status is not None and row.status_word != self.status:
+            return False
+
+        if self.updated_since is not None:
+            last_updated = _day_of(row.story_updated)
+            if last_updated is None or last_updated < self.updated_since:
+                return False
+
+        if self.fewest_words is not None or self.words_under is not None:
+            if row.word_count is None:
+                return False
+            if self.fewest_words is not None and row.word_count < self.fewest_words:
+                return False
+            if self.words_under is not None and row.word_count >= self.words_under:
+                return False
+
+        return True
+
+
+def _choice(choices: tuple, position: int):
+    """What the choice at ``position`` of a filter dropdown stands for;
+    the first choice's (let everything through) when ``position`` is not
+    one of them."""
+    if 0 <= position < len(choices):
+        return choices[position][2]
+    return choices[0][2]
+
+
+def _position_of(choices: tuple, saved_name: object) -> int:
+    """Where the choice Preferences saved as ``saved_name`` is in a filter
+    dropdown; the first choice when no choice goes by that name."""
+    for position, (name, _label, _value) in enumerate(choices):
+        if name == saved_name:
+            return position
+    return 0
+
+
+def _position_of_selection(ctrl: "wx.Choice", choices: tuple) -> int:
+    """The position chosen in a filter dropdown; its first choice when
+    wx says none is chosen."""
+    position = ctrl.GetSelection()
+    if 0 <= position < len(choices):
+        return position
+    return 0
+
+
+def _sort_choice_position(sort_attr: str, descending: bool) -> int:
+    """Where the Sort by dropdown has this sort. A sort it doesn't list
+    (Title, newest first, from clicking the heading twice) shows as the
+    choice for the same field."""
+    for position, (_label, (attr, choice_descending)) in enumerate(_SORT_CHOICES):
+        if attr == sort_attr and choice_descending == descending:
+            return position
+    for position, (_label, (attr, _choice_descending)) in enumerate(_SORT_CHOICES):
+        if attr == sort_attr:
+            return position
+    return 0
+
+
+_SORTABLE_ATTRS = frozenset(
+    [attr for _label, (attr, _descending) in _SORT_CHOICES] + list(_COLUMN_SORT_ATTRS)
+)
+"""Every field the list can be sorted on, from the Sort by dropdown or a
+click on a column heading."""
+
+
+@dataclass(frozen=True)
+class ListView:
+    """The story list's sort and filters, as saved between sessions when
+    Preferences' "Remember the story list's sort and filters" is on. The
+    search box is not part of it: what someone typed to find one story
+    isn't a way they want the list to open."""
+
+    sort_attr: str = "title"
+    sort_descending: bool = False
+    status: str = "any"
+    updated: str = "any"
+    length: str = "any"
+
+    def to_json(self) -> str:
+        """The view as Preferences saves it."""
+        return json.dumps({
+            "sort": self.sort_attr,
+            "descending": self.sort_descending,
+            "status": self.status,
+            "updated": self.updated,
+            "length": self.length,
+        })
+
+    @classmethod
+    def from_json(cls, text: object) -> "ListView":
+        """The view saved as ``text``. A part that is missing or can't be
+        read (a settings file from another version, or edited by hand)
+        is left as the list starts without one; so is the whole view
+        when ``text`` isn't one at all."""
+        try:
+            saved = json.loads(str(text or ""))
+        except ValueError:
+            return cls()
+        if not isinstance(saved, dict):
+            return cls()
+
+        default = cls()
+        sort_attr = saved.get("sort")
+        if sort_attr not in _SORTABLE_ATTRS:
+            sort_attr = default.sort_attr
+        sort_descending = saved.get("descending")
+        if not isinstance(sort_descending, bool):
+            sort_descending = default.sort_descending
+
+        # Through _position_of and back, so a name no choice has falls
+        # back to the first choice's.
+        status = _STATUS_FILTERS[_position_of(_STATUS_FILTERS, saved.get("status"))][0]
+        updated = _UPDATED_FILTERS[_position_of(_UPDATED_FILTERS, saved.get("updated"))][0]
+        length = _LENGTH_FILTERS[_position_of(_LENGTH_FILTERS, saved.get("length"))][0]
+        return cls(sort_attr, sort_descending, status, updated, length)
 
 
 def is_web_address(address: str) -> bool:
@@ -413,6 +655,7 @@ class LibraryPanel(wx.Panel):
         self._rows: list[_Row] = []       # everything loaded from the index
         self._visible: list[_Row] = []    # current filtered view (parallel to list rows)
         self._adult_hidden = 0            # count hidden by the adult filter, for the status line
+        self._adult_that_would_match = 0  # of those, how many the search and filters let through
         self._sort_attr = "title"         # current sort field (row attribute)
         self._sort_desc = False
         # Pending debounce timers (wx.CallLater) for background refreshes
@@ -430,10 +673,11 @@ class LibraryPanel(wx.Panel):
         # What the last read of a story's file said when it failed (the
         # file gone, or unreadable), shown while it is read again.
         self._summary_read_failures: dict[StoryKey, str] = {}
-        # The search text and the Show adult tick at the last filter pass.
-        # When neither has changed and the story the cursor was on has
-        # gone, the cursor goes to its neighbour instead of the top.
-        self._last_filter: Optional[tuple[str, bool]] = None
+        # The search text, the Show adult tick and the other filters at
+        # the last filter pass. When none has changed and the story the
+        # cursor was on has gone, the cursor goes to its neighbour instead
+        # of the top.
+        self._last_filter: Optional[tuple[str, bool, StoryFilter]] = None
         # One re-export and one rescan at a time. Each runs on a worker
         # thread, and a story's menu can ask for another while the
         # buttons that used to be the only way in are greyed.
@@ -445,6 +689,7 @@ class LibraryPanel(wx.Panel):
         self._own_window_id = self.GetId()
         self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
         self._build_ui()
+        self._restore_saved_view()
         self.reload()
 
     # ── UI ─────────────────────────────────────────────────────
@@ -498,6 +743,30 @@ class LibraryPanel(wx.Panel):
         self.adult_chk.Bind(wx.EVT_CHECKBOX, self._on_toggle_adult)
         top.Add(self.adult_chk, 0, wx.ALIGN_CENTER_VERTICAL)
         sizer.Add(top, 0, wx.EXPAND | wx.ALL, 8)
+
+        # The filters, a row of their own under the search. Each label is
+        # made just before its dropdown, which Windows names it after.
+        # Every letter of "Status" is an access key already in the main
+        # window (the status pane has Alt+T), hence Alt+Y.
+        filters = wx.BoxSizer(wx.HORIZONTAL)
+        self.status_filter_ctrl = self._add_filter(
+            filters, "Stor&y status:", "Story status filter", _STATUS_FILTERS,
+            "Show only stories that are complete, in progress or abandoned. "
+            "Any status shows them all.",
+        )
+        self.updated_filter_ctrl = self._add_filter(
+            filters, "U&pdated:", "Updated filter", _UPDATED_FILTERS,
+            "Show only stories that updated on their site within this "
+            "time. A story whose file gives no update date is left out "
+            "until this is back on Any time.",
+        )
+        self.length_filter_ctrl = self._add_filter(
+            filters, "Len&gth:", "Length filter", _LENGTH_FILTERS,
+            "Show only stories of this many words. A story whose word "
+            "count isn't known yet is left out until this is back on Any "
+            "length; Library > Rescan Library Folders reads the counts.",
+        )
+        sizer.Add(filters, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
 
         # Story list.
         self.list_ctrl = wx.ListCtrl(
@@ -639,6 +908,79 @@ class LibraryPanel(wx.Panel):
         self.SetSizer(sizer)
         self._enable_actions(False)
 
+    def _add_filter(
+        self, row: wx.BoxSizer, label: str, name: str, choices: tuple, help_text: str,
+    ) -> wx.Choice:
+        """Add one filter dropdown and its label to ``row``, on its first
+        choice, and return the dropdown."""
+        row.Add(
+            wx.StaticText(self, label=label),
+            0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6,
+        )
+        choice = wx.Choice(self, choices=[choice_label for _name, choice_label, _value in choices])
+        choice.SetSelection(0)
+        choice.SetName(name)
+        set_help(choice, help_text)
+        choice.Bind(wx.EVT_CHOICE, self._on_filter_choice)
+        row.Add(choice, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 12)
+        return choice
+
+    # ── Remembering the sort and filters ───────────────────────
+
+    def _current_view(self) -> ListView:
+        """The sort and filters the list has now, as Preferences saves them."""
+        status = _STATUS_FILTERS[_position_of_selection(self.status_filter_ctrl, _STATUS_FILTERS)][0]
+        updated = _UPDATED_FILTERS[_position_of_selection(self.updated_filter_ctrl, _UPDATED_FILTERS)][0]
+        length = _LENGTH_FILTERS[_position_of_selection(self.length_filter_ctrl, _LENGTH_FILTERS)][0]
+        return ListView(self._sort_attr, self._sort_desc, status, updated, length)
+
+    def _show_view(self, view: ListView, show_adult: bool) -> None:
+        """Set the sort, the filters and the Show adult tick, and the
+        dropdowns to match. The list itself is redrawn by the caller."""
+        self._sort_attr = view.sort_attr
+        self._sort_desc = view.sort_descending
+        self.sort_ctrl.SetSelection(_sort_choice_position(view.sort_attr, view.sort_descending))
+        self.status_filter_ctrl.SetSelection(_position_of(_STATUS_FILTERS, view.status))
+        self.updated_filter_ctrl.SetSelection(_position_of(_UPDATED_FILTERS, view.updated))
+        self.length_filter_ctrl.SetSelection(_position_of(_LENGTH_FILTERS, view.length))
+        self.adult_chk.SetValue(show_adult)
+
+    def _restore_saved_view(self) -> None:
+        """Start the list with the sort and filters it was left with, and
+        the Show adult tick, each only when Preferences says to remember
+        it. Adult stories start hidden unless that is remembered."""
+        view = ListView()
+        if self._prefs.get_bool(_prefs.KEY_LIBRARY_REMEMBER_LIST_VIEW, False):
+            view = ListView.from_json(self._prefs.get(_prefs.KEY_LIBRARY_LIST_VIEW, ""))
+        show_adult = False
+        if self._prefs.get_bool(_prefs.KEY_LIBRARY_REMEMBER_SHOW_ADULT, False):
+            show_adult = self._prefs.get_bool(_prefs.KEY_LIBRARY_LIST_SHOW_ADULT, False)
+        self._show_view(view, show_adult)
+
+    def remember_view(self) -> None:
+        """Save the sort and filters, and the Show adult tick, each when
+        Preferences says to remember it. Called on every change to them,
+        and by the main window after Preferences' OK, so turning
+        remembering on keeps the list as it is now."""
+        if self._prefs.get_bool(_prefs.KEY_LIBRARY_REMEMBER_LIST_VIEW, False):
+            self._prefs.set(_prefs.KEY_LIBRARY_LIST_VIEW, self._current_view().to_json())
+        if self._prefs.get_bool(_prefs.KEY_LIBRARY_REMEMBER_SHOW_ADULT, False):
+            self._prefs.set_bool(_prefs.KEY_LIBRARY_LIST_SHOW_ADULT, self.adult_chk.GetValue())
+
+    def reset_view(self) -> None:
+        """Put the list back as it first comes: sorted by title, no
+        search, every filter on its first choice, adult stories hidden.
+        What was saved for the next start is reset too, so it opens the
+        same way whether or not remembering is on."""
+        self.search_ctrl.ChangeValue("")
+        later, self._filter_later = self._filter_later, None
+        if later is not None:
+            later.Stop()
+        self._show_view(ListView(), False)
+        self._prefs.set(_prefs.KEY_LIBRARY_LIST_VIEW, ListView().to_json())
+        self._prefs.set_bool(_prefs.KEY_LIBRARY_LIST_SHOW_ADULT, False)
+        self._resort()
+
     # ── Data loading / filtering ───────────────────────────────
 
     def reload(self, *, keep_order: bool = False) -> None:
@@ -682,6 +1024,7 @@ class LibraryPanel(wx.Panel):
                 # The story's own mark (True/False) wins over the site and
                 # folder; Find in stories goes by the same rule.
                 is_adult = story_is_adult(entry, root_is_adult)
+                status = story_status(entry)
                 self._rows.append(_Row(
                     url=url,
                     title=entry.get("title") or "(untitled)",
@@ -702,7 +1045,8 @@ class LibraryPanel(wx.Panel):
                     ),
                     chapter_count=_count_on_record(entry, "chapter_count"),
                     summary=_summary_on_record(entry),
-                    status=str(story_status(entry)),
+                    status=str(status),
+                    status_word=status.word,
                 ))
         if keep_order:
             self._keep_order_of(previous_rows)
@@ -835,6 +1179,7 @@ class LibraryPanel(wx.Panel):
             return
         self._sort_attr, self._sort_desc = _SORT_CHOICES[i][1]
         self._resort()
+        self.remember_view()
 
     def _on_col_click(self, event: wx.Event) -> None:
         col = event.GetColumn()
@@ -855,6 +1200,7 @@ class LibraryPanel(wx.Panel):
                 self.sort_ctrl.SetSelection(i)
                 break
         self._resort()
+        self.remember_view()
 
     def _configured_adult_root(self) -> Optional[Path]:
         raw = (self._prefs.get(_prefs.KEY_LIBRARY_ADULT_PATH, "") or "").strip()
@@ -865,12 +1211,22 @@ class LibraryPanel(wx.Panel):
         except OSError:
             return None
 
+    def _story_filter(self) -> StoryFilter:
+        """What the Story status, Updated and Length filters let through today."""
+        return StoryFilter.from_choices(
+            self.status_filter_ctrl.GetSelection(),
+            self.updated_filter_ctrl.GetSelection(),
+            self.length_filter_ctrl.GetSelection(),
+            date.today(),
+        )
+
     def _apply_filter(self) -> None:
         query = (self.search_ctrl.GetValue() or "").strip().lower()
         show_adult = self.adult_chk.GetValue()
+        story_filter = self._story_filter()
 
-        def matches(row: _Row) -> bool:
-            if row.is_adult and not show_adult:
+        def matches_all_but_adult(row: _Row) -> bool:
+            if not story_filter.passes(row):
                 return False
             if not query:
                 return True
@@ -880,8 +1236,19 @@ class LibraryPanel(wx.Panel):
                 or query in row.fandom.lower()
             )
 
+        def matches(row: _Row) -> bool:
+            if row.is_adult and not show_adult:
+                return False
+            return matches_all_but_adult(row)
+
         self._adult_hidden = sum(
             1 for r in self._rows if r.is_adult and not show_adult
+        )
+        # The adult stories that ticking Show adult would bring into the
+        # list as it is searched and filtered now.
+        self._adult_that_would_match = sum(
+            1 for r in self._rows
+            if r.is_adult and not show_adult and matches_all_but_adult(r)
         )
         # What the list shows right now, and which row the user is on,
         # captured before either changes.
@@ -889,7 +1256,7 @@ class LibraryPanel(wx.Panel):
         previous_index = self.list_ctrl.GetFirstSelected()
         on_a_row = 0 <= previous_index < len(previous)
         keep = self._story_key(previous[previous_index]) if on_a_row else None
-        filter_now = (query, show_adult)
+        filter_now = (query, show_adult, story_filter)
         filter_changed = filter_now != self._last_filter
         self._last_filter = filter_now
         visible = [r for r in self._rows if matches(r)]
@@ -924,7 +1291,7 @@ class LibraryPanel(wx.Panel):
                     "on the Library menu, or add a story with File > Add Story."
                 )
             else:
-                self._set_details("No stories match the current filter.")
+                self._set_details(self._nothing_matches_text())
 
     @staticmethod
     def _cells(row: _Row) -> tuple[str, ...]:
@@ -1001,10 +1368,53 @@ class LibraryPanel(wx.Panel):
             self.list_ctrl.Focus(target)
         self._describe(self._visible[target])
 
+    def _nothing_matches_text(self) -> str:
+        """What the Details box says when the library has stories and the
+        search and filters leave none of them: which of those is narrowing
+        the list, and how many adult stories Show adult would bring in,
+        when it would bring in any."""
+        narrowing = []
+        if (self.search_ctrl.GetValue() or "").strip():
+            narrowing.append("the search")
+        for name, ctrl in (
+            ("Story status", self.status_filter_ctrl),
+            ("Updated", self.updated_filter_ctrl),
+            ("Length", self.length_filter_ctrl),
+        ):
+            if ctrl.GetSelection() > 0:
+                narrowing.append(f"the {name} filter")
+
+        if narrowing:
+            text = f"No stories match {_and_list(narrowing)}."
+        else:
+            text = "No stories match the current filter."
+        adult = self._adult_that_would_match
+        if adult:
+            text += f" {adult} adult stor{'y' if adult == 1 else 'ies'} would, with Show adult ticked."
+        return text
+
+    def _filters_on(self) -> list[str]:
+        """The filters that are narrowing the list, in words, for the
+        line under it ("complete", "updated in the last month")."""
+        described = []
+        status_position = _position_of_selection(self.status_filter_ctrl, _STATUS_FILTERS)
+        if status_position > 0:
+            described.append(_STATUS_FILTERS[status_position][1].lower())
+        updated_position = _position_of_selection(self.updated_filter_ctrl, _UPDATED_FILTERS)
+        if updated_position > 0:
+            described.append("updated " + _UPDATED_FILTERS[updated_position][1].lower())
+        length_position = _position_of_selection(self.length_filter_ctrl, _LENGTH_FILTERS)
+        if length_position > 0:
+            described.append(_LENGTH_FILTERS[length_position][1].lower())
+        return described
+
     def _update_count(self) -> None:
         total = len(self._rows)
         shown = len(self._visible)
         msg = f"Showing {shown} of {total} stor{'y' if total == 1 else 'ies'}"
+        filters_on = self._filters_on()
+        if filters_on:
+            msg += f", only {', '.join(filters_on)}"
         if self._adult_hidden:
             msg += f" ({self._adult_hidden} adult hidden — tick Show adult to include)"
         self.count_ctrl.SetLabel(msg)
@@ -2101,6 +2511,11 @@ class LibraryPanel(wx.Panel):
 
     def _on_toggle_adult(self, event: wx.Event) -> None:
         self._apply_filter()
+        self.remember_view()
+
+    def _on_filter_choice(self, event: wx.Event) -> None:
+        self._apply_filter()
+        self.remember_view()
 
     # ── For Find in stories, which follows this list ─────────────
 
@@ -2114,6 +2529,7 @@ class LibraryPanel(wx.Panel):
             return
         self.adult_chk.SetValue(show)
         self._apply_filter()
+        self.remember_view()
 
     def lists_as_adult(self, root: str, url: str) -> Optional[bool]:
         """Whether the list counts the story at ``url`` in the library ``root`` (library-index.json's name for its folder) as adult, as it has the library now; None when it doesn't list it."""
