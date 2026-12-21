@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.28.1 — 2026-12-21
+
+**Removing author's notes shows how far it has got**
+
+* When you remove author's notes from a book, it now says as it starts that
+  the AI checks every chapter and can take a few minutes, and the status
+  pane shows which chapter it is on while it runs. Before, the only sign of
+  life was a line under the list that a screen reader doesn't read out, so a
+  long book looked as though it had frozen on the AI connection test when it
+  was really working away.
+
 ## 2.28.0 — 2026-12-21
 
 **Remove author's notes from a book you already have**

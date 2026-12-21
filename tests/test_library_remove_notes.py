@@ -125,3 +125,35 @@ def test_note_removal_progress_names_the_chapter(library):
     assert library.panel.count_ctrl.GetLabel() == (
         "Removing author's notes from Charlie: saving..."
     )
+
+
+def test_removal_says_it_has_started_and_is_a_long_job(library, monkeypatch):
+    """A screen-reader user hears nothing while the AI grinds through the
+    chapters, so without this the start reads as a freeze."""
+    from ficary.library import note_removal
+
+    _with_a_model(monkeypatch)
+    monkeypatch.setattr(
+        note_removal, "threading", SimpleNamespace(Thread=_ThreadsNotStarted()),
+    )
+    library.answers["rewrite the file"] = wx.YES
+
+    library.panel._note_removal.start(library.row("Charlie"))
+
+    assert any("can take a few minutes" in said for said in library.replied)
+    assert any("Removing author's notes from Charlie" in line for line in library.logged)
+
+
+def test_progress_reaches_the_status_pane_now_and_then_not_every_chapter(library):
+    flow = library.panel._note_removal
+    for chapter in (1, 2, 3, 25):
+        flow._progress(chapter, 60, "Charlie")
+    flow._progress(None, 60, "Charlie")  # the saving phase
+
+    pane = [line for line in library.logged if "Charlie" in line]
+    assert any("checking chapter 1 of 60" in line for line in pane)
+    assert any("checking chapter 25 of 60" in line for line in pane)
+    assert any("saving" in line for line in pane)
+    # The in-between chapters tick the line under the list, not the pane.
+    assert not any("checking chapter 2 of 60" in line for line in pane)
+    assert not any("checking chapter 3 of 60" in line for line in pane)

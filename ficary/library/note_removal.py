@@ -15,6 +15,12 @@ from typing import Optional
 import wx
 
 
+# How often a "checking chapter N of M" line goes to the status pane. The
+# line under the list updates every chapter; the pane gets one now and then
+# so a long book (Ring Maker is 150+ chapters) doesn't bury the pane.
+_PANE_LINE_EVERY = 25
+
+
 class NoteRemovalFlow:
     """Drives "Remove Author's Notes with AI" for one library story at a
     time. The panel holds a single instance, forwards the menu action to
@@ -91,7 +97,15 @@ class NoteRemovalFlow:
         self._running = True
         panel = self._panel
         title = row.title
-        panel.count_ctrl.SetLabel(f"Removing author's notes from {title}...")
+        # Say it has started and that it's a long job, so the quiet while the
+        # AI works its way through the chapters doesn't read as a freeze.
+        starting = f"Removing author's notes from {title}..."
+        panel.count_ctrl.SetLabel(starting)
+        self._log(starting)
+        self._speak_now(
+            f"Removing author's notes from {title}. The AI checks every "
+            f"chapter, which can take a few minutes."
+        )
 
         def on_progress(current: Optional[int], total: int) -> None:
             wx.CallAfter(self._progress, current, total, title)
@@ -115,14 +129,32 @@ class NoteRemovalFlow:
         if not panel:  # window gone
             return
         if current is None:
-            panel.count_ctrl.SetLabel(
-                f"Removing author's notes from {title}: saving..."
-            )
-        else:
-            panel.count_ctrl.SetLabel(
-                f"Removing author's notes from {title}: checking chapter "
-                f"{current} of {total}..."
-            )
+            line = f"Removing author's notes from {title}: saving..."
+            panel.count_ctrl.SetLabel(line)
+            self._log(line)
+            return
+        line = (
+            f"Removing author's notes from {title}: checking chapter "
+            f"{current} of {total}..."
+        )
+        panel.count_ctrl.SetLabel(line)
+        # The line under the list ticks every chapter; the status pane gets one
+        # at the start and every so often after, so it shows the job is alive
+        # without a line per chapter.
+        if current == 1 or current % _PANE_LINE_EVERY == 0:
+            self._log(line)
+
+    def _log(self, line: str) -> None:
+        write = getattr(self._panel._main, "_log", None)
+        if callable(write):
+            write(line)
+
+    def _speak_now(self, text: str) -> None:
+        """Say ``text`` through the screen reader now: it answers the command
+        just given, so it is said whatever the finished-jobs setting is."""
+        say = getattr(self._panel._main, "_announce_now", None)
+        if callable(say):
+            say(text)
 
     def _done(self, result, error: Optional[str], title: str = "") -> None:
         from .browser import BOX_TITLE
