@@ -344,6 +344,7 @@ def test_a_storys_menu_holds_what_can_be_done_to_it_in_order(library):
         "Check for &Updates",
         "Update with Fres&h Copy",
         "Re-&export...",
+        "Remove Author's Notes with A&I...",
         None,
         "Open Containing &Folder",
         "Open in Default Progra&m\tShift+Enter",

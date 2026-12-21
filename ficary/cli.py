@@ -95,112 +95,30 @@ def _tts_providers_from_args(args: argparse.Namespace) -> list[str] | None:
     return out or None
 
 
-def _llm_config_from_args(args: argparse.Namespace) -> dict | None:
-    """Build the kwargs dict that ``generate_audiobook`` forwards to the
-    LLM attribution backend, or None if --attribution != llm.
+def _llm_config_from_prefs_and_args(args: argparse.Namespace) -> dict:
+    """The AI settings dict, built from saved preferences with the
+    ``--llm-*`` flags overriding. Shared by the two gated callers below
+    and resolved in one place, :func:`ficary.llm_settings.config_from_prefs`,
+    so the command line, the GUI and the note remover all agree."""
+    from . import prefs as _prefs_mod
+    from .llm_settings import config_from_prefs
 
-    Resolution order: explicit --llm-* flag > matching env var > GUI
-    pref (read via ``prefs.Prefs``) > sensible default. The provider
-    determines which env var supplies the key when --llm-api-key is
-    omitted (``OPENAI_API_KEY`` / ``ANTHROPIC_API_KEY`` /
-    ``OPENROUTER_API_KEY`` for the openai-compatible bucket)."""
+    return config_from_prefs(
+        _prefs_mod.Prefs(),
+        provider=getattr(args, "llm_provider", None),
+        model=getattr(args, "llm_model", None),
+        endpoint=getattr(args, "llm_endpoint", None),
+        api_key=getattr(args, "llm_api_key", None),
+        timeout_s=getattr(args, "llm_timeout_s", None),
+    )
+
+
+def _llm_config_from_args(args: argparse.Namespace) -> dict | None:
+    """The kwargs dict ``generate_audiobook`` forwards to the LLM
+    attribution backend, or None when --attribution != llm."""
     if getattr(args, "attribution", None) != "llm":
         return None
-
-    from . import prefs as _prefs_mod
-
-    cli_prefs = _prefs_mod.Prefs()
-
-    provider = (
-        getattr(args, "llm_provider", None)
-        or cli_prefs.get(_prefs_mod.KEY_LLM_PROVIDER)
-        or "ollama"
-    )
-    model = (
-        getattr(args, "llm_model", None)
-        or cli_prefs.get(_prefs_mod.KEY_LLM_MODEL)
-        or ""
-    )
-    endpoint = (
-        getattr(args, "llm_endpoint", None)
-        or cli_prefs.get(_prefs_mod.KEY_LLM_ENDPOINT)
-        or ""
-    )
-
-    api_key = getattr(args, "llm_api_key", None) or ""
-    if not api_key:
-        env_for_provider = {
-            "openai": "OPENAI_API_KEY",
-            "anthropic": "ANTHROPIC_API_KEY",
-            "openai-compatible": "OPENROUTER_API_KEY",
-        }
-        env_var = env_for_provider.get(provider)
-        if env_var:
-            api_key = os.environ.get(env_var, "")
-    if not api_key:
-        api_key = cli_prefs.get(_prefs_mod.KEY_LLM_API_KEY) or ""
-    if provider == "claude-code":
-        model, endpoint, api_key = _claude_code_settings(args, cli_prefs, _prefs_mod)
-
-    config = {
-        "provider": provider,
-        "model": model,
-        "api_key": api_key,
-        "endpoint": endpoint,
-    }
-    timeout_s = _resolve_llm_timeout(args, cli_prefs, _prefs_mod)
-    if timeout_s > 0:
-        config["request_timeout_s"] = timeout_s
-    return config
-
-
-def _claude_code_settings(args, cli_prefs, _prefs_mod) -> tuple[str, str, str]:
-    """Model, program location and key for the Claude Code provider.
-
-    The saved model, endpoint and key belong to whichever provider the
-    AI settings window last saved. Read for Claude Code regardless,
-    they handed it "llama3.1:8b" as its model and an Ollama address as
-    its program. So they are used only when Claude Code is that
-    provider; otherwise what the window keeps for Claude Code is used,
-    and with no model anywhere, the one a new setup starts with. There
-    is never a key: Claude Code uses the plan it is signed in to.
-    """
-    from .claude_code import DEFAULT_MODEL
-
-    saved_provider = (cli_prefs.get(_prefs_mod.KEY_LLM_PROVIDER) or "").strip()
-    if saved_provider == "claude-code":
-        saved_model = cli_prefs.get(_prefs_mod.KEY_LLM_MODEL) or ""
-        saved_endpoint = cli_prefs.get(_prefs_mod.KEY_LLM_ENDPOINT) or ""
-    else:
-        model_key, _key_key, endpoint_key = _prefs_mod.llm_provider_pref_keys(
-            "claude-code"
-        )
-        saved_model = cli_prefs.get(model_key) or ""
-        saved_endpoint = cli_prefs.get(endpoint_key) or ""
-    model = getattr(args, "llm_model", None) or saved_model or DEFAULT_MODEL
-    endpoint = getattr(args, "llm_endpoint", None) or saved_endpoint
-    return model, endpoint, ""
-
-
-def _resolve_llm_timeout(args, cli_prefs, _prefs_mod) -> int:
-    """Resolve the per-request LLM timeout in seconds. Priority:
-    ``--llm-timeout-s`` CLI flag → saved GUI pref → 0 (which signals
-    attribution.py to fall back to ``FICARY_LLM_TIMEOUT_S`` then the
-    300s built-in default). Never raises on bad input — non-positive
-    or non-numeric values fall through as 0."""
-    raw = getattr(args, "llm_timeout_s", None)
-    if raw is not None:
-        try:
-            value = int(raw)
-        except (TypeError, ValueError):
-            value = 0
-        if value > 0:
-            return value
-    try:
-        pref = int(cli_prefs.get(_prefs_mod.KEY_LLM_REQUEST_TIMEOUT_S) or 0)
-    except (TypeError, ValueError):
-        pref = 0
-    return pref if pref > 0 else 0
+    return _llm_config_from_prefs_and_args(args)
 
 
 def _auto_index_exported(path) -> None:
@@ -245,52 +163,7 @@ def _llm_strip_notes_config(args: argparse.Namespace) -> dict | None:
     """
     if not getattr(args, "llm_strip_notes", False):
         return None
-
-    from . import prefs as _prefs_mod
-
-    cli_prefs = _prefs_mod.Prefs()
-
-    provider = (
-        getattr(args, "llm_provider", None)
-        or cli_prefs.get(_prefs_mod.KEY_LLM_PROVIDER)
-        or "ollama"
-    )
-    model = (
-        getattr(args, "llm_model", None)
-        or cli_prefs.get(_prefs_mod.KEY_LLM_MODEL)
-        or ""
-    )
-    endpoint = (
-        getattr(args, "llm_endpoint", None)
-        or cli_prefs.get(_prefs_mod.KEY_LLM_ENDPOINT)
-        or ""
-    )
-
-    api_key = getattr(args, "llm_api_key", None) or ""
-    if not api_key:
-        env_for_provider = {
-            "openai": "OPENAI_API_KEY",
-            "anthropic": "ANTHROPIC_API_KEY",
-            "openai-compatible": "OPENROUTER_API_KEY",
-        }
-        env_var = env_for_provider.get(provider)
-        if env_var:
-            api_key = os.environ.get(env_var, "")
-    if not api_key:
-        api_key = cli_prefs.get(_prefs_mod.KEY_LLM_API_KEY) or ""
-    if provider == "claude-code":
-        model, endpoint, api_key = _claude_code_settings(args, cli_prefs, _prefs_mod)
-
-    config = {
-        "provider": provider,
-        "model": model,
-        "api_key": api_key,
-        "endpoint": endpoint,
-    }
-    timeout_s = _resolve_llm_timeout(args, cli_prefs, _prefs_mod)
-    if timeout_s > 0:
-        config["request_timeout_s"] = timeout_s
-    return config
+    return _llm_config_from_prefs_and_args(args)
 
 
 def _scrape_author_stories(
@@ -2243,6 +2116,83 @@ def _handle_search(args: argparse.Namespace) -> None:
         picked = results[picked_n - 1]
         ok = _download_picked_result(picked, args)
         sys.exit(0 if ok else 1)
+
+
+def _handle_saved_file_commands(args: argparse.Namespace) -> bool:
+    """Run a command that works on books already in the library, if one was
+    asked for. Returns True when it handled one, so ``main`` can stop."""
+    if args.update_all:
+        _handle_update_all(args)
+        return True
+    if args.remove_notes:
+        _handle_remove_notes(args)
+        return True
+    return False
+
+
+def _handle_remove_notes(args: argparse.Namespace) -> None:
+    """Remove author's notes, with the AI, from each already-saved book
+    named by --remove-notes, writing it back in place. Exits non-zero if
+    any file could not be done."""
+    from . import note_strip
+    from .llm_settings import has_model
+    from .updater import ChaptersNotReadableError
+
+    llm_config = _llm_config_from_prefs_and_args(args)
+    if not has_model(llm_config):
+        print(
+            "Error: no AI model is set. Choose a provider and model in the "
+            "app's AI settings, or pass --llm-provider and --llm-model.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    make_backup = not args.no_backup
+    on_a_terminal = sys.stdout.isatty()
+    failures = 0
+
+    def note_progress(current, total):
+        # A live, overwriting line on a terminal; nothing in a log or pipe,
+        # where a line per chapter would be noise.
+        if current is not None and on_a_terminal:
+            print(f"\r  checking chapter {current} of {total}...", end="", flush=True)
+
+    for name in args.remove_notes:
+        path = Path(name)
+        if not path.is_file():
+            print(f"Error: {path} is not a file.", file=sys.stderr)
+            failures += 1
+            continue
+        print(
+            f"Removing author's notes from {path.name} via "
+            f"{llm_config['provider']}/{llm_config['model']}..."
+        )
+        try:
+            result = note_strip.remove_notes_from_file(
+                path, llm_config=llm_config, make_backup=make_backup,
+                note_progress=note_progress,
+            )
+        except (note_strip.NoteRemovalError, ChaptersNotReadableError) as exc:
+            if on_a_terminal:
+                print()
+            print(f"  Skipped: {exc}", file=sys.stderr)
+            failures += 1
+            continue
+        except Exception as exc:  # any read / write failure
+            if on_a_terminal:
+                print()
+            print(f"  Failed: {exc or type(exc).__name__}", file=sys.stderr)
+            failures += 1
+            continue
+        if on_a_terminal:
+            print()
+        if result.summary:
+            print(f"  {result.summary}")
+        if result.backup is not None:
+            print(f"  Original kept as {result.backup.name}.")
+        print(f"  Saved {path.name}.")
+
+    sys.exit(1 if failures else 0)
 
 
 def _handle_update_all(args: argparse.Namespace) -> None:
@@ -4666,6 +4616,39 @@ def _package_version() -> str:
     return __version__
 
 
+def _add_saved_file_arguments(parser: argparse.ArgumentParser) -> None:
+    """Flags that act on books already in the library: update every file in a
+    folder, and remove author's notes from saved books after the fact."""
+    parser.add_argument(
+        "-U",
+        "--update-all",
+        metavar="DIR",
+        help=(
+            "Update every .epub/.html/.txt in DIR. Uses a cheap chapter-count "
+            "probe per story so unchanged fics cost one HTTP request."
+        ),
+    )
+    parser.add_argument(
+        "--remove-notes",
+        metavar="FILE",
+        nargs="+",
+        help=(
+            "Remove author's notes from one or more already-saved .epub/.html "
+            "books with the AI, writing each one back in place. Reads the book "
+            "off disk — no re-download — runs the configured AI over every "
+            "chapter, and keeps the original beside it as a .bak (the first "
+            "time; a later run won't overwrite that backup). Uses the AI "
+            "provider/model from your settings or the --llm-* flags; needs a "
+            "model set. Plain text can't be read back, so it is skipped."
+        ),
+    )
+    parser.add_argument(
+        "--no-backup",
+        action="store_true",
+        help="With --remove-notes: don't keep a .bak of the original.",
+    )
+
+
 def _build_parser() -> argparse.ArgumentParser:
     """Build the argparse parser for the CLI.
 
@@ -4759,15 +4742,7 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="FILE",
         help="Update an existing file — reads source URL, downloads new chapters",
     )
-    parser.add_argument(
-        "-U",
-        "--update-all",
-        metavar="DIR",
-        help=(
-            "Update every .epub/.html/.txt in DIR. Uses a cheap chapter-count "
-            "probe per story so unchanged fics cost one HTTP request."
-        ),
-    )
+    _add_saved_file_arguments(parser)
     parser.add_argument(
         "--scan-library",
         metavar="DIR",
@@ -7123,8 +7098,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.discard_bad_index:
         _handle_discard_bad_index()
         return
-    if args.update_all:
-        _handle_update_all(args)
+    if _handle_saved_file_commands(args):
         return
     if args.watch:
         _handle_watch(args)

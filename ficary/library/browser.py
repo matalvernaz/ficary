@@ -69,6 +69,7 @@ from .. import prefs as _prefs
 from ..gui_help import is_own_destroy, set_help
 from ..author_favourites import site_of
 from ..reader.source import READER_SUFFIXES
+from .note_removal import NoteRemovalFlow
 from .scanner import IMPORT_EXISTING_FOLDER, LIBRARY_FOLDER_MENU_PATH
 from .story_status import ABANDONED, COMPLETE, IN_PROGRESS
 
@@ -685,6 +686,7 @@ class LibraryPanel(wx.Panel):
         # thread, and a story's menu can ask for another while the
         # buttons that used to be the only way in are greyed.
         self._reexport_running = False
+        self._note_removal = NoteRemovalFlow(self)
         self._rescan_running = False
         # A story's menu is open. A second request while it is cannot
         # open another on top of it.
@@ -1698,6 +1700,14 @@ class LibraryPanel(wx.Panel):
                 "reexport", "Re-&export...", self._reexport_story,
                 unavailable=still_exporting,
             ))
+            # Same formats as re-export: a book whose chapters can be read
+            # back. Removing author's notes after the fact reads them,
+            # runs the AI over them, and writes the book again in place.
+            actions.append(StoryAction(
+                "strip_notes", "Remove Author's Notes with A&I...",
+                self._note_removal.start,
+                unavailable=self._note_removal.busy_message(),
+            ))
         actions.append(None)
         actions.append(StoryAction("open_folder", "Open Containing &Folder", self._open_story_folder))
         actions.append(StoryAction("open_default", "Open in Default Progra&m\tShift+Enter", self._open_story_in_default_program))
@@ -2614,23 +2624,8 @@ def _reexport_file(path: Path, fmt: str, out_dir: str) -> str:
     """Reconstruct a Story from a downloaded file and re-export it as
     ``fmt``. Returns the written path. Runs off the UI thread."""
     from ..exporters import EXPORTERS
-    from ..models import Story
-    from ..updater import extract_metadata, read_chapters
+    from ..file_story import load_story_from_file
 
-    chapters = read_chapters(path)  # raises for TXT / unsupported
-    md = extract_metadata(path)
-    story = Story(
-        id=0,
-        title=md.title or path.stem,
-        author=md.author or "Unknown Author",
-        summary=md.summary or "",
-        url=md.source_url or "",
-        chapters=chapters,
-        metadata={
-            "rating": md.rating,
-            "status": md.status,
-            "fandoms": list(md.fandoms),
-        },
-    )
+    story = load_story_from_file(path)  # raises for TXT / unsupported
     exporter = EXPORTERS[fmt]
     return str(exporter(story, out_dir))

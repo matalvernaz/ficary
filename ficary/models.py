@@ -15,6 +15,12 @@ class Chapter:
     # previous run already stripped — and it can't even do that from
     # cache, since the cache is keyed on the pre-strip paragraph text.
     from_existing_file: bool = False
+    # Set only when removing author's notes from a book already on disk
+    # (ficary.note_strip). It turns the LLM author's-note pass back on for
+    # a chapter read back from an export, which from_existing_file above
+    # otherwise skips. It does not turn the position-based passes back on:
+    # those have already run on a saved chapter and repeat badly.
+    recheck_notes: bool = False
     # The site's own id for the chapter, where it has one that stays put
     # (Royal Road's chapter number in its address, for one). Written into
     # the book, so an update can tell which of the site's chapters the

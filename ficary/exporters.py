@@ -532,20 +532,28 @@ def _note_check_config_for(note_check, chapter) -> dict | None:
     """The LLM config to check ``chapter`` with, or None to leave the
     LLM out of this chapter.
 
-    Chapters read back off disk are never checked. An update merges
-    the existing file's chapters with the newly fetched ones and
-    re-exports the lot, so without this every old chapter is
-    classified again on every update. The disk cache can't absorb
-    that: it keys on the chapter's pre-strip paragraph text, and a
-    chapter read back from an export is post-strip, so the key never
-    matches. The regex pass still runs, which is what strips notes out
-    of a foreign (FanFicFare / FicHub) file's chapters on first update.
+    Chapters read back off disk are normally never checked. An update
+    merges the existing file's chapters with the newly fetched ones and
+    re-exports the lot, so without this every old chapter is classified
+    again on every update. The disk cache can't absorb that during an
+    update: a chapter read back from an export is post-strip, so its key
+    never matches the fresh download's. The regex pass still runs, which
+    is what strips notes out of a foreign (FanFicFare / FicHub) file's
+    chapters on first update.
+
+    A chapter whose ``recheck_notes`` is set overrides that: it is the one
+    job that means to check saved chapters, removing author's notes from a
+    book already on disk (:func:`ficary.note_strip.remove_notes_from_file`).
+    There every chapter comes off disk, so skipping them would check
+    nothing.
 
     Once the check has been stopped for this book, every later chapter
     goes without it and is counted, so the closing line can say how
     many did.
     """
-    if getattr(chapter, "from_existing_file", False):
+    if getattr(chapter, "from_existing_file", False) and not getattr(
+        chapter, "recheck_notes", False
+    ):
         return None
     if note_check.requested and note_check.stopped:
         note_check.chapter_skipped()

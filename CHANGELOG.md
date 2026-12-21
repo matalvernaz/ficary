@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.28.0 — 2026-12-21
+
+**Remove author's notes from a book you already have**
+
+* A story's menu in the library has a new "Remove Author's Notes with
+  AI..." next to Re-export. It reads the book back off the disk, has the
+  AI read every chapter and take the author's notes out, and writes the
+  book again in its place. The story is not downloaded again, so it works
+  the same whether or not its site still has it. It needs a provider and
+  model set in AI settings; without one the item says so and does
+  nothing. It asks first, since it sends every chapter to the AI and, on
+  a paid provider, costs money.
+* The original is copied to a .bak file beside it before the book is
+  overwritten, so nothing is lost if the AI gets something wrong. A .bak
+  already there from an earlier run is the real original and is left
+  alone. Only EPUB and web-page (HTML) books can be done this way, not
+  plain text.
+* On the command line, --remove-notes takes one or more saved books and
+  does the same to each, in place: --remove-notes "Ring Maker.epub". It
+  uses the app's AI settings, or --llm-provider and --llm-model to
+  override them, and --no-backup leaves out the .bak copy.
+
 ## 2.27.0 — 2026-12-19
 
 **Updates check The Mousepad's stories again**
