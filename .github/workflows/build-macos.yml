@@ -51,22 +51,24 @@ jobs:
 
   build:
     needs: [test, ffmpeg-source]
-    # Our own Mac, because GitHub often has none to give ("The job was
-    # not acquired by Runner of type hosted"). It is Apple Silicon, so
-    # this produces an arm64 binary. If the Mac is off, the job waits
-    # for it, for up to a day.
-    # That Mac takes only pushed tags and runs started by hand. It stops
-    # anything else before the first step, a pull request above all, so
-    # do not add a trigger here for one.
-    runs-on: [self-hosted, macOS, ARM64]
+    # Apple Silicon, so this produces an arm64 binary.
+    # GitHub often has no Mac to give ("The job was not acquired by
+    # Runner of type hosted"). When none has taken this job after 11
+    # minutes, build-backup cancels it and builds on our own Mac. The run
+    # then ends as "cancelled", though everything in it worked.
+    runs-on: macos-26
     timeout-minutes: 60
-    steps:
+    concurrency: &one_mac_build
+      group: mac-build-${{ github.run_id }}
+      cancel-in-progress: true
+    steps: &build_steps
       - uses: actions/checkout@v7
 
       # uv and not setup-python, which installs Python with sudo, and our
       # own Mac does not give it that. uv keeps its Python in the runner's
-      # own folder. "Seeded" means the environment comes with pip, which
-      # the steps below call.
+      # own folder. GitHub's Mac uses it too, so the download is the same
+      # whichever Mac built it. "Seeded" means the environment comes with
+      # pip, which the steps below call.
       - uses: astral-sh/setup-uv@v10.4.2
         env:
           UV_PYTHON_PREFERENCE: only-managed
@@ -363,3 +365,31 @@ jobs:
         with:
           files: dist/ficary-macos-arm64.zip
           fail_on_unmatched_files: true
+
+  wait-for-mac:
+    # Waits for the same jobs as the build. When a test fails, both are
+    # skipped, and the backup with them.
+    needs: [test, ffmpeg-source]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      found: ${{ steps.wait.outputs.found }}
+    steps:
+      - uses: matalvernaz/quality-gate/wait-for-runner@v1
+        id: wait
+        with:
+          job: build
+
+  build-backup:
+    # Our own Mac, also Apple Silicon. If it is off, the job waits for
+    # it, for up to a day.
+    # That Mac takes only pushed tags and runs started by hand. It stops
+    # anything else before the first step, a pull request above all, so
+    # do not add a trigger here for one.
+    needs: wait-for-mac
+    if: ${{ needs.wait-for-mac.outputs.found == 'false' }}
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 60
+    concurrency: *one_mac_build
+    steps: *build_steps

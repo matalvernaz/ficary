@@ -22,11 +22,14 @@ BUILDS = {
 
 
 def steps_of(workflow: str) -> list[dict]:
-    """The steps of the job in ``workflow`` that builds the program (the other packs ffmpeg's source)."""
+    """The steps of the job in ``workflow`` that builds the program (another packs ffmpeg's source). The Mac has two such jobs, one for each Mac it can build on, and they share one list of steps."""
     yaml = pytest.importorskip("yaml")
     data = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))
-    [steps] = [job["steps"] for job in data["jobs"].values() if any("pyinstaller --onedir" in step.get("run", "") for step in job.get("steps", []))]
-    return steps
+    builds = [job["steps"] for job in data["jobs"].values() if any("pyinstaller --onedir" in step.get("run", "") for step in job.get("steps", []))]
+    assert builds, f"{workflow} has no job that builds the program"
+    # A YAML alias is read back as the same object, so a second list written out by hand fails here.
+    assert all(steps is builds[0] for steps in builds), f"{workflow} has two copies of the build steps"
+    return builds[0]
 
 
 def place_of(steps: list[dict], name: str) -> int:

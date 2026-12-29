@@ -189,6 +189,19 @@ def test_release_builds_gate_on_the_test_workflow():
         assert data["jobs"]["test"]["uses"].endswith("tests.yml")
 
 
+def test_the_backup_mac_does_not_build_when_the_tests_failed():
+    """The backup builds when the job that waits for GitHub's Mac says there is none. That job has to be skipped along with the build, or a failed test would leave it waiting for a build that never comes."""
+    import yaml
+    from pathlib import Path
+
+    workflow = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "build-macos.yml"
+    jobs = yaml.safe_load(workflow.read_text())["jobs"]
+    assert jobs["wait-for-mac"]["needs"] == jobs["build"]["needs"]
+    assert jobs["build-backup"]["needs"] == "wait-for-mac"
+    # A status function such as always() would run it after a skipped or failed job.
+    assert jobs["build-backup"]["if"] == "${{ needs.wait-for-mac.outputs.found == 'false' }}"
+
+
 def test_only_a_version_tag_moves_the_docker_latest_tag():
     """Whatever follows ``latest`` (Watchtower, for one) deploys it, so only a release may move it."""
     import yaml
