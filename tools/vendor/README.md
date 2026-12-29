@@ -153,7 +153,7 @@ version and made an MP3. On Ubuntu 24.04 (glibc 2.39) and Debian 13
 ### Mac: `macos-arm64/ffmpeg` and `macos-arm64/ffprobe`
 
 - Built by: `.github/workflows/build-ffmpeg.yml` (run 47271113496) on
-  macos-26, the machine the Mac download is built on (macOS 26.7.2),
+  macos-26, a GitHub machine (macOS 26.7.2),
   with Xcode 26.6 (17F113), Apple clang 21.0.0 (clang-2100.1.1.101)
   and the macOS 26.5 SDK, for Apple Silicon and macOS 11 and later.
   They ask for nothing but the system's own library

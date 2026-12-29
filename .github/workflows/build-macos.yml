@@ -51,18 +51,31 @@ jobs:
 
   build:
     needs: [test, ffmpeg-source]
-    # macos-latest is arm64 (Apple Silicon) as of the mid-2024
-    # runner swap. Produces an arm64 binary; Rosetta 2 lets Intel
-    # Macs run it but a native Intel build would need macos-13.
-    runs-on: macos-26
+    # Our own Mac, because GitHub often has none to give ("The job was
+    # not acquired by Runner of type hosted"). It is Apple Silicon, so
+    # this produces an arm64 binary. If the Mac is off, the job waits
+    # for it, for up to a day.
+    # That Mac takes only pushed tags and runs started by hand. It stops
+    # anything else before the first step, a pull request above all, so
+    # do not add a trigger here for one.
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v7
+      # uv and not setup-python, which installs Python with sudo, and our
+      # own Mac does not give it that. uv keeps its Python in the runner's
+      # own folder. "Seeded" means the environment comes with pip, which
+      # the steps below call.
+      - uses: astral-sh/setup-uv@v10.4.2
+        env:
+          UV_PYTHON_PREFERENCE: only-managed
+          UV_VENV_SEED: "1"
         with:
           # Keep in sync with neural_env.PYTHON_EMBED_VERSION (ABI match
           # for optional-feature wheels installed into deps/).
           python-version: "3.12"
+          activate-environment: true
 
       # ffmpeg and ffprobe are vendored at tools/vendor/macos-arm64/. They
       # are built from ffmpeg's own source by build-ffmpeg.yml with only
@@ -275,7 +288,7 @@ jobs:
         # compare a language file with. A file with one string translated
         # is checked with the bundle's own program, from outside the
         # bundle, and the bundle is held to have nothing new in it after.
-        # A Mac runner has a screen, so the windows are built for the
+        # The Mac has a screen, so the windows are built for the
         # Alt letters too.
         timeout-minutes: 5
         run: |
