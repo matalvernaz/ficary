@@ -74,9 +74,9 @@ from .exporters import (
     _NoteCheckWhereabouts,
     _is_part_marker_divider,
     _story_ornament_tokens,
-    _structural_notes_for,
     strip_note_paragraphs,
 )
+from .note_sections import NoteRules, note_rules_for_book
 
 logger = logging.getLogger(__name__)
 
@@ -2095,12 +2095,11 @@ def _llm_note_check_failed(exc, note_check, chapter_label: str, text: str) -> st
 def _html_to_audiobook_text(html, strip_notes=False, hr_as_stars=False,
                             chapter_notes="keep",
                             ornament_tokens=frozenset(),
-                            structural_notes=True):
+                            note_rules=NoteRules()):
     """HTML → plain text tuned for TTS, gated on the user-facing flags.
 
-    ``structural_notes`` False keeps note stripping to labelled
-    paragraphs, for a chapter read back from a saved file (see
-    ``exporters._structural_notes_for``).
+    ``note_rules`` is what note stripping may do in this chapter (see
+    ``note_sections.note_rules_for_book``).
 
     When ``strip_notes`` is set, paragraph-level author's notes are
     removed before synthesis. When ``hr_as_stars`` is set, every scene
@@ -2125,7 +2124,9 @@ def _html_to_audiobook_text(html, strip_notes=False, hr_as_stars=False,
     if chapter_notes == "omit":
         cleaned = _apply_chapter_notes_mode(cleaned, "omit")
     if strip_notes:
-        cleaned = strip_note_paragraphs(cleaned, structural=structural_notes)
+        cleaned = strip_note_paragraphs(
+            cleaned, note_rules.structural, note_rules.signs, note_rules.recheck,
+        )
     soup = BeautifulSoup(cleaned, "html.parser")
 
     for br in soup.find_all("br"):
@@ -3327,9 +3328,8 @@ def detect_voices(story, map_path=None, strip_notes=False, hr_as_stars=False,
     """
     mapper = VoiceMapper(map_path)
 
-    ornament_tokens = (
-        _story_ornament_tokens(story.chapters) if hr_as_stars else frozenset()
-    )
+    ornament_tokens = _story_ornament_tokens(story.chapters if hr_as_stars else ())
+    note_rules_for = note_rules_for_book(story, strip_notes)
     full_text = ""
     all_segments = []
     for ch in story.chapters:
@@ -3337,7 +3337,7 @@ def detect_voices(story, map_path=None, strip_notes=False, hr_as_stars=False,
             ch.html, strip_notes=strip_notes, hr_as_stars=hr_as_stars,
             chapter_notes=chapter_notes,
             ornament_tokens=ornament_tokens,
-            structural_notes=_structural_notes_for(ch),
+            note_rules=note_rules_for(ch),
         )
         full_text += text + "\n"
         all_segments.append(_segment_chapter_text(text))
@@ -4013,9 +4013,8 @@ def generate_audiobook(
     note_check = _note_attribution.NoteCheckRun(
         an_config if strip_notes else None,
     )
-    ornament_tokens = (
-        _story_ornament_tokens(story.chapters) if hr_as_stars else frozenset()
-    )
+    ornament_tokens = _story_ornament_tokens(story.chapters if hr_as_stars else ())
+    note_rules_for = note_rules_for_book(story, strip_notes)
     full_text = ""
     chapter_texts = []
     whereabouts = _NoteCheckWhereabouts(note_progress, len(story.chapters))
@@ -4030,7 +4029,7 @@ def generate_audiobook(
             ch.html, strip_notes=strip_notes, hr_as_stars=hr_as_stars,
             chapter_notes=chapter_notes,
             ornament_tokens=ornament_tokens,
-            structural_notes=_structural_notes_for(ch),
+            note_rules=note_rules_for(ch),
         )
         if note_check.config is not None:
             # Backstop: regex-based strip_note_paragraphs may have left

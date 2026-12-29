@@ -3910,7 +3910,7 @@ def constrain_an_to_boundaries(
 def _opens_with_a_quote(paragraph: str) -> bool:
     """Whether ``paragraph`` is a line of dialogue: it opens with a
     quotation mark. The same test the regex stripper uses."""
-    from .exporters import _OPENING_QUOTES
+    from .note_text import _OPENING_QUOTES
 
     return paragraph.lstrip()[:1] in _OPENING_QUOTES and bool(paragraph.strip())
 
@@ -4023,9 +4023,9 @@ def _sweep_is_a_note(block: set[int], paragraphs: list[str]) -> bool:
     in are shares of the chapter, and 30% of a long chapter is
     thousands of words, so the guess needs checking against what the
     block holds. These are the tests the regex stripper puts to every
-    span it removes (see ``exporters._is_note_sized``).
+    span it removes (see ``note_text._is_note_sized``).
     """
-    from .exporters import _STORY_DIALOGUE_LINES, _is_note_sized, _word_count
+    from .note_text import _STORY_DIALOGUE_LINES, _is_note_sized, _word_count
 
     if any(is_time_skip_line(paragraphs[index]) for index in block):
         return False

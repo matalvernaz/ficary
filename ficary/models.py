@@ -18,7 +18,8 @@ class Chapter:
     # Set only when removing author's notes from a book already on disk
     # (ficary.note_strip). It turns the LLM author's-note pass back on for
     # a chapter read back from an export, which from_existing_file above
-    # otherwise skips. It does not turn the position-based passes back on:
+    # otherwise skips, and lets the built-in section pass look at it too
+    # (ficary.note_sections). The other position-based passes stay off:
     # those have already run on a saved chapter and repeat badly.
     recheck_notes: bool = False
     # The site's own id for the chapter, where it has one that stays put

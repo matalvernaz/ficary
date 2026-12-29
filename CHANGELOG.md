@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.28.2 — 2026-12-29
+
+**Author's notes split into several pieces are taken out**
+
+* Some authors close a chapter with several small notes, each under a line
+  of its own: answers to reviewers, a list of their other stories, a
+  cheerful goodbye and their name. Only the last piece was looked at, and
+  when it had none of the usual phrases in it the whole lot stayed in the
+  book. The end of a chapter is now read piece by piece, upwards, until the
+  story starts. A joke scene (an omake) among the notes is kept.
+* How an author signs off is learned from the whole book, so a goodbye
+  that no other author uses is known for what it is.
+* "Remove Author's Notes with AI" on a saved book does this too, so notes
+  the AI passes over are still taken out. Audiobooks leave them out as well.
+* When it isn't clear whether a line among the notes is the author's or the
+  story's, it is left in. That is meant to keep a last short scene set
+  between two notes, a picture, or a line of story under a note. It also
+  means some notes stay: a list of spells, say, a count of votes, or a last
+  remark about a character.
+* A short note about the chapter above its first scene is taken out, and a
+  song or a scene under it stays. This is not done in a story told as "I" or
+  "you", which may well open on "This chapter begins with the day I left".
+* In a story told any other way, a last scene that runs straight into a note,
+  with no line between them, is less likely to be thrown away with it. Nor
+  does "the next chapter of their lives" pass for a note any more.
+
 ## 2.28.1 — 2026-12-21
 
 **Removing author's notes shows how far it has got**

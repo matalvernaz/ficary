@@ -1030,6 +1030,7 @@ class TestNoteStripperTakesOnlyNotes:
         assert "(new-line-16)" in new.html
 
     def test_audiobook_text_of_a_saved_chapter_keeps_it_too(self):
+        from ficary.note_sections import NoteRules
         from ficary.tts import _html_to_audiobook_text
 
         html = (
@@ -1039,7 +1040,7 @@ class TestNoteStripperTakesOnlyNotes:
         )
         fresh = _html_to_audiobook_text(html, strip_notes=True)
         assert "story-line-1)" not in fresh
-        saved = _html_to_audiobook_text(html, strip_notes=True, structural_notes=False)
+        saved = _html_to_audiobook_text(html, strip_notes=True, note_rules=NoteRules(structural=False))
         assert _missing_story_lines(saved, 1, 60) == []
 
 
